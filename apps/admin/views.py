@@ -2224,32 +2224,47 @@ def _stream_cmd(cmd_args: list):
     Handles root execution or sudo -n env DEBIAN_FRONTEND=noninteractive.
     """
     from services.webserver.manager import _has_sudo
+    args = list(cmd_args)
+    if args and args[0] == 'apt-get' and 'DPkg::Lock::Timeout' not in ' '.join(args):
+        args = ['apt-get', '-o', 'DPkg::Lock::Timeout=120'] + args[1:]
+
     if os.geteuid() == 0:
-        full_cmd = ['env', 'DEBIAN_FRONTEND=noninteractive'] + cmd_args
+        env_prefix = ['env', 'DEBIAN_FRONTEND=noninteractive']
     elif _has_sudo():
-        full_cmd = ['sudo', '-n', 'env', 'DEBIAN_FRONTEND=noninteractive'] + cmd_args
+        env_prefix = ['sudo', '-n', 'env', 'DEBIAN_FRONTEND=noninteractive']
     else:
-        yield f">> [SIMULATION] {' '.join(cmd_args)}"
+        yield f">> [SIMULATION] {' '.join(args)}"
         yield ">> [SIMULATION] Command completed successfully."
         return
 
+    full_cmd = env_prefix + args
     try:
-        proc = subprocess.Popen(
-            full_cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            universal_newlines=True
-        )
-        for line in iter(proc.stdout.readline, ''):
-            clean_line = line.strip('\r\n')
-            if clean_line:
-                yield clean_line
-        proc.stdout.close()
-        code = proc.wait()
-        if code != 0:
+        for attempt in range(2):
+            lines_seen = []
+            proc = subprocess.Popen(
+                full_cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                universal_newlines=True
+            )
+            for line in iter(proc.stdout.readline, ''):
+                clean_line = line.strip('\r\n')
+                if clean_line:
+                    lines_seen.append(clean_line)
+                    yield clean_line
+            proc.stdout.close()
+            code = proc.wait()
+            if code == 0:
+                return
+            combined = '\n'.join(lines_seen)
+            if attempt == 0 and args and args[0] == 'apt-get' and ('dpkg was interrupted' in combined or 'dpkg --configure -a' in combined):
+                yield ">> Recovering interrupted dpkg state..."
+                subprocess.run(env_prefix + ['dpkg', '--configure', '-a'], capture_output=True, text=True, timeout=180)
+                continue
             yield f">> [ERROR] Process exited with status code {code}"
+            return
     except Exception as e:
         yield f">> [ERROR] Execution failed: {e}"
 
@@ -3621,6 +3636,8 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     install_pkgs = list(dict.fromkeys(install_pkgs))
     services_to_start = list(dict.fromkeys(services_to_start))
     opts = {
+        'enable_mariadb': enable_mariadb,
+        'enable_postgresql': enable_postgresql,
         'tune_mariadb': tune_mariadb,
         'enable_phpmyadmin': enable_phpmyadmin,
         'enable_pgadmin4': enable_pgadmin4,
@@ -3707,6 +3724,19 @@ def admin_wizard_provision(request):
                 'step': 'Selected packages already installed',
                 'line': '>> [2/4] All selected packages are already installed.',
             })
+
+        from services.database import is_mariadb_installed, is_postgresql_installed
+        from services.webserver.manager import _has_sudo as _ws_has_sudo
+        if os.geteuid() == 0 or _ws_has_sudo():
+            for db_opt, tool_opt, check_fn, db_pkgs, svc_name, label in (
+                ('enable_mariadb', 'enable_phpmyadmin', is_mariadb_installed, ['mariadb-server', 'mariadb-client'], 'mariadb', 'MariaDB'),
+                ('enable_postgresql', 'enable_pgadmin4', is_postgresql_installed, ['postgresql', 'postgresql-contrib'], 'postgresql', 'PostgreSQL'),
+            ):
+                if (opts.get(db_opt) or opts.get(tool_opt)) and not check_fn():
+                    yield sse({'status': 'running', 'percent': 86, 'step': f'Installing {label}...', 'line': f'>> Ensuring {label} is installed before admin tools...'})
+                    for line in _stream_cmd(['apt-get', 'install', '-y'] + db_pkgs):
+                        yield sse({'status': 'running', 'percent': 88, 'step': f'Installing {label}...', 'line': line})
+                    _run_privileged(['systemctl', 'enable', '--now', svc_name], timeout=15)
 
         if opts['tune_mariadb']:
             try:

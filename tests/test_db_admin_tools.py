@@ -315,6 +315,76 @@ class DbAdminToolsIntegrationTests(TestCase):
         self.assertNotContains(resp, 'Install phpMyAdmin (/phpmyadmin/)')
         self.assertNotContains(resp, 'Install pgAdmin 4 (/pgadmin4/)')
 
+    def test_wizard_stream_cmd_apt_lock_and_db_fallback_install(self):
+        """Wizard _stream_cmd passes DPkg::Lock::Timeout and retries missing DB engines before tools."""
+        from apps.admin.views import _stream_cmd
+
+        class _FakeStdout:
+            def __init__(self, lines):
+                self._it = iter(lines)
+            def readline(self):
+                return next(self._it, '')
+            def close(self):
+                pass
+
+        p1 = MagicMock()
+        p1.stdout = _FakeStdout(['E: dpkg was interrupted, you must manually run dpkg --configure -a\n'])
+        p1.wait.return_value = 100
+        p2 = MagicMock()
+        p2.stdout = _FakeStdout(['Setting up mariadb-server...\n'])
+        p2.wait.return_value = 0
+
+        with patch('apps.admin.views.os.geteuid', return_value=0), \
+             patch('apps.admin.views.subprocess.Popen', side_effect=[p1, p2]) as mock_popen, \
+             patch('apps.admin.views.subprocess.run') as mock_run:
+            out = list(_stream_cmd(['apt-get', 'install', '-y', 'mariadb-server']))
+            self.assertIn('>> Recovering interrupted dpkg state...', out)
+            self.assertIn('Setting up mariadb-server...', out)
+            self.assertFalse(any(l.startswith('>> [ERROR]') for l in out))
+            cmd_used = mock_popen.call_args_list[0].args[0]
+            self.assertIn('DPkg::Lock::Timeout=120', ' '.join(cmd_used))
+            mock_run.assert_called_once()
+
+        c_adm, adm_extra = self._login('dbadmin', '/login/', '2087')
+        stack_mock = {
+            'webserver_nginx': {'installed': True, 'active': True},
+            'webserver_apache': {'installed': False, 'active': False},
+            'db_mariadb': {'installed': False, 'active': False},
+            'db_postgresql': {'installed': False, 'active': False},
+            'mail_postfix': {'installed': True, 'active': True},
+            'ftp_pureftpd': {'installed': True, 'active': True},
+            'container_podman': {'installed': False, 'active': False},
+        }
+        stream_calls = []
+        def _fake_stream(cmd_args):
+            stream_calls.append(list(cmd_args))
+            return iter(['>> OK'])
+
+        with patch('apps.admin.views.get_server_stack_status', return_value=stack_mock), \
+             patch('apps.admin.views._stream_cmd', side_effect=_fake_stream), \
+             patch('apps.admin.views._run_privileged', return_value=MagicMock(returncode=0)), \
+             patch('services.webserver.manager._has_sudo', return_value=True), \
+             patch('services.database.is_mariadb_installed', return_value=False), \
+             patch('services.database.is_postgresql_installed', return_value=False), \
+             patch('services.database.install_phpmyadmin', return_value={'success': True}) as pma_mock, \
+             patch('services.database.install_pgadmin4', return_value={'success': True, 'email': 'dbadmin@local.test'}) as pg4_mock:
+            prov = c_adm.post('/wizards/provision/', {
+                'server_hostname': 'host.example.com',
+                'webserver_choice': 'nginx',
+                'default_php': '8.3',
+                'enable_mariadb': '1',
+                'enable_postgresql': '1',
+                'enable_phpmyadmin': '1',
+                'enable_pgadmin4': '1',
+            }, **adm_extra)
+            body = b''.join(prov.streaming_content).decode()
+            self.assertIn(['apt-get', 'install', '-y', 'mariadb-server', 'mariadb-client'], stream_calls)
+            self.assertIn(['apt-get', 'install', '-y', 'postgresql', 'postgresql-contrib'], stream_calls)
+            self.assertTrue(pma_mock.called)
+            self.assertTrue(pg4_mock.called)
+            self.assertIn('phpMyAdmin configured at /phpmyadmin/', body)
+            self.assertIn('pgAdmin 4 configured at /pgadmin4/', body)
+
     def test_same_origin_db_tool_proxy_requires_auth_and_preserves_port_and_cookies(self):
         """Proxy requires panel auth, preserves panel origin/port in Location, and forwards Set-Cookie."""
         unauth = Client().get('/phpmyadmin/', SERVER_PORT='12087')
