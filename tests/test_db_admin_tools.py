@@ -305,6 +305,16 @@ class DbAdminToolsIntegrationTests(TestCase):
         self.assertTrue(opts_on['enable_phpmyadmin'])
         self.assertTrue(opts_on['enable_pgadmin4'])
 
+    def test_wizard_db_tools_hidden_and_bound_to_db_selection(self):
+        """Wizard binds phpMyAdmin/pgAdmin 4 as hidden inputs synced to MariaDB/PostgreSQL selection."""
+        c_adm, adm_extra = self._login('dbadmin', '/login/', '2087')
+        resp = c_adm.get('/wizards/', **adm_extra)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, '<input type="hidden" name="enable_phpmyadmin" value="1" :value="mariadb ? \'1\' : \'0\'">', html=False)
+        self.assertContains(resp, '<input type="hidden" name="enable_pgadmin4" value="0" :value="postgresql ? \'1\' : \'0\'">', html=False)
+        self.assertNotContains(resp, 'Install phpMyAdmin (/phpmyadmin/)')
+        self.assertNotContains(resp, 'Install pgAdmin 4 (/pgadmin4/)')
+
     def test_same_origin_db_tool_proxy_requires_auth_and_preserves_port_and_cookies(self):
         """Proxy requires panel auth, preserves panel origin/port in Location, and forwards Set-Cookie."""
         unauth = Client().get('/phpmyadmin/', SERVER_PORT='12087')

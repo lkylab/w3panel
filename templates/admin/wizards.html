@@ -329,10 +329,7 @@
                         </div>
                     </div>
 
-                    <label x-show="mariadb" class="pt-2 flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-gray-800">
-                        <input type="checkbox" name="enable_phpmyadmin" value="1" x-model="enable_phpmyadmin" class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                        <span>Install phpMyAdmin (/phpmyadmin/)</span>
-                    </label>
+                    <input type="hidden" name="enable_phpmyadmin" value="1" :value="mariadb ? '1' : '0'">
                 </div>
 
                 <!-- PostgreSQL -->
@@ -356,10 +353,7 @@
                         {% endif %}
                     </div>
 
-                    <label x-show="postgresql" class="pt-2 border-t border-gray-100 flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-gray-800">
-                        <input type="checkbox" name="enable_pgadmin4" value="1" x-model="enable_pgadmin4" class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                        <span>Install pgAdmin 4 (/pgadmin4/)</span>
-                    </label>
+                    <input type="hidden" name="enable_pgadmin4" value="0" :value="postgresql ? '1' : '0'">
                 </div>
             </div>
         </div>
@@ -600,8 +594,6 @@ function wizardSetup() {
         mariadb: true,
         postgresql: false,
         tune_mariadb: true,
-        enable_phpmyadmin: false,
-        enable_pgadmin4: false,
         mail: true,
         spam: 'rspamd',
         dkim: true,
