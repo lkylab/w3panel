@@ -5,6 +5,7 @@ and enforces low-memory, high-throughput database engine optimization.
 """
 import http.client
 from http.cookies import SimpleCookie
+import json
 import os
 import re
 import shlex
@@ -1031,14 +1032,284 @@ def provision_phpmyadmin_sso_credentials(panel_user) -> dict:
         return {'success': False, 'error': str(e)}
 
 
+def _extract_pgadmin_csrf_token(html_text: str) -> str:
+    """Extract Flask-WTF csrf_token value from pgAdmin 4 login HTML."""
+    for input_tag in re.findall(r'<input\b[^>]*>', html_text or '', flags=re.IGNORECASE):
+        if re.search(r'\bname=["\']csrf_token["\']', input_tag, flags=re.IGNORECASE):
+            val_m = re.search(r'\bvalue=["\']([^"\']+)["\']', input_tag, flags=re.IGNORECASE)
+            if val_m:
+                return val_m.group(1)
+    js_m = re.search(r'"csrf_token"\s*:\s*"([^"]+)"', html_text or '')
+    return js_m.group(1) if js_m else ''
+
+
+def _provision_pgadmin4_postgres_role(panel_user) -> tuple[str, str, list[str]]:
+    """Create or rotate scoped PostgreSQL role for pgAdmin 4 SSO and return (db_user, db_pass, owned_dbs)."""
+    role = getattr(panel_user, 'role', 'user')
+    pg_pass = generate_secure_password(24)
+    safe_pg_pass = pg_pass.replace("'", "''")
+
+    if role == 'admin':
+        pg_db_user = 'w3p_admin_pg4'
+        owned_dbs: list[str] = []
+        if is_postgresql_installed():
+            chk = subprocess.run(
+                ['sudo', '-n', '-u', 'postgres', 'psql', '-tAc', f"SELECT 1 FROM pg_roles WHERE rolname='{pg_db_user}'"],
+                capture_output=True, text=True, timeout=5,
+            )
+            if '1' in (chk.stdout or ''):
+                sql = f"ALTER ROLE \"{pg_db_user}\" WITH SUPERUSER LOGIN PASSWORD '{safe_pg_pass}';"
+            else:
+                sql = f"CREATE ROLE \"{pg_db_user}\" WITH SUPERUSER LOGIN PASSWORD '{safe_pg_pass}';"
+            subprocess.run(['sudo', '-n', '-u', 'postgres', 'psql', '-c', sql], capture_output=True, text=True, timeout=5)
+        return pg_db_user, pg_pass, owned_dbs
+
+    clean_pg = re.sub(r'[^a-zA-Z0-9_]', '', getattr(panel_user, 'username', '') or 'usr') or 'usr'
+    pg_db_user = _validate_db_identifier(f"{clean_pg[:27]}_pg4"[:32], 'sso_user')
+    from packages.core.models import Database
+    owned_dbs = list(
+        Database.objects.filter(owner=panel_user, db_type='postgresql').values_list('name', flat=True)
+    )
+    if is_postgresql_installed():
+        chk = subprocess.run(
+            ['sudo', '-n', '-u', 'postgres', 'psql', '-tAc', f"SELECT 1 FROM pg_roles WHERE rolname='{pg_db_user}'"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if '1' in (chk.stdout or ''):
+            sql = f"ALTER ROLE \"{pg_db_user}\" WITH LOGIN PASSWORD '{safe_pg_pass}';"
+        else:
+            sql = f"CREATE ROLE \"{pg_db_user}\" WITH LOGIN PASSWORD '{safe_pg_pass}';"
+        subprocess.run(['sudo', '-n', '-u', 'postgres', 'psql', '-c', sql], capture_output=True, text=True, timeout=5)
+        for db_name in owned_dbs:
+            safe_db = _validate_db_identifier(db_name, 'database name')
+            _grant_postgres_database_privileges(safe_db, pg_db_user)
+    return pg_db_user, pg_pass, owned_dbs
+
+
+def provision_pgadmin4_sso_credentials(panel_user) -> dict:
+    """Create or rotate scoped pgAdmin 4 web account & PostgreSQL server entry for admin or tenant user."""
+    if not panel_user or not is_pgadmin4_installed():
+        return {'success': False, 'error': 'pgAdmin 4 or panel user unavailable'}
+
+    pg_dir = _get_pgadmin4_dir()
+    py_bin = pg_dir / 'venv' / 'bin' / 'python'
+    if not py_bin.exists() or not (pg_dir / 'web' / 'setup.py').exists():
+        return {'success': False, 'error': 'pgAdmin 4 runtime files unavailable'}
+
+    role = getattr(panel_user, 'role', 'user')
+    is_admin = (role == 'admin')
+    if is_admin:
+        candidate = (getattr(panel_user, 'email', '') or '').strip()
+        if not candidate or '@' not in candidate or '.' not in candidate.split('@', 1)[1]:
+            try:
+                from packages.core.models import SystemSetting
+                candidate = SystemSetting.get('admin_email', '').strip()
+            except Exception:
+                candidate = ''
+        if not candidate or '@' not in candidate or '.' not in candidate.split('@', 1)[1]:
+            candidate = 'admin@localhost.localdomain'
+        email = candidate
+    else:
+        clean_user = re.sub(r'[^a-zA-Z0-9._-]', '', getattr(panel_user, 'username', '') or 'usr') or 'usr'
+        email = f"{clean_user[:40]}@w3panel.localdomain"
+
+    web_pass = generate_secure_password(24)
+    prefix = _priv_prefix()
+
+    try:
+        pg_db_user, pg_pass, owned_dbs = _provision_pgadmin4_postgres_role(panel_user)
+        servers_payload = {}
+        if is_postgresql_installed() and (is_admin or owned_dbs):
+            srv_entry = {
+                'Name': 'Local PostgreSQL',
+                'Group': 'Servers',
+                'Host': '127.0.0.1',
+                'Port': 5432,
+                'MaintenanceDB': 'postgres' if is_admin else owned_dbs[0],
+                'Username': pg_db_user,
+                'PassFile': 'w3panel.pgpass',
+                'SSLMode': 'prefer',
+            }
+            if not is_admin and owned_dbs:
+                srv_entry['DBRestriction'] = ' '.join(owned_dbs)
+            servers_payload = {'Servers': {'1': srv_entry}}
+
+        pgpass_line = (
+            f"127.0.0.1:5432:*:{pg_db_user}:{pg_pass}\n"
+            f"localhost:5432:*:{pg_db_user}:{pg_pass}\n"
+        )
+        helper_code = f"""import json, os, subprocess, sys, tempfile
+os.chdir({json.dumps(str(pg_dir / 'web'))})
+sys.path.insert(0, os.getcwd())
+import config
+from pgadmin import create_app
+from pgadmin.model import db, User, Role
+from flask_security.utils import hash_password
+
+email = {json.dumps(email)}
+password = {json.dumps(web_pass)}
+is_admin = {repr(is_admin)}
+servers_payload = {json.dumps(servers_payload)}
+pgpass_line = {json.dumps(pgpass_line)}
+
+app = create_app(config.APP_NAME + '-cli')
+with app.test_request_context():
+    usr = User.query.filter_by(email=email).first()
+    role_name = 'Administrator' if is_admin else 'User'
+    role_obj = Role.query.filter_by(name=role_name).first()
+    if usr is None:
+        from pgadmin.tools.user_management import create_user
+        from pgadmin.utils.constants import INTERNAL
+        ok, msg = create_user({{
+            'email': email,
+            'role': role_obj.id if role_obj else (1 if is_admin else 2),
+            'active': True,
+            'auth_source': INTERNAL,
+            'newPassword': password,
+            'confirmPassword': password,
+        }})
+        if not ok:
+            raise RuntimeError(str(msg))
+        usr = User.query.filter_by(email=email).first()
+    else:
+        usr.password = hash_password(password)
+        usr.active = True
+        usr.locked = False
+        usr.login_attempts = 0
+        if role_obj and role_obj not in usr.roles:
+            usr.roles = [role_obj]
+        db.session.commit()
+
+    if servers_payload and usr is not None:
+        storage_dir = None
+        try:
+            from flask_security import login_user
+            from pgadmin.utils.paths import get_storage_directory
+            login_user(usr)
+            storage_dir = get_storage_directory()
+        except Exception:
+            storage_dir = None
+        if not storage_dir:
+            storage_dir = os.path.join(config.STORAGE_DIR, email.replace('@', '_'))
+        os.makedirs(storage_dir, mode=0o700, exist_ok=True)
+        pgpass_path = os.path.join(storage_dir, 'w3panel.pgpass')
+        with open(pgpass_path, 'w') as pf:
+            pf.write(pgpass_line)
+        os.chmod(pgpass_path, 0o600)
+
+        fd_srv, srv_path = tempfile.mkstemp(prefix='w3p-pg4-srv-', suffix='.json')
+        try:
+            os.chmod(srv_path, 0o600)
+            with os.fdopen(fd_srv, 'w') as sf:
+                json.dump(servers_payload, sf)
+            subprocess.run(
+                [sys.executable, 'setup.py', 'load-servers', srv_path, '--user', email, '--replace'],
+                capture_output=True, text=True, timeout=30,
+            )
+        finally:
+            if os.path.exists(srv_path):
+                os.unlink(srv_path)
+"""
+        tmp_path = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix='w3panel-pg4-sso-', suffix='.py')
+            os.chmod(tmp_path, 0o600)
+            with os.fdopen(fd, 'w') as fh:
+                fh.write(helper_code)
+            res = subprocess.run(prefix + [str(py_bin), tmp_path], capture_output=True, text=True, timeout=45)
+            if res.returncode != 0:
+                return {'success': False, 'error': res.stderr or res.stdout or 'Failed to provision pgAdmin 4 SSO user'}
+        finally:
+            if tmp_path and Path(tmp_path).exists():
+                try:
+                    Path(tmp_path).unlink()
+                except OSError:
+                    pass
+
+        subprocess.run(prefix + ['chown', '-R', 'www-data:www-data', '/var/lib/pgadmin', '/var/log/pgadmin'], capture_output=True, timeout=5)
+        return {'success': True, 'email': email, 'password': web_pass, 'db_user': pg_db_user}
+    except Exception as e:
+        logger.warning(f"pgAdmin 4 SSO provisioning failed: {e}")
+        return {'success': False, 'error': str(e)}
+
+
 def launch_db_tool(request, tool: str, panel_user):
-    """Auto-wire Nginx route, establish phpMyAdmin SSO cookie if available, and redirect same-origin."""
+    """Auto-wire Nginx route, establish phpMyAdmin/pgAdmin 4 SSO cookie if available, and redirect same-origin."""
     from django.shortcuts import redirect
 
     ensure_db_admin_webserver_configured()
     if tool != 'phpmyadmin':
         ensure_pgadmin4_service_ready(admin_email=getattr(panel_user, 'email', '') or '')
-        return redirect(get_db_tool_url(request, 'pgadmin4'))
+        resp = redirect(get_db_tool_url(request, 'pgadmin4'))
+
+        cred_res = provision_pgadmin4_sso_credentials(panel_user)
+        if not cred_res.get('success'):
+            return resp
+
+        req_host = request.get_host()
+        proto = 'https' if (request.is_secure() or request.META.get('HTTP_X_FORWARDED_PROTO') == 'https') else 'http'
+        base_headers = {
+            'Host': req_host,
+            'X-Forwarded-Host': req_host,
+            'X-Forwarded-Proto': proto,
+            'X-Scheme': proto,
+            'X-Script-Name': '/pgadmin4',
+        }
+        conn = None
+        try:
+            conn = http.client.HTTPConnection('127.0.0.1', 5050, timeout=10)
+            conn.request('GET', '/pgadmin4/login', headers=base_headers)
+            login_resp = conn.getresponse()
+            login_html = login_resp.read().decode('utf-8', errors='replace')
+            csrf_token = _extract_pgadmin_csrf_token(login_html)
+
+            cookie_jar = {}
+            for raw_cookie in (login_resp.headers.get_all('Set-Cookie') or []):
+                parsed = SimpleCookie()
+                parsed.load(raw_cookie)
+                for cname, morsel in parsed.items():
+                    cookie_jar[cname] = (morsel.value, morsel)
+
+            if csrf_token:
+                payload = urllib.parse.urlencode({
+                    'csrf_token': csrf_token,
+                    'email': cred_res['email'],
+                    'password': cred_res['password'],
+                }).encode()
+                auth_headers = {
+                    **base_headers,
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'Content-Length': str(len(payload)),
+                    'X-CSRFToken': csrf_token,
+                    'Referer': f"{proto}://{req_host}/pgadmin4/login",
+                }
+                if cookie_jar:
+                    auth_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
+                conn.request('POST', '/pgadmin4/authenticate/login', body=payload, headers=auth_headers)
+                auth_resp = conn.getresponse()
+                auth_resp.read()
+                if auth_resp.status in (200, 301, 302, 303):
+                    for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
+                        parsed = SimpleCookie()
+                        parsed.load(raw_cookie)
+                        for cname, morsel in parsed.items():
+                            cookie_jar[cname] = (morsel.value, morsel)
+                    for cname, (cval, morsel) in cookie_jar.items():
+                        resp.cookies[cname] = cval
+                        resp.cookies[cname]['path'] = morsel.get('path') or '/pgadmin4'
+                        resp.cookies[cname]['httponly'] = True
+                        resp.cookies[cname]['samesite'] = 'Lax'
+                        if request.is_secure():
+                            resp.cookies[cname]['secure'] = True
+        except Exception:
+            pass
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        return resp
 
     ensure_phpmyadmin_signon_configured()
     resp = redirect(get_db_tool_url(request, 'phpmyadmin'))

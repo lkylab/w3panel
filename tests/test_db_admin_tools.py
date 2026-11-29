@@ -543,3 +543,97 @@ class DbAdminToolsIntegrationTests(TestCase):
                     self.assertEqual(launch.status_code, 302)
                     self.assertEqual(launch.url, '/phpmyadmin/')
                     self.assertEqual(launch.cookies['W3PanelPMASignon'].value, 'phpsess999')
+
+    def test_pgadmin4_sso_provisioning_scoping_and_launch(self):
+        """pgAdmin 4 SSO provisions scoped accounts/servers without CLI secrets and forwards session cookies."""
+        from packages.core.models import Database
+        from services.database.manager import provision_pgadmin4_sso_credentials
+
+        other = User.objects.create_user('otherpg', 'otherpg@local.test', 'Pass123!', role='user')
+        Database.objects.create(owner=self.user, name='pguser_app', db_type='postgresql', db_user='pguser_u')
+        Database.objects.create(owner=other, name='otherpg_secret', db_type='postgresql', db_user='otherpg_u')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pg4_dir = Path(tmpdir) / 'pgadmin4'
+            sysd_dir = Path(tmpdir) / 'systemd'
+            (pg4_dir / 'web').mkdir(parents=True)
+            (pg4_dir / 'venv' / 'bin').mkdir(parents=True)
+            (pg4_dir / 'web' / 'pgAdmin4.py').write_text('# stub')
+            (pg4_dir / 'web' / 'setup.py').write_text('# stub')
+            (pg4_dir / 'venv' / 'bin' / 'python').write_text('#!/bin/sh\n')
+            sysd_dir.mkdir()
+            (sysd_dir / 'pgadmin4.service').write_text('[Service]\nExecStart=/usr/pgadmin4/venv/bin/gunicorn --bind 127.0.0.1:5050 pgAdmin4:app\n')
+
+            env = {
+                'W3PANEL_PGADMIN4_DIR': str(pg4_dir),
+                'W3PANEL_SYSTEMD_DIR': str(sysd_dir),
+            }
+            with patch.dict(os.environ, env), \
+                 patch('services.database.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager.is_postgresql_installed', return_value=True):
+                captured_scripts = []
+
+                def _fake_subproc_run(cmd, **kwargs):
+                    for part in cmd:
+                        if isinstance(part, str) and part.endswith('.py') and Path(part).exists():
+                            captured_scripts.append(Path(part).read_text())
+                    return MagicMock(returncode=0, stdout='', stderr='')
+
+                with patch('services.database.manager.subprocess.run', side_effect=_fake_subproc_run) as mock_run:
+                    adm_cred = provision_pgadmin4_sso_credentials(self.admin)
+                    self.assertTrue(adm_cred['success'])
+                    self.assertEqual(adm_cred['email'], 'dbadmin@local.test')
+                    self.assertEqual(adm_cred['db_user'], 'w3p_admin_pg4')
+                    for c_obj in mock_run.call_args_list:
+                        cmd_str = ' '.join(str(x) for x in c_obj.args[0])
+                        self.assertNotIn(adm_cred['password'], cmd_str)
+                    self.assertIn('SUPERUSER', ' '.join(str(x) for c in mock_run.call_args_list for x in c.args[0]))
+
+                captured_scripts.clear()
+                with patch('services.database.manager.subprocess.run', side_effect=_fake_subproc_run) as mock_run:
+                    usr_cred = provision_pgadmin4_sso_credentials(self.user)
+                    self.assertTrue(usr_cred['success'])
+                    self.assertEqual(usr_cred['email'], 'dbuser@w3panel.localdomain')
+                    self.assertEqual(usr_cred['db_user'], 'dbuser_pg4')
+                    self.assertEqual(len(captured_scripts), 1)
+                    self.assertIn('pguser_app', captured_scripts[0])
+                    self.assertNotIn('otherpg_secret', captured_scripts[0])
+                    self.assertNotIn('SUPERUSER', ' '.join(str(x) for c in mock_run.call_args_list for x in c.args[0]))
+
+                # Launch flow GETs /pgadmin4/login for CSRF token, POSTs /pgadmin4/authenticate/login, and forwards pga4_session
+                c_adm, adm_extra = self._login('dbadmin', '/login/', '12087')
+
+                class _FakeHeaders(list):
+                    def get_all(self, name):
+                        return [v for k, v in self if k.lower() == name.lower()]
+
+                login_get_resp = MagicMock(
+                    status=200,
+                    headers=_FakeHeaders([('Set-Cookie', 'pga4_session=init_tok; Path=/pgadmin4; HttpOnly; SameSite=Lax')]),
+                )
+                login_get_resp.read.return_value = b'<form><input id="csrf_token" name="csrf_token" type="hidden" value="csrf_xyz_123"></form>'
+
+                login_post_resp = MagicMock(
+                    status=302,
+                    headers=_FakeHeaders([('Set-Cookie', 'pga4_session=authed_pg4_999; Path=/pgadmin4; HttpOnly; SameSite=Lax')]),
+                )
+                login_post_resp.read.return_value = b''
+
+                fake_conn = MagicMock()
+                fake_conn.getresponse.side_effect = [login_get_resp, login_post_resp]
+
+                with patch('services.database.manager.ensure_db_admin_webserver_configured', return_value={'success': True}), \
+                     patch('services.database.manager.ensure_pgadmin4_service_ready', return_value={'success': True}), \
+                     patch('services.database.manager.provision_pgadmin4_sso_credentials', return_value={'success': True, 'email': 'dbadmin@local.test', 'password': 'pw', 'db_user': 'w3p_admin_pg4'}), \
+                     patch('services.database.manager.http.client.HTTPConnection', return_value=fake_conn):
+                    launch = c_adm.get('/services/db-tool/pgadmin4/', **adm_extra)
+                    self.assertEqual(launch.status_code, 302)
+                    self.assertEqual(launch.url, '/pgadmin4/')
+                    self.assertEqual(launch.cookies['pga4_session'].value, 'authed_pg4_999')
+                    req_calls = fake_conn.request.call_args_list
+                    self.assertEqual(req_calls[0].args[0], 'GET')
+                    self.assertEqual(req_calls[0].args[1], '/pgadmin4/login')
+                    self.assertEqual(req_calls[1].args[0], 'POST')
+                    self.assertEqual(req_calls[1].args[1], '/pgadmin4/authenticate/login')
+                    self.assertEqual(req_calls[1].kwargs['headers']['X-CSRFToken'], 'csrf_xyz_123')
+                    self.assertIn(b'csrf_token=csrf_xyz_123', req_calls[1].kwargs['body'])

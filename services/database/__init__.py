@@ -27,6 +27,7 @@ from .manager import (
     proxy_db_tool_request,
     ensure_phpmyadmin_signon_configured,
     provision_phpmyadmin_sso_credentials,
+    provision_pgadmin4_sso_credentials,
     launch_db_tool,
 )
 
@@ -59,6 +60,7 @@ __all__ = [
     'proxy_db_tool_request',
     'ensure_phpmyadmin_signon_configured',
     'provision_phpmyadmin_sso_credentials',
+    'provision_pgadmin4_sso_credentials',
     'launch_db_tool',
 ]
 
