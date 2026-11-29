@@ -1167,6 +1167,8 @@ def provision_pgadmin4_sso_credentials(panel_user) -> dict:
     role = getattr(panel_user, 'role', 'user')
     is_admin = (role == 'admin')
     email = _resolve_pgadmin4_sso_email(panel_user)
+    clean_user = re.sub(r'[^a-zA-Z0-9._-]', '', getattr(panel_user, 'username', '') or 'usr') or 'usr'
+    fallback_email = 'admin@localhost.localdomain' if is_admin else f"{clean_user[:40]}@w3panel.localdomain"
 
     web_pass = generate_secure_password(24)
     prefix = _priv_prefix()
@@ -1202,6 +1204,7 @@ from pgadmin.model import db, User, Role
 from flask_security.utils import hash_password
 
 email = {json.dumps(email)}
+fallback_email = {json.dumps(fallback_email)}
 password = {json.dumps(web_pass)}
 is_admin = {repr(is_admin)}
 servers_payload = {json.dumps(servers_payload)}
@@ -1211,7 +1214,15 @@ from sqlalchemy import func
 app = create_app(config.APP_NAME + '-cli')
 with app.test_request_context():
     from pgadmin.utils.constants import INTERNAL
-    usr = User.query.filter(func.lower(User.email) == email.lower()).first()
+    try:
+        from pgadmin.utils.validation_utils import validate_email as pga_validate_email
+        if not pga_validate_email(email):
+            email = fallback_email
+    except Exception:
+        pass
+    usr = User.query.filter(func.lower(User.email) == email.lower(), User.auth_source == INTERNAL).first()
+    if usr is None:
+        usr = User.query.filter(func.lower(User.email) == email.lower()).first()
     role_name = 'Administrator' if is_admin else 'User'
     role_obj = Role.query.filter_by(name=role_name).first()
     if usr is None:
@@ -1245,8 +1256,9 @@ with app.test_request_context():
             db.session.add(usr)
             db.session.commit()
         else:
-            usr = User.query.filter(func.lower(User.email) == email.lower()).first()
+            usr = User.query.filter(func.lower(User.email) == email.lower(), User.auth_source == INTERNAL).first()
     else:
+        usr.email = email
         usr.password = hash_password(password)
         usr.auth_source = INTERNAL
         usr.active = True
@@ -1261,16 +1273,22 @@ with app.test_request_context():
         if role_obj and role_obj not in usr.roles:
             usr.roles = [role_obj]
         db.session.commit()
+    try:
+        from flask_security.views import _security
+        ds_user = _security.datastore.find_user(case_insensitive=True, email=email)
+        if ds_user is not None:
+            usr = ds_user
+    except Exception:
+        pass
     if usr is not None and not usr.verify_and_update_password(password):
         raise RuntimeError('pgAdmin 4 SSO password verification failed after DB update')
+    print(f'W3P_PG4_EMAIL={{email}}')
 
     if servers_payload and usr is not None:
         storage_dir = None
         try:
-            from flask_security import login_user
             from pgadmin.utils.paths import get_storage_directory
-            login_user(usr)
-            storage_dir = get_storage_directory()
+            storage_dir = get_storage_directory(user=usr)
         except Exception:
             storage_dir = None
         if not storage_dir:
@@ -1303,6 +1321,9 @@ with app.test_request_context():
             res = subprocess.run(prefix + [str(py_bin), tmp_path], capture_output=True, text=True, timeout=45)
             if res.returncode != 0:
                 return {'success': False, 'error': res.stderr or res.stdout or 'Failed to provision pgAdmin 4 SSO user'}
+            for line in (res.stdout or '').splitlines():
+                if line.startswith('W3P_PG4_EMAIL=') and '@' in line:
+                    email = line.split('=', 1)[1].strip() or email
         finally:
             if tmp_path and Path(tmp_path).exists():
                 try:
@@ -1431,6 +1452,7 @@ def launch_db_tool(request, tool: str, panel_user):
             else:
                 flash_msg = ''
                 try:
+                    import html as html_lib
                     for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
                         parsed = SimpleCookie()
                         parsed.load(raw_cookie)
@@ -1439,10 +1461,14 @@ def launch_db_tool(request, tool: str, panel_user):
                     diag_headers = dict(base_headers)
                     if cookie_jar:
                         diag_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
-                    _, diag_bytes = _pg4_http_call('GET', '/pgadmin4/login', headers=diag_headers)
-                    m_msg = re.search(r'"messages"\s*:\s*(\[\[[^\]]+\]\])', diag_bytes.decode('utf-8', errors='replace'))
+                    diag_resp, diag_bytes = _pg4_http_call('GET', '/pgadmin4/login', headers=diag_headers)
+                    diag_txt = html_lib.unescape(diag_bytes.decode('utf-8', errors='replace'))
+                    flash_msg = f" email={cred_res.get('email')!r} diag_status={diag_resp.status}"
+                    if diag_resp.headers.get('Location'):
+                        flash_msg += f" diag_loc={diag_resp.headers.get('Location')!r}"
+                    m_msg = re.search(r'"messages"\s*:\s*(\[.*?\])\s*[},)]', diag_txt)
                     if m_msg:
-                        flash_msg = f" messages={m_msg.group(1)}"
+                        flash_msg += f" messages={m_msg.group(1)}"
                 except Exception:
                     flash_msg = ''
                 logger.warning(f"pgAdmin 4 SSO login POST {post_url} returned status {auth_resp.status} (location={auth_loc!r}){flash_msg}")
