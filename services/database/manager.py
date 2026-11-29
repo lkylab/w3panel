@@ -767,13 +767,24 @@ def proxy_http_upstream(
         ('HTTP_ACCEPT', 'Accept'),
         ('HTTP_ACCEPT_LANGUAGE', 'Accept-Language'),
         ('HTTP_USER_AGENT', 'User-Agent'),
+        ('HTTP_REFERER', 'Referer'),
+        ('HTTP_ORIGIN', 'Origin'),
+        ('HTTP_IF_NONE_MATCH', 'If-None-Match'),
+        ('HTTP_IF_MODIFIED_SINCE', 'If-Modified-Since'),
         ('HTTP_X_REQUESTED_WITH', 'X-Requested-With'),
         ('HTTP_X_CSRFTOKEN', 'X-CSRFToken'),
+        ('HTTP_X_CSRF_TOKEN', 'X-CSRF-Token'),
+        ('HTTP_X_PGA_CSRFTOKEN', 'X-pgA-CSRFToken'),
         ('HTTP_X_SM_TOKEN', 'X-SM-Token'),
     ):
         val = request.META.get(meta_key)
         if val:
             fwd_headers[hdr_name] = val
+
+    client_ip = (request.META.get('HTTP_X_FORWARDED_FOR') or request.META.get('REMOTE_ADDR') or '').split(',')[0].strip()
+    if client_ip:
+        fwd_headers.setdefault('X-Real-IP', client_ip)
+        fwd_headers.setdefault('X-Forwarded-For', client_ip)
 
     body_bytes = request.body if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') else None
     if body_bytes is not None:
@@ -805,6 +816,9 @@ def proxy_http_upstream(
 
     if upstream_resp is None:
         return HttpResponse(f'Unable to reach {slug} backend ({last_err}). Check service status in Service Manager.', status=502)
+
+    if upstream_resp.status >= 500 or (upstream_resp.status >= 400 and '/preferences' in upstream_path):
+        logger.warning(f"Proxy {slug} {upstream_path} returned {upstream_resp.status}: {upstream_body[:300]!r}")
 
     resp = HttpResponse(upstream_body, status=upstream_resp.status)
     skip_headers = {'transfer-encoding', 'connection', 'keep-alive', 'content-encoding', 'content-length', 'set-cookie'}
@@ -1377,8 +1391,9 @@ def launch_db_tool(request, tool: str, panel_user):
                 for cname, (cval, morsel) in cookie_jar.items():
                     resp.cookies[cname] = cval
                     resp.cookies[cname]['path'] = morsel.get('path') or '/pgadmin4'
-                    resp.cookies[cname]['httponly'] = True
-                    resp.cookies[cname]['samesite'] = 'Lax'
+                    if morsel.get('httponly') or cname in ('pga4_session', 'session'):
+                        resp.cookies[cname]['httponly'] = True
+                    resp.cookies[cname]['samesite'] = morsel.get('samesite') or 'Lax'
                     if request.is_secure():
                         resp.cookies[cname]['secure'] = True
             else:
@@ -1663,6 +1678,13 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
                     res_cfg = configure_pgadmin4_runtime(admin_email=admin_email)
                     if res_cfg.get('success') and is_pgadmin4_running():
                         subprocess.run(_priv_prefix() + ['systemctl', 'restart', 'pgadmin4'], capture_output=True, text=True, timeout=15)
+                        import socket, time
+                        for _ in range(10):
+                            try:
+                                with socket.create_connection(('127.0.0.1', 5050), timeout=0.3):
+                                    break
+                            except OSError:
+                                time.sleep(0.3)
                     return res_cfg
             except Exception:
                 pass

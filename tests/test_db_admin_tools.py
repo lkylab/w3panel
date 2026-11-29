@@ -469,6 +469,39 @@ class DbAdminToolsIntegrationTests(TestCase):
                 self.assertEqual(resp.cookies['phpMyAdmin'].value, 'sess123')
                 self.assertEqual(resp.cookies['pma_lang'].value, 'en')
 
+            # Verify pgAdmin 4 proxy forwards X-pgA-CSRFToken, Referer, Origin, and X-Script-Name
+            pg4_dir = Path(tmpdir) / 'pgadmin4'
+            sysd_dir = Path(tmpdir) / 'systemd'
+            (pg4_dir / 'web').mkdir(parents=True)
+            (pg4_dir / 'web' / 'pgAdmin4.py').write_text('# stub')
+            sysd_dir.mkdir()
+            (sysd_dir / 'pgadmin4.service').write_text('[Service]\n')
+            pg_resp = MagicMock(
+                status=200,
+                headers=_FakeHeaders([('Content-Type', 'application/json')]),
+            )
+            pg_resp.read.return_value = b'{"ok":true}'
+            pg_resp.getheaders.return_value = pg_resp.headers
+            pg_conn = MagicMock()
+            pg_conn.getresponse.return_value = pg_resp
+            with patch.dict(os.environ, {'W3PANEL_PGADMIN4_DIR': str(pg4_dir), 'W3PANEL_SYSTEMD_DIR': str(sysd_dir)}), \
+                 patch('services.database.manager.is_postgresql_installed', return_value=True), \
+                 patch('services.database.manager.http.client.HTTPConnection', return_value=pg_conn):
+                pref = c_adm.get(
+                    '/pgadmin4/preferences/get_all',
+                    HTTP_X_PGA_CSRFTOKEN='pga_tok_1',
+                    HTTP_REFERER='http://testserver:12087/pgadmin4/browser/',
+                    HTTP_ORIGIN='http://testserver:12087',
+                    **adm_extra,
+                )
+                self.assertEqual(pref.status_code, 200)
+                fwd = pg_conn.request.call_args.kwargs['headers']
+                self.assertEqual(fwd['X-Script-Name'], '/pgadmin4')
+                self.assertEqual(fwd['X-pgA-CSRFToken'], 'pga_tok_1')
+                self.assertEqual(fwd['Referer'], 'http://testserver:12087/pgadmin4/browser/')
+                self.assertEqual(fwd['Origin'], 'http://testserver:12087')
+                self.assertIn('X-Forwarded-For', fwd)
+
     def test_phpmyadmin_signon_provisioning_scoping_and_php_syntax(self):
         """phpMyAdmin SSO provisions admin vs tenant-scoped SQL grants, writes valid PHP, and sets W3PanelPMASignon."""
         import shutil
