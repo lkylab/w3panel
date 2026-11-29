@@ -1435,7 +1435,8 @@ def launch_db_tool(request, tool: str, panel_user):
                 auth_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
             auth_resp, _ = _pg4_http_call('POST', post_url, body=payload, headers=auth_headers)
             auth_loc = auth_resp.headers.get('Location', '')
-            if auth_resp.status in (301, 302, 303) and auth_loc.rstrip('/') != '/pgadmin4' and '/login' not in auth_loc.lower():
+            auth_path = urllib.parse.urlsplit(auth_loc).path
+            if auth_resp.status in (301, 302, 303) and auth_path not in ('', '/pgadmin4') and '/login' not in auth_path.lower():
                 for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
                     parsed = SimpleCookie()
                     parsed.load(raw_cookie)

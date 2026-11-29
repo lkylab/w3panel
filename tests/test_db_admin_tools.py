@@ -680,7 +680,7 @@ class DbAdminToolsIntegrationTests(TestCase):
                 login_post_resp = MagicMock(
                     status=302,
                     headers=_FakeHeaders([
-                        ('Location', '/pgadmin4/browser/'),
+                        ('Location', '/pgadmin4/'),
                         ('Set-Cookie', 'pga4_session=authed_pg4_999; Path=/pgadmin4; HttpOnly; SameSite=Lax'),
                     ]),
                 )
