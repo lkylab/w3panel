@@ -208,6 +208,26 @@ class DbAdminToolsIntegrationTests(TestCase):
                     self.assertNotIn('/usr/local/w3panel/venv/bin/gunicorn', unit_txt)
                     self.assertIn('pgAdmin4.py', unit_txt)
 
+                # Missing ENHANCED_COOKIE_PROTECTION triggers runtime reconfiguration + restart when running
+                cfg_file = Path(os.environ['W3PANEL_PGADMIN4_DIR']) / 'web' / 'config_local.py'
+                cfg_file.write_text('SERVER_MODE = True\n')
+                with patch('services.database.manager._has_sudo', return_value=False), \
+                     patch('services.database.manager.is_pgadmin4_running', return_value=True), \
+                     patch('services.database.manager.configure_db_admin_webserver', return_value={'success': True}), \
+                     patch('services.database.manager.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')) as mock_sysd:
+                    rep = ensure_pgadmin4_service_ready()
+                    self.assertTrue(rep['success'])
+                    self.assertTrue(any('restart pgadmin4' in ' '.join(c.args[0]) for c in mock_sysd.call_args_list))
+                    self.assertIn('ENHANCED_COOKIE_PROTECTION = False', cfg_file.read_text())
+
+                # Valid unit file + ENHANCED_COOKIE_PROTECTION present does not call configure_pgadmin4_runtime
+                with patch('services.database.manager._has_sudo', return_value=False), \
+                     patch('services.database.manager.is_pgadmin4_running', return_value=True), \
+                     patch('services.database.manager.configure_pgadmin4_runtime') as mock_reconf:
+                    rep = ensure_pgadmin4_service_ready()
+                    self.assertTrue(rep['success'])
+                    mock_reconf.assert_not_called()
+
                 self.assertTrue(is_pgadmin4_installed())
 
                 # Verify streaming install endpoint handles pgadmin4 cleanly
@@ -672,6 +692,7 @@ class DbAdminToolsIntegrationTests(TestCase):
                         '/services/db-tool/pgadmin4/',
                         HTTP_USER_AGENT='Mozilla/5.0 W3Test',
                         HTTP_ACCEPT_LANGUAGE='en-US,en;q=0.9',
+                        REMOTE_ADDR='203.0.113.10',
                         **adm_extra,
                     )
                     self.assertEqual(launch.status_code, 302)
@@ -682,13 +703,31 @@ class DbAdminToolsIntegrationTests(TestCase):
                     self.assertEqual(req_calls[0].args[1], '/pgadmin4/login')
                     self.assertEqual(req_calls[0].kwargs['headers']['User-Agent'], 'Mozilla/5.0 W3Test')
                     self.assertEqual(req_calls[0].kwargs['headers']['Accept-Language'], 'en-US,en;q=0.9')
+                    self.assertEqual(req_calls[0].kwargs['headers']['X-Real-IP'], '203.0.113.10')
+                    self.assertEqual(req_calls[0].kwargs['headers']['X-Forwarded-For'], '203.0.113.10')
                     self.assertEqual(req_calls[1].args[0], 'POST')
                     self.assertEqual(req_calls[1].args[1], '/pgadmin4/authenticate/login')
                     self.assertEqual(req_calls[1].kwargs['headers']['User-Agent'], 'Mozilla/5.0 W3Test')
+                    self.assertEqual(req_calls[1].kwargs['headers']['X-Forwarded-For'], '203.0.113.10')
                     self.assertEqual(req_calls[1].kwargs['headers']['X-CSRFToken'], 'csrf_xyz_123')
                     self.assertEqual(req_calls[1].kwargs['headers']['X-pgA-CSRFToken'], 'csrf_xyz_123')
                     self.assertIn(b'csrf_token=csrf_xyz_123', req_calls[1].kwargs['body'])
                     self.assertIn(b'internal_button=Login', req_calls[1].kwargs['body'])
+
+                    # Failed pgAdmin login redirects to /pgadmin4 (SCRIPT_NAME) and must NOT set pga4_session
+                    c_adm.cookies.pop('pga4_session', None)
+                    fail_post_resp = MagicMock(
+                        status=302,
+                        headers=_FakeHeaders([
+                            ('Location', '/pgadmin4'),
+                            ('Set-Cookie', 'pga4_session=unauthed_fail_111; Path=/pgadmin4; HttpOnly; SameSite=Lax'),
+                        ]),
+                    )
+                    fail_post_resp.read.return_value = b''
+                    fake_conn.getresponse.side_effect = [login_get_resp, fail_post_resp]
+                    failed_launch = c_adm.get('/services/db-tool/pgadmin4/', **adm_extra)
+                    self.assertEqual(failed_launch.status_code, 302)
+                    self.assertNotIn('pga4_session', failed_launch.cookies)
 
                 # Verify configure_pgadmin4_runtime disables ENHANCED_COOKIE_PROTECTION for proxied SSO
                 from services.database.manager import configure_pgadmin4_runtime

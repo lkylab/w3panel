@@ -1316,6 +1316,10 @@ def launch_db_tool(request, tool: str, panel_user):
             base_headers['User-Agent'] = request.META['HTTP_USER_AGENT']
         if request.META.get('HTTP_ACCEPT_LANGUAGE'):
             base_headers['Accept-Language'] = request.META['HTTP_ACCEPT_LANGUAGE']
+        client_ip = (request.META.get('HTTP_X_FORWARDED_FOR') or request.META.get('REMOTE_ADDR') or '').split(',')[0].strip()
+        if client_ip:
+            base_headers['X-Real-IP'] = client_ip
+            base_headers['X-Forwarded-For'] = client_ip
 
         def _pg4_http_call(method: str, path: str, body: bytes | None = None, headers: dict | None = None):
             conn = None
@@ -1382,7 +1386,7 @@ def launch_db_tool(request, tool: str, panel_user):
                 auth_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
             auth_resp, _ = _pg4_http_call('POST', post_url, body=payload, headers=auth_headers)
             auth_loc = auth_resp.headers.get('Location', '')
-            if auth_resp.status in (301, 302, 303) and '/login' not in auth_loc.lower():
+            if auth_resp.status in (301, 302, 303) and auth_loc.rstrip('/') != '/pgadmin4' and '/login' not in auth_loc.lower():
                 for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
                     parsed = SimpleCookie()
                     parsed.load(raw_cookie)
@@ -1527,6 +1531,21 @@ def uninstall_phpmyadmin() -> dict:
         return {'success': False, 'error': str(e)}
 
 
+def _wait_for_pgadmin4_port(timeout_s: float = 5.0) -> None:
+    """Wait briefly for local pgAdmin 4 HTTP listener (127.0.0.1:5050) after start/restart."""
+    if os.environ.get('W3PANEL_PGADMIN4_DIR'):
+        return
+    import socket
+    import time
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(('127.0.0.1', 5050), timeout=0.3):
+                return
+        except OSError:
+            time.sleep(0.25)
+
+
 def configure_pgadmin4_runtime(admin_email: str = '', admin_password: str = '') -> dict:
     """Write pgAdmin 4 config_local.py, initialize DB, install systemd unit, and configure Nginx/Apache."""
     email = (admin_email or '').strip()
@@ -1635,16 +1654,21 @@ RestartSec=5
 WantedBy=multi-user.target
 """
     systemd_dir = Path(os.environ.get('W3PANEL_SYSTEMD_DIR', '/etc/systemd/system'))
+    was_running = is_pgadmin4_running()
     _write_privileged_file(systemd_dir / 'pgadmin4.service', unit_content)
 
     subprocess.run(prefix + ['systemctl', 'daemon-reload'], capture_output=True, timeout=10)
-    start_res = subprocess.run(prefix + ['systemctl', 'enable', '--now', 'pgadmin4'], capture_output=True, text=True, timeout=15)
+    if was_running:
+        start_res = subprocess.run(prefix + ['systemctl', 'restart', 'pgadmin4'], capture_output=True, text=True, timeout=15)
+    else:
+        start_res = subprocess.run(prefix + ['systemctl', 'enable', '--now', 'pgadmin4'], capture_output=True, text=True, timeout=15)
     if start_res.returncode != 0:
         j_res = subprocess.run(prefix + ['journalctl', '-u', 'pgadmin4', '-n', '15', '--no-pager'], capture_output=True, text=True, timeout=5)
         detail = (start_res.stderr or start_res.stdout or '').strip()
         if j_res.stdout:
             detail = f"{detail}\n{j_res.stdout.strip()}".strip()
         return {'success': False, 'error': detail or 'Failed to start pgadmin4.service'}
+    _wait_for_pgadmin4_port()
 
     web_res = configure_db_admin_webserver()
     if not web_res.get('success'):
@@ -1665,7 +1689,7 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
     if not needs_rewrite:
         try:
             unit_txt = unit_file.read_text(errors='ignore')
-            if '/usr/local/w3panel/' in unit_txt or '127.0.0.1:5050' not in unit_txt:
+            if '/usr/local/w3panel/' in unit_txt or ('127.0.0.1:5050' not in unit_txt and 'pgAdmin4.py' not in unit_txt):
                 needs_rewrite = True
         except Exception:
             needs_rewrite = True
@@ -1675,17 +1699,7 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
         if cfg_local.exists():
             try:
                 if 'ENHANCED_COOKIE_PROTECTION' not in cfg_local.read_text(errors='ignore'):
-                    res_cfg = configure_pgadmin4_runtime(admin_email=admin_email)
-                    if res_cfg.get('success') and is_pgadmin4_running():
-                        subprocess.run(_priv_prefix() + ['systemctl', 'restart', 'pgadmin4'], capture_output=True, text=True, timeout=15)
-                        import socket, time
-                        for _ in range(10):
-                            try:
-                                with socket.create_connection(('127.0.0.1', 5050), timeout=0.3):
-                                    break
-                            except OSError:
-                                time.sleep(0.3)
-                    return res_cfg
+                    needs_rewrite = True
             except Exception:
                 pass
 
@@ -1697,6 +1711,7 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
         res = subprocess.run(prefix + ['systemctl', 'start', 'pgadmin4'], capture_output=True, text=True, timeout=15)
         if res.returncode != 0:
             return {'success': False, 'error': res.stderr or res.stdout or 'Failed to start pgadmin4'}
+        _wait_for_pgadmin4_port()
     return {'success': True}
 
 
