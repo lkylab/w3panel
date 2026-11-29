@@ -1122,6 +1122,38 @@ def _provision_pgadmin4_postgres_role(panel_user) -> tuple[str, str, list[str]]:
     return pg_db_user, pg_pass, owned_dbs
 
 
+_PGADMIN_SPECIAL_USE_TLDS = ('arpa', 'invalid', 'local', 'localhost', 'onion', 'test')
+
+
+def _is_pgadmin4_compatible_email(email: str) -> bool:
+    """Return True if email passes basic syntax and pgAdmin email_validator special-TLD checks."""
+    if not email or any(ch.isspace() for ch in email) or '@' not in email:
+        return False
+    local_part, domain = email.split('@', 1)
+    if not local_part or '.' not in domain:
+        return False
+    tld = domain.rsplit('.', 1)[-1].lower()
+    return tld not in _PGADMIN_SPECIAL_USE_TLDS
+
+
+def _resolve_pgadmin4_sso_email(panel_user) -> str:
+    """Resolve an email accepted by pgAdmin 4 InternalAuthentication.validate()."""
+    role = getattr(panel_user, 'role', 'user')
+    if role == 'admin':
+        candidate = (getattr(panel_user, 'email', '') or '').strip().lower()
+        if not _is_pgadmin4_compatible_email(candidate):
+            try:
+                from packages.core.models import SystemSetting
+                candidate = SystemSetting.get('admin_email', '').strip().lower()
+            except Exception:
+                candidate = ''
+        if _is_pgadmin4_compatible_email(candidate):
+            return candidate
+        return 'admin@localhost.localdomain'
+    clean_user = re.sub(r'[^a-zA-Z0-9._-]', '', getattr(panel_user, 'username', '') or 'usr') or 'usr'
+    return f"{clean_user[:40]}@w3panel.localdomain"
+
+
 def provision_pgadmin4_sso_credentials(panel_user) -> dict:
     """Create or rotate scoped pgAdmin 4 web account & PostgreSQL server entry for admin or tenant user."""
     if not panel_user or not is_pgadmin4_installed():
@@ -1134,20 +1166,7 @@ def provision_pgadmin4_sso_credentials(panel_user) -> dict:
 
     role = getattr(panel_user, 'role', 'user')
     is_admin = (role == 'admin')
-    if is_admin:
-        candidate = (getattr(panel_user, 'email', '') or '').strip()
-        if not candidate or '@' not in candidate or '.' not in candidate.split('@', 1)[1]:
-            try:
-                from packages.core.models import SystemSetting
-                candidate = SystemSetting.get('admin_email', '').strip()
-            except Exception:
-                candidate = ''
-        if not candidate or '@' not in candidate or '.' not in candidate.split('@', 1)[1]:
-            candidate = 'admin@localhost.localdomain'
-        email = candidate
-    else:
-        clean_user = re.sub(r'[^a-zA-Z0-9._-]', '', getattr(panel_user, 'username', '') or 'usr') or 'usr'
-        email = f"{clean_user[:40]}@w3panel.localdomain"
+    email = _resolve_pgadmin4_sso_email(panel_user)
 
     web_pass = generate_secure_password(24)
     prefix = _priv_prefix()
@@ -1188,16 +1207,17 @@ is_admin = {repr(is_admin)}
 servers_payload = {json.dumps(servers_payload)}
 pgpass_line = {json.dumps(pgpass_line)}
 
+from sqlalchemy import func
 app = create_app(config.APP_NAME + '-cli')
 with app.test_request_context():
-    usr = User.query.filter_by(email=email).first()
+    from pgadmin.utils.constants import INTERNAL
+    usr = User.query.filter(func.lower(User.email) == email.lower()).first()
     role_name = 'Administrator' if is_admin else 'User'
     role_obj = Role.query.filter_by(name=role_name).first()
     if usr is None:
         created = False
         try:
             from pgadmin.tools.user_management import create_user
-            from pgadmin.utils.constants import INTERNAL
             ok, msg = create_user({{
                 'email': email,
                 'role': role_obj.id if role_obj else (1 if is_admin else 2),
@@ -1211,7 +1231,6 @@ with app.test_request_context():
             created = False
         if not created:
             import uuid
-            from pgadmin.utils.constants import INTERNAL
             kwargs = dict(
                 username=email,
                 email=email,
@@ -1226,15 +1245,24 @@ with app.test_request_context():
             db.session.add(usr)
             db.session.commit()
         else:
-            usr = User.query.filter_by(email=email).first()
+            usr = User.query.filter(func.lower(User.email) == email.lower()).first()
     else:
         usr.password = hash_password(password)
+        usr.auth_source = INTERNAL
         usr.active = True
         usr.locked = False
         usr.login_attempts = 0
+        try:
+            from flask_security.views import _security
+            if getattr(_security, 'datastore', None):
+                _security.datastore.set_uniquifier(usr)
+        except Exception:
+            pass
         if role_obj and role_obj not in usr.roles:
             usr.roles = [role_obj]
         db.session.commit()
+    if usr is not None and not usr.verify_and_update_password(password):
+        raise RuntimeError('pgAdmin 4 SSO password verification failed after DB update')
 
     if servers_payload and usr is not None:
         storage_dir = None
@@ -1401,7 +1429,23 @@ def launch_db_tool(request, tool: str, panel_user):
                     if request.is_secure():
                         resp.cookies[cname]['secure'] = True
             else:
-                logger.warning(f"pgAdmin 4 SSO login POST {post_url} returned status {auth_resp.status} (location={auth_loc!r})")
+                flash_msg = ''
+                try:
+                    for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
+                        parsed = SimpleCookie()
+                        parsed.load(raw_cookie)
+                        for cname, morsel in parsed.items():
+                            cookie_jar[cname] = (morsel.value, morsel)
+                    diag_headers = dict(base_headers)
+                    if cookie_jar:
+                        diag_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
+                    _, diag_bytes = _pg4_http_call('GET', '/pgadmin4/login', headers=diag_headers)
+                    m_msg = re.search(r'"messages"\s*:\s*(\[\[[^\]]+\]\])', diag_bytes.decode('utf-8', errors='replace'))
+                    if m_msg:
+                        flash_msg = f" messages={m_msg.group(1)}"
+                except Exception:
+                    flash_msg = ''
+                logger.warning(f"pgAdmin 4 SSO login POST {post_url} returned status {auth_resp.status} (location={auth_loc!r}){flash_msg}")
         except Exception as exc:
             logger.warning(f"pgAdmin 4 SSO launch error: {exc}")
         return resp
@@ -1567,6 +1611,7 @@ def configure_pgadmin4_runtime(admin_email: str = '', admin_password: str = '') 
 SERVER_MODE = True
 DEFAULT_SERVER = '127.0.0.1'
 DEFAULT_SERVER_PORT = 5050
+PROXY_X_FOR_COUNT = 1
 PROXY_X_HOST_COUNT = 1
 PROXY_X_PREFIX_COUNT = 1
 DATA_DIR = '/var/lib/pgadmin'
@@ -1576,6 +1621,7 @@ SESSION_DB_PATH = os.path.join(DATA_DIR, 'sessions')
 STORAGE_DIR = os.path.join(DATA_DIR, 'storage')
 MASTER_PASSWORD_REQUIRED = False
 ENHANCED_COOKIE_PROTECTION = False
+ALLOW_SPECIAL_EMAIL_DOMAINS = ['local', 'localhost', 'test', 'invalid']
 """
     _write_privileged_file(pg_dir / 'web' / 'config_local.py', config_local)
 
@@ -1698,7 +1744,8 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
         cfg_local = pg_dir / 'web' / 'config_local.py'
         if cfg_local.exists():
             try:
-                if 'ENHANCED_COOKIE_PROTECTION' not in cfg_local.read_text(errors='ignore'):
+                cfg_txt = cfg_local.read_text(errors='ignore')
+                if 'ENHANCED_COOKIE_PROTECTION' not in cfg_txt or 'PROXY_X_FOR_COUNT' not in cfg_txt:
                     needs_rewrite = True
             except Exception:
                 pass
@@ -1706,12 +1753,29 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
     if needs_rewrite:
         return configure_pgadmin4_runtime(admin_email=admin_email)
 
+    prefix = _priv_prefix()
     if not is_pgadmin4_running():
-        prefix = _priv_prefix()
         res = subprocess.run(prefix + ['systemctl', 'start', 'pgadmin4'], capture_output=True, text=True, timeout=15)
         if res.returncode != 0:
             return {'success': False, 'error': res.stderr or res.stdout or 'Failed to start pgadmin4'}
         _wait_for_pgadmin4_port()
+    elif not os.environ.get('W3PANEL_PGADMIN4_DIR'):
+        # Restart if config_local.py or pgadmin4.service was updated after the active process started
+        try:
+            pid_res = subprocess.run(
+                prefix + ['systemctl', 'show', 'pgadmin4', '-p', 'MainPID', '--value'],
+                capture_output=True, text=True, timeout=5,
+            )
+            pid = (pid_res.stdout or '').strip()
+            proc_dir = Path(f'/proc/{pid}') if pid.isdigit() and pid != '0' else None
+            cfg_local = pg_dir / 'web' / 'config_local.py'
+            if proc_dir and proc_dir.exists() and cfg_local.exists():
+                latest_cfg = max(cfg_local.stat().st_mtime, unit_file.stat().st_mtime)
+                if latest_cfg > proc_dir.stat().st_mtime:
+                    subprocess.run(prefix + ['systemctl', 'restart', 'pgadmin4'], capture_output=True, text=True, timeout=15)
+                    _wait_for_pgadmin4_port()
+        except Exception:
+            pass
     return {'success': True}
 
 

@@ -635,8 +635,13 @@ class DbAdminToolsIntegrationTests(TestCase):
                 with patch('services.database.manager.subprocess.run', side_effect=_fake_subproc_run) as mock_run:
                     adm_cred = provision_pgadmin4_sso_credentials(self.admin)
                     self.assertTrue(adm_cred['success'])
-                    self.assertEqual(adm_cred['email'], 'dbadmin@local.test')
+                    # Special-use .test/.local domains map to localhost.localdomain for pgAdmin email_validator
+                    self.assertEqual(adm_cred['email'], 'admin@localhost.localdomain')
                     self.assertEqual(adm_cred['db_user'], 'w3p_admin_pg4')
+                    real_admin = User.objects.create_user('realadm', 'realadm@example.com', 'Pass123!', role='admin')
+                    real_cred = provision_pgadmin4_sso_credentials(real_admin)
+                    self.assertTrue(real_cred['success'])
+                    self.assertEqual(real_cred['email'], 'realadm@example.com')
                     for c_obj in mock_run.call_args_list:
                         cmd_str = ' '.join(str(x) for x in c_obj.args[0])
                         self.assertNotIn(adm_cred['password'], cmd_str)
@@ -724,15 +729,19 @@ class DbAdminToolsIntegrationTests(TestCase):
                         ]),
                     )
                     fail_post_resp.read.return_value = b''
-                    fake_conn.getresponse.side_effect = [login_get_resp, fail_post_resp]
+                    fail_diag_resp = MagicMock(status=200, headers=_FakeHeaders([]))
+                    fail_diag_resp.read.return_value = b'{"messages": [["Warning", "Email/Username is not valid"]]}'
+                    fake_conn.getresponse.side_effect = [login_get_resp, fail_post_resp, fail_diag_resp]
                     failed_launch = c_adm.get('/services/db-tool/pgadmin4/', **adm_extra)
                     self.assertEqual(failed_launch.status_code, 302)
                     self.assertNotIn('pga4_session', failed_launch.cookies)
 
-                # Verify configure_pgadmin4_runtime disables ENHANCED_COOKIE_PROTECTION for proxied SSO
+                # Verify configure_pgadmin4_runtime disables ENHANCED_COOKIE_PROTECTION and enables PROXY_X_FOR_COUNT
                 from services.database.manager import configure_pgadmin4_runtime
                 with patch('services.database.manager.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')), \
                      patch('services.database.manager.configure_db_admin_webserver', return_value={'success': True}):
                     cfg = configure_pgadmin4_runtime(admin_email='dbadmin@local.test', admin_password='pw')
                     self.assertTrue(cfg['success'])
-                    self.assertIn('ENHANCED_COOKIE_PROTECTION = False', (pg4_dir / 'web' / 'config_local.py').read_text())
+                    cfg_text = (pg4_dir / 'web' / 'config_local.py').read_text()
+                    self.assertIn('ENHANCED_COOKIE_PROTECTION = False', cfg_text)
+                    self.assertIn('PROXY_X_FOR_COUNT = 1', cfg_text)
