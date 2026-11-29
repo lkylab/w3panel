@@ -606,6 +606,9 @@ class DbAdminToolsIntegrationTests(TestCase):
                 class _FakeHeaders(list):
                     def get_all(self, name):
                         return [v for k, v in self if k.lower() == name.lower()]
+                    def get(self, name, default=None):
+                        vals = self.get_all(name)
+                        return vals[0] if vals else default
 
                 login_get_resp = MagicMock(
                     status=200,
@@ -618,7 +621,10 @@ class DbAdminToolsIntegrationTests(TestCase):
 
                 login_post_resp = MagicMock(
                     status=302,
-                    headers=_FakeHeaders([('Set-Cookie', 'pga4_session=authed_pg4_999; Path=/pgadmin4; HttpOnly; SameSite=Lax')]),
+                    headers=_FakeHeaders([
+                        ('Location', '/pgadmin4/browser/'),
+                        ('Set-Cookie', 'pga4_session=authed_pg4_999; Path=/pgadmin4; HttpOnly; SameSite=Lax'),
+                    ]),
                 )
                 login_post_resp.read.return_value = b''
 
@@ -629,16 +635,32 @@ class DbAdminToolsIntegrationTests(TestCase):
                      patch('services.database.manager.ensure_pgadmin4_service_ready', return_value={'success': True}), \
                      patch('services.database.manager.provision_pgadmin4_sso_credentials', return_value={'success': True, 'email': 'dbadmin@local.test', 'password': 'pw', 'db_user': 'w3p_admin_pg4'}), \
                      patch('services.database.manager.http.client.HTTPConnection', return_value=fake_conn):
-                    launch = c_adm.get('/services/db-tool/pgadmin4/', **adm_extra)
+                    launch = c_adm.get(
+                        '/services/db-tool/pgadmin4/',
+                        HTTP_USER_AGENT='Mozilla/5.0 W3Test',
+                        HTTP_ACCEPT_LANGUAGE='en-US,en;q=0.9',
+                        **adm_extra,
+                    )
                     self.assertEqual(launch.status_code, 302)
                     self.assertEqual(launch.url, '/pgadmin4/')
                     self.assertEqual(launch.cookies['pga4_session'].value, 'authed_pg4_999')
                     req_calls = fake_conn.request.call_args_list
                     self.assertEqual(req_calls[0].args[0], 'GET')
                     self.assertEqual(req_calls[0].args[1], '/pgadmin4/login')
+                    self.assertEqual(req_calls[0].kwargs['headers']['User-Agent'], 'Mozilla/5.0 W3Test')
+                    self.assertEqual(req_calls[0].kwargs['headers']['Accept-Language'], 'en-US,en;q=0.9')
                     self.assertEqual(req_calls[1].args[0], 'POST')
                     self.assertEqual(req_calls[1].args[1], '/pgadmin4/authenticate/login')
+                    self.assertEqual(req_calls[1].kwargs['headers']['User-Agent'], 'Mozilla/5.0 W3Test')
                     self.assertEqual(req_calls[1].kwargs['headers']['X-CSRFToken'], 'csrf_xyz_123')
                     self.assertEqual(req_calls[1].kwargs['headers']['X-pgA-CSRFToken'], 'csrf_xyz_123')
                     self.assertIn(b'csrf_token=csrf_xyz_123', req_calls[1].kwargs['body'])
                     self.assertIn(b'internal_button=Login', req_calls[1].kwargs['body'])
+
+                # Verify configure_pgadmin4_runtime disables ENHANCED_COOKIE_PROTECTION for proxied SSO
+                from services.database.manager import configure_pgadmin4_runtime
+                with patch('services.database.manager.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')), \
+                     patch('services.database.manager.configure_db_admin_webserver', return_value={'success': True}):
+                    cfg = configure_pgadmin4_runtime(admin_email='dbadmin@local.test', admin_password='pw')
+                    self.assertTrue(cfg['success'])
+                    self.assertIn('ENHANCED_COOKIE_PROTECTION = False', (pg4_dir / 'web' / 'config_local.py').read_text())

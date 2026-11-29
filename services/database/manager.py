@@ -1298,6 +1298,10 @@ def launch_db_tool(request, tool: str, panel_user):
             'X-Scheme': proto,
             'X-Script-Name': '/pgadmin4',
         }
+        if request.META.get('HTTP_USER_AGENT'):
+            base_headers['User-Agent'] = request.META['HTTP_USER_AGENT']
+        if request.META.get('HTTP_ACCEPT_LANGUAGE'):
+            base_headers['Accept-Language'] = request.META['HTTP_ACCEPT_LANGUAGE']
 
         def _pg4_http_call(method: str, path: str, body: bytes | None = None, headers: dict | None = None):
             conn = None
@@ -1363,7 +1367,8 @@ def launch_db_tool(request, tool: str, panel_user):
             if cookie_jar:
                 auth_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
             auth_resp, _ = _pg4_http_call('POST', post_url, body=payload, headers=auth_headers)
-            if auth_resp.status in (301, 302, 303):
+            auth_loc = auth_resp.headers.get('Location', '')
+            if auth_resp.status in (301, 302, 303) and '/login' not in auth_loc.lower():
                 for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
                     parsed = SimpleCookie()
                     parsed.load(raw_cookie)
@@ -1377,7 +1382,7 @@ def launch_db_tool(request, tool: str, panel_user):
                     if request.is_secure():
                         resp.cookies[cname]['secure'] = True
             else:
-                logger.warning(f"pgAdmin 4 SSO login POST {post_url} returned status {auth_resp.status}")
+                logger.warning(f"pgAdmin 4 SSO login POST {post_url} returned status {auth_resp.status} (location={auth_loc!r})")
         except Exception as exc:
             logger.warning(f"pgAdmin 4 SSO launch error: {exc}")
         return resp
@@ -1536,6 +1541,7 @@ SQLITE_PATH = os.path.join(DATA_DIR, 'pgadmin4.db')
 SESSION_DB_PATH = os.path.join(DATA_DIR, 'sessions')
 STORAGE_DIR = os.path.join(DATA_DIR, 'storage')
 MASTER_PASSWORD_REQUIRED = False
+ENHANCED_COOKIE_PROTECTION = False
 """
     _write_privileged_file(pg_dir / 'web' / 'config_local.py', config_local)
 
@@ -1648,6 +1654,18 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
                 needs_rewrite = True
         except Exception:
             needs_rewrite = True
+
+    if not needs_rewrite:
+        cfg_local = pg_dir / 'web' / 'config_local.py'
+        if cfg_local.exists():
+            try:
+                if 'ENHANCED_COOKIE_PROTECTION' not in cfg_local.read_text(errors='ignore'):
+                    res_cfg = configure_pgadmin4_runtime(admin_email=admin_email)
+                    if res_cfg.get('success') and is_pgadmin4_running():
+                        subprocess.run(_priv_prefix() + ['systemctl', 'restart', 'pgadmin4'], capture_output=True, text=True, timeout=15)
+                    return res_cfg
+            except Exception:
+                pass
 
     if needs_rewrite:
         return configure_pgadmin4_runtime(admin_email=admin_email)
