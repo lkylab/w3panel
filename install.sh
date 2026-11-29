@@ -69,11 +69,20 @@ echo -e "  Arch: ${ARCH_LABEL}   OS: ${OS_ID} ${OS_VER}"
 echo ""
 
 # ── CLI Arguments ─────────────────────────────────────────────────────────────
+FORCE_INSTALL="false"
 for arg in "$@"; do
     case "$arg" in
         --branch=*) BRANCH="${arg#*=}" ;;
+        --force)    FORCE_INSTALL="true" ;;
     esac
 done
+
+# ── Already-installed check ───────────────────────────────────────────────────
+if [[ "$FORCE_INSTALL" != "true" ]] && [[ -f "$INSTALL_DIR/manage.py" || -f "$SERVICE_DIR/w3panel-admin.service" || -f "$SERVICE_DIR/w3panel-user.service" ]]; then
+    warn "W3Panel is already installed at $INSTALL_DIR."
+    info "Run 'sudo w3panel-update' to update, or pass '--force' to reinstall."
+    exit 0
+fi
 
 # ── System packages ───────────────────────────────────────────────────────────
 info "Installing core system packages..."
