@@ -611,7 +611,10 @@ class DbAdminToolsIntegrationTests(TestCase):
                     status=200,
                     headers=_FakeHeaders([('Set-Cookie', 'pga4_session=init_tok; Path=/pgadmin4; HttpOnly; SameSite=Lax')]),
                 )
-                login_get_resp.read.return_value = b'<form><input id="csrf_token" name="csrf_token" type="hidden" value="csrf_xyz_123"></form>'
+                login_get_resp.read.return_value = (
+                    b'<script>window.renderSecurityPage({&#34;loginUrl&#34;: &#34;/pgadmin4/authenticate/login&#34;, '
+                    b'&#34;csrfToken&#34;: &#34;csrf_xyz_123&#34;});</script>'
+                )
 
                 login_post_resp = MagicMock(
                     status=302,
@@ -636,4 +639,6 @@ class DbAdminToolsIntegrationTests(TestCase):
                     self.assertEqual(req_calls[1].args[0], 'POST')
                     self.assertEqual(req_calls[1].args[1], '/pgadmin4/authenticate/login')
                     self.assertEqual(req_calls[1].kwargs['headers']['X-CSRFToken'], 'csrf_xyz_123')
+                    self.assertEqual(req_calls[1].kwargs['headers']['X-pgA-CSRFToken'], 'csrf_xyz_123')
                     self.assertIn(b'csrf_token=csrf_xyz_123', req_calls[1].kwargs['body'])
+                    self.assertIn(b'internal_button=Login', req_calls[1].kwargs['body'])

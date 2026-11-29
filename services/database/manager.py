@@ -1033,14 +1033,36 @@ def provision_phpmyadmin_sso_credentials(panel_user) -> dict:
 
 
 def _extract_pgadmin_csrf_token(html_text: str) -> str:
-    """Extract Flask-WTF csrf_token value from pgAdmin 4 login HTML."""
-    for input_tag in re.findall(r'<input\b[^>]*>', html_text or '', flags=re.IGNORECASE):
+    """Extract Flask-WTF csrf_token value from pgAdmin 4 login HTML or React page_props."""
+    import html as html_lib
+    text = html_lib.unescape(html_text or '')
+    for input_tag in re.findall(r'<input\b[^>]*>', text, flags=re.IGNORECASE):
         if re.search(r'\bname=["\']csrf_token["\']', input_tag, flags=re.IGNORECASE):
             val_m = re.search(r'\bvalue=["\']([^"\']+)["\']', input_tag, flags=re.IGNORECASE)
             if val_m:
                 return val_m.group(1)
-    js_m = re.search(r'"csrf_token"\s*:\s*"([^"]+)"', html_text or '')
-    return js_m.group(1) if js_m else ''
+    for pat in (
+        r'["\']csrfToken["\']\s*:\s*["\']([^"\']+)["\']',
+        r'["\']csrf_token["\']\s*:\s*["\']([^"\']+)["\']',
+    ):
+        m = re.search(pat, text)
+        if m:
+            return m.group(1)
+    return ''
+
+
+def _extract_pgadmin_login_url(html_text: str) -> str:
+    """Extract loginUrl from pgAdmin 4 React page_props when present."""
+    import html as html_lib
+    text = html_lib.unescape(html_text or '')
+    m = re.search(r'["\']loginUrl["\']\s*:\s*["\']([^"\']+)["\']', text)
+    if m:
+        url = m.group(1).strip()
+        if url.startswith('/pgadmin4/'):
+            return url
+        if url.startswith('/'):
+            return '/pgadmin4' + url
+    return '/pgadmin4/authenticate/login'
 
 
 def _provision_pgadmin4_postgres_role(panel_user) -> tuple[str, str, list[str]]:
@@ -1158,19 +1180,39 @@ with app.test_request_context():
     role_name = 'Administrator' if is_admin else 'User'
     role_obj = Role.query.filter_by(name=role_name).first()
     if usr is None:
-        from pgadmin.tools.user_management import create_user
-        from pgadmin.utils.constants import INTERNAL
-        ok, msg = create_user({{
-            'email': email,
-            'role': role_obj.id if role_obj else (1 if is_admin else 2),
-            'active': True,
-            'auth_source': INTERNAL,
-            'newPassword': password,
-            'confirmPassword': password,
-        }})
-        if not ok:
-            raise RuntimeError(str(msg))
-        usr = User.query.filter_by(email=email).first()
+        created = False
+        try:
+            from pgadmin.tools.user_management import create_user
+            from pgadmin.utils.constants import INTERNAL
+            ok, msg = create_user({{
+                'email': email,
+                'role': role_obj.id if role_obj else (1 if is_admin else 2),
+                'active': True,
+                'auth_source': INTERNAL,
+                'newPassword': password,
+                'confirmPassword': password,
+            }})
+            created = bool(ok)
+        except Exception:
+            created = False
+        if not created:
+            import uuid
+            from pgadmin.utils.constants import INTERNAL
+            kwargs = dict(
+                username=email,
+                email=email,
+                password=hash_password(password),
+                roles=[role_obj] if role_obj else [],
+                active=True,
+                auth_source=INTERNAL,
+            )
+            if hasattr(User, 'fs_uniquifier'):
+                kwargs['fs_uniquifier'] = uuid.uuid4().hex
+            usr = User(**kwargs)
+            db.session.add(usr)
+            db.session.commit()
+        else:
+            usr = User.query.filter_by(email=email).first()
     else:
         usr.password = hash_password(password)
         usr.active = True
@@ -1244,6 +1286,7 @@ def launch_db_tool(request, tool: str, panel_user):
 
         cred_res = provision_pgadmin4_sso_credentials(panel_user)
         if not cred_res.get('success'):
+            logger.warning(f"pgAdmin 4 SSO credential provisioning failed: {cred_res.get('error')}")
             return resp
 
         req_host = request.get_host()
@@ -1255,60 +1298,88 @@ def launch_db_tool(request, tool: str, panel_user):
             'X-Scheme': proto,
             'X-Script-Name': '/pgadmin4',
         }
-        conn = None
+
+        def _pg4_http_call(method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+            conn = None
+            try:
+                conn = http.client.HTTPConnection('127.0.0.1', 5050, timeout=10)
+                conn.request(method, path, body=body, headers=headers or {})
+                r = conn.getresponse()
+                return r, r.read()
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
         try:
-            conn = http.client.HTTPConnection('127.0.0.1', 5050, timeout=10)
-            conn.request('GET', '/pgadmin4/login', headers=base_headers)
-            login_resp = conn.getresponse()
-            login_html = login_resp.read().decode('utf-8', errors='replace')
-            csrf_token = _extract_pgadmin_csrf_token(login_html)
-
             cookie_jar = {}
-            for raw_cookie in (login_resp.headers.get_all('Set-Cookie') or []):
-                parsed = SimpleCookie()
-                parsed.load(raw_cookie)
-                for cname, morsel in parsed.items():
-                    cookie_jar[cname] = (morsel.value, morsel)
-
-            if csrf_token:
-                payload = urllib.parse.urlencode({
-                    'csrf_token': csrf_token,
-                    'email': cred_res['email'],
-                    'password': cred_res['password'],
-                }).encode()
-                auth_headers = {
-                    **base_headers,
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'Content-Length': str(len(payload)),
-                    'X-CSRFToken': csrf_token,
-                    'Referer': f"{proto}://{req_host}/pgadmin4/login",
-                }
+            login_path = '/pgadmin4/login'
+            login_html = ''
+            for _ in range(3):
+                get_headers = dict(base_headers)
                 if cookie_jar:
-                    auth_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
-                conn.request('POST', '/pgadmin4/authenticate/login', body=payload, headers=auth_headers)
-                auth_resp = conn.getresponse()
-                auth_resp.read()
-                if auth_resp.status in (200, 301, 302, 303):
-                    for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
-                        parsed = SimpleCookie()
-                        parsed.load(raw_cookie)
-                        for cname, morsel in parsed.items():
-                            cookie_jar[cname] = (morsel.value, morsel)
-                    for cname, (cval, morsel) in cookie_jar.items():
-                        resp.cookies[cname] = cval
-                        resp.cookies[cname]['path'] = morsel.get('path') or '/pgadmin4'
-                        resp.cookies[cname]['httponly'] = True
-                        resp.cookies[cname]['samesite'] = 'Lax'
-                        if request.is_secure():
-                            resp.cookies[cname]['secure'] = True
-        except Exception:
-            pass
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
+                    get_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
+                login_resp, login_bytes = _pg4_http_call('GET', login_path, headers=get_headers)
+                for raw_cookie in (login_resp.headers.get_all('Set-Cookie') or []):
+                    parsed = SimpleCookie()
+                    parsed.load(raw_cookie)
+                    for cname, morsel in parsed.items():
+                        cookie_jar[cname] = (morsel.value, morsel)
+                if login_resp.status in (301, 302, 303, 307, 308):
+                    loc = login_resp.headers.get('Location', '')
+                    if loc.startswith('http://') or loc.startswith('https://'):
+                        loc = urllib.parse.urlsplit(loc).path + (
+                            ('?' + urllib.parse.urlsplit(loc).query) if urllib.parse.urlsplit(loc).query else ''
+                        )
+                    if loc:
+                        login_path = loc if loc.startswith('/pgadmin4') else ('/pgadmin4' + loc if loc.startswith('/') else login_path)
+                        continue
+                login_html = login_bytes.decode('utf-8', errors='replace')
+                break
+
+            csrf_token = _extract_pgadmin_csrf_token(login_html)
+            post_url = _extract_pgadmin_login_url(login_html)
+
+            if not csrf_token:
+                logger.warning("pgAdmin 4 SSO login skipped: could not extract csrf_token/csrfToken from /pgadmin4/login")
+                return resp
+
+            payload = urllib.parse.urlencode({
+                'csrf_token': csrf_token,
+                'email': cred_res['email'],
+                'password': cred_res['password'],
+                'internal_button': 'Login',
+            }).encode()
+            auth_headers = {
+                **base_headers,
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Content-Length': str(len(payload)),
+                'X-CSRFToken': csrf_token,
+                'X-pgA-CSRFToken': csrf_token,
+                'Referer': f"{proto}://{req_host}{login_path}",
+            }
+            if cookie_jar:
+                auth_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
+            auth_resp, _ = _pg4_http_call('POST', post_url, body=payload, headers=auth_headers)
+            if auth_resp.status in (301, 302, 303):
+                for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
+                    parsed = SimpleCookie()
+                    parsed.load(raw_cookie)
+                    for cname, morsel in parsed.items():
+                        cookie_jar[cname] = (morsel.value, morsel)
+                for cname, (cval, morsel) in cookie_jar.items():
+                    resp.cookies[cname] = cval
+                    resp.cookies[cname]['path'] = morsel.get('path') or '/pgadmin4'
+                    resp.cookies[cname]['httponly'] = True
+                    resp.cookies[cname]['samesite'] = 'Lax'
+                    if request.is_secure():
+                        resp.cookies[cname]['secure'] = True
+            else:
+                logger.warning(f"pgAdmin 4 SSO login POST {post_url} returned status {auth_resp.status}")
+        except Exception as exc:
+            logger.warning(f"pgAdmin 4 SSO launch error: {exc}")
         return resp
 
     ensure_phpmyadmin_signon_configured()
