@@ -99,6 +99,12 @@ sudo -u "$PANEL_USER" "$VENV_DIR/bin/python" manage.py collectstatic --noinput
 success "Migrations and static files completed"
 
 info "Restarting W3Panel services..."
+for unit_file in /etc/systemd/system/w3panel-admin.service /etc/systemd/system/w3panel-user.service; do
+    if [[ -f "$unit_file" ]] && grep -q -- '--timeout 300' "$unit_file"; then
+        sed -i 's/--timeout 300/--timeout 1800/g' "$unit_file"
+    fi
+done
+systemctl daemon-reload
 systemctl restart w3panel-admin w3panel-user
 success "Services restarted"
 

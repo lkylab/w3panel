@@ -3678,129 +3678,154 @@ def admin_wizard_provision(request):
         def sse(payload):
             return f"data: {json.dumps(payload)}\n\n"
 
+        def _safe_start_service(svc_name: str) -> str:
+            try:
+                res = _run_privileged(['systemctl', 'enable', '--now', svc_name], timeout=30)
+                return 'active' if (res is None or res.returncode == 0) else 'failed'
+            except Exception as exc:
+                logger.warning(f"Service start warning for {svc_name}: {exc}")
+                return 'failed'
+
         has_error = False
-        yield sse({
-            'status': 'running',
-            'percent': 10,
-            'step': 'Saved server settings & stack preferences',
-            'line': f'>> [1/4] Configuration saved. Packages to install: {", ".join(install_pkgs) or "None"}',
-        })
-
-        if install_pkgs:
+        try:
             yield sse({
                 'status': 'running',
-                'percent': 20,
-                'step': 'Updating APT package index...',
-                'line': '>> [2/4] Updating APT package lists...',
-            })
-            for line in _stream_cmd(['apt-get', 'update', '-y']):
-                yield sse({'status': 'running', 'percent': 28, 'step': 'Updating APT package index...', 'line': line})
-
-            yield sse({
-                'status': 'running',
-                'percent': 35,
-                'step': f'Installing {len(install_pkgs)} server packages...',
-                'line': f'>> [3/4] Installing: {" ".join(install_pkgs)}',
-            })
-            for line in _stream_cmd(['apt-get', 'install', '-y'] + install_pkgs):
-                if line.startswith('>> [ERROR]'):
-                    has_error = True
-                yield sse({'status': 'running', 'percent': 65, 'step': 'Installing server packages...', 'line': line})
-
-            yield sse({
-                'status': 'running',
-                'percent': 80,
-                'step': 'Enabling and starting services...',
-                'line': '>> [4/4] Starting installed services...',
-            })
-            for svc in services_to_start:
-                res = _run_privileged(['systemctl', 'enable', '--now', svc], timeout=15)
-                state = 'active' if (res is None or res.returncode == 0) else 'failed'
-                yield sse({'status': 'running', 'percent': 84, 'step': f'Service {svc}: {state}', 'line': f'>> Service {svc}: {state.upper()}'})
-        else:
-            yield sse({
-                'status': 'running',
-                'percent': 75,
-                'step': 'Selected packages already installed',
-                'line': '>> [2/4] All selected packages are already installed.',
+                'percent': 10,
+                'step': 'Saved server settings & stack preferences',
+                'line': f'>> [1/4] Configuration saved. Packages to install: {", ".join(install_pkgs) or "None"}',
             })
 
-        from services.database import is_mariadb_installed, is_postgresql_installed
-        from services.webserver.manager import _has_sudo as _ws_has_sudo
-        if os.geteuid() == 0 or _ws_has_sudo():
-            for db_opt, tool_opt, check_fn, db_pkgs, svc_name, label in (
-                ('enable_mariadb', 'enable_phpmyadmin', is_mariadb_installed, ['mariadb-server', 'mariadb-client'], 'mariadb', 'MariaDB'),
-                ('enable_postgresql', 'enable_pgadmin4', is_postgresql_installed, ['postgresql', 'postgresql-contrib'], 'postgresql', 'PostgreSQL'),
-            ):
-                if (opts.get(db_opt) or opts.get(tool_opt)) and not check_fn():
-                    yield sse({'status': 'running', 'percent': 86, 'step': f'Installing {label}...', 'line': f'>> Ensuring {label} is installed before admin tools...'})
-                    for line in _stream_cmd(['apt-get', 'install', '-y'] + db_pkgs):
-                        yield sse({'status': 'running', 'percent': 88, 'step': f'Installing {label}...', 'line': line})
-                    _run_privileged(['systemctl', 'enable', '--now', svc_name], timeout=15)
+            if install_pkgs:
+                yield sse({
+                    'status': 'running',
+                    'percent': 20,
+                    'step': 'Updating APT package index...',
+                    'line': '>> [2/4] Updating APT package lists...',
+                })
+                for line in _stream_cmd(['apt-get', 'update', '-y']):
+                    yield sse({'status': 'running', 'percent': 28, 'step': 'Updating APT package index...', 'line': line})
 
-        if opts['tune_mariadb']:
-            try:
-                apply_database_tuning()
-                yield sse({'status': 'running', 'percent': 90, 'step': 'Applied MariaDB Low-RAM tuning', 'line': '>> MariaDB Low-RAM tuning applied.'})
-            except Exception as e:
-                yield sse({'status': 'running', 'percent': 90, 'step': 'MariaDB tuning skipped', 'line': f'>> [WARNING] MariaDB tuning skipped: {e}'})
+                yield sse({
+                    'status': 'running',
+                    'percent': 35,
+                    'step': f'Installing {len(install_pkgs)} server packages...',
+                    'line': f'>> [3/4] Installing: {" ".join(install_pkgs)}',
+                })
+                for line in _stream_cmd(['apt-get', 'install', '-y'] + install_pkgs):
+                    if line.startswith('>> [ERROR]'):
+                        has_error = True
+                    yield sse({'status': 'running', 'percent': 65, 'step': 'Installing server packages...', 'line': line})
 
-        if opts.get('enable_phpmyadmin'):
-            from services.database import install_phpmyadmin
-            pma_res = install_phpmyadmin()
-            if pma_res.get('success'):
-                yield sse({'status': 'running', 'percent': 92, 'step': 'phpMyAdmin installed', 'line': '>> phpMyAdmin configured at /phpmyadmin/'})
+                yield sse({
+                    'status': 'running',
+                    'percent': 80,
+                    'step': 'Enabling and starting services...',
+                    'line': '>> [4/4] Starting installed services...',
+                })
+                for svc in services_to_start:
+                    state = _safe_start_service(svc)
+                    yield sse({'status': 'running', 'percent': 84, 'step': f'Service {svc}: {state}', 'line': f'>> Service {svc}: {state.upper()}'})
             else:
-                yield sse({'status': 'running', 'percent': 92, 'step': 'phpMyAdmin skipped', 'line': f">> [WARNING] phpMyAdmin skipped: {pma_res.get('error', '')}"})
+                yield sse({
+                    'status': 'running',
+                    'percent': 75,
+                    'step': 'Selected packages already installed',
+                    'line': '>> [2/4] All selected packages are already installed.',
+                })
 
-        if opts.get('enable_pgadmin4'):
-            from services.database import install_pgadmin4
-            pg4_res = install_pgadmin4(admin_email=SystemSetting.get('admin_email', ''))
-            if pg4_res.get('success'):
-                yield sse({'status': 'running', 'percent': 94, 'step': 'pgAdmin 4 installed', 'line': f">> pgAdmin 4 configured at /pgadmin4/ (login: {pg4_res.get('email')})"})
+            from services.database import is_mariadb_installed, is_postgresql_installed
+            from services.webserver.manager import _has_sudo as _ws_has_sudo
+            if os.geteuid() == 0 or _ws_has_sudo():
+                for db_opt, tool_opt, check_fn, db_pkgs, svc_name, label in (
+                    ('enable_mariadb', 'enable_phpmyadmin', is_mariadb_installed, ['mariadb-server', 'mariadb-client'], 'mariadb', 'MariaDB'),
+                    ('enable_postgresql', 'enable_pgadmin4', is_postgresql_installed, ['postgresql', 'postgresql-contrib'], 'postgresql', 'PostgreSQL'),
+                ):
+                    if (opts.get(db_opt) or opts.get(tool_opt)) and not check_fn():
+                        yield sse({'status': 'running', 'percent': 86, 'step': f'Installing {label}...', 'line': f'>> Ensuring {label} is installed before admin tools...'})
+                        for line in _stream_cmd(['apt-get', 'install', '-y'] + db_pkgs):
+                            yield sse({'status': 'running', 'percent': 88, 'step': f'Installing {label}...', 'line': line})
+                        _safe_start_service(svc_name)
+
+            if opts['tune_mariadb']:
+                try:
+                    apply_database_tuning()
+                    yield sse({'status': 'running', 'percent': 90, 'step': 'Applied MariaDB Low-RAM tuning', 'line': '>> MariaDB Low-RAM tuning applied.'})
+                except Exception as e:
+                    yield sse({'status': 'running', 'percent': 90, 'step': 'MariaDB tuning skipped', 'line': f'>> [WARNING] MariaDB tuning skipped: {e}'})
+
+            if opts.get('enable_phpmyadmin'):
+                try:
+                    from services.database import install_phpmyadmin
+                    yield sse({'status': 'running', 'percent': 91, 'step': 'Installing phpMyAdmin...', 'line': '>> Installing phpMyAdmin...'})
+                    pma_res = install_phpmyadmin()
+                    if pma_res.get('success'):
+                        yield sse({'status': 'running', 'percent': 92, 'step': 'phpMyAdmin installed', 'line': '>> phpMyAdmin configured at /phpmyadmin/'})
+                    else:
+                        yield sse({'status': 'running', 'percent': 92, 'step': 'phpMyAdmin skipped', 'line': f">> [WARNING] phpMyAdmin skipped: {pma_res.get('error', '')}"})
+                except Exception as e:
+                    yield sse({'status': 'running', 'percent': 92, 'step': 'phpMyAdmin skipped', 'line': f'>> [WARNING] phpMyAdmin skipped: {e}'})
+
+            if opts.get('enable_pgadmin4'):
+                try:
+                    from services.database import install_pgadmin4
+                    yield sse({'status': 'running', 'percent': 93, 'step': 'Installing pgAdmin 4...', 'line': '>> Installing pgAdmin 4...'})
+                    pg4_res = install_pgadmin4(admin_email=SystemSetting.get('admin_email', ''))
+                    if pg4_res.get('success'):
+                        yield sse({'status': 'running', 'percent': 94, 'step': 'pgAdmin 4 installed', 'line': f">> pgAdmin 4 configured at /pgadmin4/ (login: {pg4_res.get('email')})"})
+                    else:
+                        yield sse({'status': 'running', 'percent': 94, 'step': 'pgAdmin 4 skipped', 'line': f">> [WARNING] pgAdmin 4 skipped: {pg4_res.get('error', '')}"})
+                except Exception as e:
+                    yield sse({'status': 'running', 'percent': 94, 'step': 'pgAdmin 4 skipped', 'line': f'>> [WARNING] pgAdmin 4 skipped: {e}'})
+
+            if opts['enable_mail']:
+                try:
+                    from services.mail import configure_mail_stack
+                    configure_mail_stack()
+                    yield sse({'status': 'running', 'percent': 95, 'step': 'Configured Postfix, Dovecot, DKIM & Spam Stack', 'line': '>> Mail server stack configured (Postfix + Dovecot + DKIM + Spam filter).'})
+                except Exception as e:
+                    yield sse({'status': 'running', 'percent': 95, 'step': 'Mail stack configuration warning', 'line': f'>> [WARNING] Mail stack config skipped: {e}'})
+
+            if opts.get('enable_snappymail'):
+                try:
+                    from services.mail import install_snappymail
+                    sm_res = install_snappymail()
+                    if sm_res.get('success'):
+                        yield sse({'status': 'running', 'percent': 96, 'step': 'SnappyMail Webmail installed', 'line': '>> SnappyMail Webmail configured at /snappymail/'})
+                    else:
+                        yield sse({'status': 'running', 'percent': 96, 'step': 'SnappyMail Webmail skipped', 'line': f">> [WARNING] SnappyMail skipped: {sm_res.get('error', '')}"})
+                except Exception as e:
+                    yield sse({'status': 'running', 'percent': 96, 'step': 'SnappyMail Webmail skipped', 'line': f'>> [WARNING] SnappyMail skipped: {e}'})
+
+            if opts['enable_ufw']:
+                try:
+                    _apply_wizard_ufw(opts)
+                    yield sse({'status': 'running', 'percent': 96, 'step': 'Configured UFW firewall rules', 'line': '>> UFW firewall baseline applied.'})
+                except Exception as e:
+                    yield sse({'status': 'running', 'percent': 96, 'step': 'UFW configuration skipped', 'line': f'>> [WARNING] UFW skipped: {e}'})
+
+            if has_error:
+                yield sse({
+                    'status': 'error',
+                    'percent': 100,
+                    'step': 'Setup finished with package errors',
+                    'error': 'One or more packages failed to install. Check the log above.',
+                })
             else:
-                yield sse({'status': 'running', 'percent': 94, 'step': 'pgAdmin 4 skipped', 'line': f">> [WARNING] pgAdmin 4 skipped: {pg4_res.get('error', '')}"})
-
-        if opts['enable_mail']:
-            try:
-                from services.mail import configure_mail_stack
-                configure_mail_stack()
-                yield sse({'status': 'running', 'percent': 95, 'step': 'Configured Postfix, Dovecot, DKIM & Spam Stack', 'line': '>> Mail server stack configured (Postfix + Dovecot + DKIM + Spam filter).'})
-            except Exception as e:
-                yield sse({'status': 'running', 'percent': 95, 'step': 'Mail stack configuration warning', 'line': f'>> [WARNING] Mail stack config skipped: {e}'})
-
-        if opts.get('enable_snappymail'):
-            try:
-                from services.mail import install_snappymail
-                sm_res = install_snappymail()
-                if sm_res.get('success'):
-                    yield sse({'status': 'running', 'percent': 96, 'step': 'SnappyMail Webmail installed', 'line': '>> SnappyMail Webmail configured at /snappymail/'})
-                else:
-                    yield sse({'status': 'running', 'percent': 96, 'step': 'SnappyMail Webmail skipped', 'line': f">> [WARNING] SnappyMail skipped: {sm_res.get('error', '')}"})
-            except Exception as e:
-                yield sse({'status': 'running', 'percent': 96, 'step': 'SnappyMail Webmail skipped', 'line': f'>> [WARNING] SnappyMail skipped: {e}'})
-
-        if opts['enable_ufw']:
-            try:
-                _apply_wizard_ufw(opts)
-                yield sse({'status': 'running', 'percent': 96, 'step': 'Configured UFW firewall rules', 'line': '>> UFW firewall baseline applied.'})
-            except Exception as e:
-                yield sse({'status': 'running', 'percent': 96, 'step': 'UFW configuration skipped', 'line': f'>> [WARNING] UFW skipped: {e}'})
-
-        if has_error:
+                SystemSetting.set('initial_setup_completed', 'true')
+                yield sse({
+                    'status': 'complete',
+                    'percent': 100,
+                    'step': 'Initial server setup completed',
+                    'line': '>> Initial Server Setup completed successfully!',
+                })
+        except Exception as exc:
+            logger.exception("Wizard provisioning stream error")
             yield sse({
                 'status': 'error',
                 'percent': 100,
-                'step': 'Setup finished with package errors',
-                'error': 'One or more packages failed to install. Check the log above.',
-            })
-        else:
-            SystemSetting.set('initial_setup_completed', 'true')
-            yield sse({
-                'status': 'complete',
-                'percent': 100,
-                'step': 'Initial server setup completed',
-                'line': '>> Initial Server Setup completed successfully!',
+                'step': 'Setup interrupted by error',
+                'error': str(exc),
+                'line': f'>> [ERROR] {exc}',
             })
 
     response = StreamingHttpResponse(event_stream(), content_type='text/event-stream')

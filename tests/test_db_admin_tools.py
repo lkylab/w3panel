@@ -385,6 +385,49 @@ class DbAdminToolsIntegrationTests(TestCase):
             self.assertIn('phpMyAdmin configured at /phpmyadmin/', body)
             self.assertIn('pgAdmin 4 configured at /pgadmin4/', body)
 
+    def test_wizard_stream_survives_service_timeout_and_tool_exceptions(self):
+        """Wizard SSE stream handles TimeoutExpired on service start and exceptions in DB tool setup."""
+        import subprocess
+        c_adm, adm_extra = self._login('dbadmin', '/login/', '2087')
+        stack_mock = {
+            'webserver_nginx': {'installed': True, 'active': True},
+            'webserver_apache': {'installed': False, 'active': False},
+            'db_mariadb': {'installed': True, 'active': True},
+            'db_postgresql': {'installed': True, 'active': True},
+            'mail_postfix': {'installed': False, 'active': False},
+            'ftp_pureftpd': {'installed': True, 'active': True},
+            'container_podman': {'installed': False, 'active': False},
+        }
+        def _priv_side_effect(cmd_args, timeout=10):
+            if 'opendkim' in cmd_args:
+                raise subprocess.TimeoutExpired(cmd_args, timeout)
+            return MagicMock(returncode=0)
+
+        with patch('apps.admin.views.get_server_stack_status', return_value=stack_mock), \
+             patch('apps.admin.views.shutil.which', return_value=None), \
+             patch('apps.admin.views._stream_cmd', return_value=iter(['>> OK'])), \
+             patch('apps.admin.views._run_privileged', side_effect=_priv_side_effect), \
+             patch('services.mail.configure_mail_stack', return_value={'success': True}), \
+             patch('services.database.install_phpmyadmin', side_effect=RuntimeError('boom pma')), \
+             patch('services.database.install_pgadmin4', side_effect=RuntimeError('boom pg4')):
+            prov = c_adm.post('/wizards/provision/', {
+                'server_hostname': 'host.example.com',
+                'webserver_choice': 'nginx',
+                'default_php': '8.3',
+                'enable_mariadb': '1',
+                'enable_postgresql': '1',
+                'enable_phpmyadmin': '1',
+                'enable_pgadmin4': '1',
+                'enable_mail': '1',
+                'enable_dkim': '1',
+            }, **adm_extra)
+            body = b''.join(prov.streaming_content).decode()
+            self.assertIn('Service dovecot: ACTIVE', body)
+            self.assertIn('Service opendkim: FAILED', body)
+            self.assertIn('phpMyAdmin skipped: boom pma', body)
+            self.assertIn('pgAdmin 4 skipped: boom pg4', body)
+            self.assertIn('"status": "complete"', body)
+
     def test_same_origin_db_tool_proxy_requires_auth_and_preserves_port_and_cookies(self):
         """Proxy requires panel auth, preserves panel origin/port in Location, and forwards Set-Cookie."""
         unauth = Client().get('/phpmyadmin/', SERVER_PORT='12087')
