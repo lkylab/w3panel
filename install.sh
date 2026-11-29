@@ -89,8 +89,9 @@ info "Installing core system packages..."
 
 if [[ "$PKG_MGR" == "apt-get" ]]; then
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends \
+    info "Updating APT package lists..."
+    apt-get -o DPkg::Lock::Timeout=120 update
+    apt-get -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends \
         python3 python3-venv python3-pip \
         git curl wget openssl \
         build-essential libssl-dev libffi-dev \
@@ -101,7 +102,7 @@ if [[ "$PKG_MGR" == "apt-get" ]]; then
     dpkg -i /tmp/debsuryorg-archive-keyring.deb >/dev/null
     rm -f /tmp/debsuryorg-archive-keyring.deb
     echo "deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ $(lsb_release -sc) main" > /etc/apt/sources.list.d/php.list
-    apt-get update -qq || true
+    apt-get -o DPkg::Lock::Timeout=120 update || true
     success "Ondřej Surý (packages.sury.org/php) Multi-PHP repository configured"
 else
     yum install -y -q \
