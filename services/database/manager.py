@@ -1435,9 +1435,20 @@ def launch_db_tool(request, tool: str, panel_user):
                 auth_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
             auth_resp, _ = _pg4_http_call('POST', post_url, body=payload, headers=auth_headers)
             auth_loc = auth_resp.headers.get('Location', '')
-            auth_path = urllib.parse.urlsplit(auth_loc).path
-            if auth_resp.status in (301, 302, 303) and auth_path not in ('', '/pgadmin4') and '/login' not in auth_path.lower():
-                for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
+            for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
+                parsed = SimpleCookie()
+                parsed.load(raw_cookie)
+                for cname, morsel in parsed.items():
+                    cookie_jar[cname] = (morsel.value, morsel)
+
+            verify_headers = dict(base_headers)
+            if cookie_jar:
+                verify_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
+            verify_resp, _ = _pg4_http_call('GET', '/pgadmin4/browser/', headers=verify_headers)
+            authenticated = (verify_resp.status == 200 and
+                             '/login' not in verify_resp.headers.get('Location', '').lower())
+            if authenticated:
+                for raw_cookie in (verify_resp.headers.get_all('Set-Cookie') or []):
                     parsed = SimpleCookie()
                     parsed.load(raw_cookie)
                     for cname, morsel in parsed.items():
@@ -1454,17 +1465,14 @@ def launch_db_tool(request, tool: str, panel_user):
                 flash_msg = ''
                 try:
                     import html as html_lib
-                    for raw_cookie in (auth_resp.headers.get_all('Set-Cookie') or []):
-                        parsed = SimpleCookie()
-                        parsed.load(raw_cookie)
-                        for cname, morsel in parsed.items():
-                            cookie_jar[cname] = (morsel.value, morsel)
                     diag_headers = dict(base_headers)
                     if cookie_jar:
                         diag_headers['Cookie'] = '; '.join(f"{k}={v[0]}" for k, v in cookie_jar.items())
                     diag_resp, diag_bytes = _pg4_http_call('GET', '/pgadmin4/login', headers=diag_headers)
                     diag_txt = html_lib.unescape(diag_bytes.decode('utf-8', errors='replace'))
-                    flash_msg = f" email={cred_res.get('email')!r} diag_status={diag_resp.status}"
+                    flash_msg = (f" email={cred_res.get('email')!r} post_status={auth_resp.status}"
+                                 f" post_loc={auth_loc!r} verify_status={verify_resp.status}"
+                                 f" diag_status={diag_resp.status}")
                     if diag_resp.headers.get('Location'):
                         flash_msg += f" diag_loc={diag_resp.headers.get('Location')!r}"
                     m_msg = re.search(r'"messages"\s*:\s*(\[.*?\])\s*[},)]', diag_txt)
@@ -1472,7 +1480,7 @@ def launch_db_tool(request, tool: str, panel_user):
                         flash_msg += f" messages={m_msg.group(1)}"
                 except Exception:
                     flash_msg = ''
-                logger.warning(f"pgAdmin 4 SSO login POST {post_url} returned status {auth_resp.status} (location={auth_loc!r}){flash_msg}")
+                logger.warning(f"pgAdmin 4 SSO login failed for {post_url}{flash_msg}")
         except Exception as exc:
             logger.warning(f"pgAdmin 4 SSO launch error: {exc}")
         return resp

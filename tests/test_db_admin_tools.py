@@ -680,14 +680,16 @@ class DbAdminToolsIntegrationTests(TestCase):
                 login_post_resp = MagicMock(
                     status=302,
                     headers=_FakeHeaders([
-                        ('Location', '/pgadmin4/'),
+                        ('Location', '/pgadmin4'),
                         ('Set-Cookie', 'pga4_session=authed_pg4_999; Path=/pgadmin4; HttpOnly; SameSite=Lax'),
                     ]),
                 )
                 login_post_resp.read.return_value = b''
+                verify_resp = MagicMock(status=200, headers=_FakeHeaders([]))
+                verify_resp.read.return_value = b''
 
                 fake_conn = MagicMock()
-                fake_conn.getresponse.side_effect = [login_get_resp, login_post_resp]
+                fake_conn.getresponse.side_effect = [login_get_resp, login_post_resp, verify_resp]
 
                 with patch('services.database.manager.ensure_db_admin_webserver_configured', return_value={'success': True}), \
                      patch('services.database.manager.ensure_pgadmin4_service_ready', return_value={'success': True}), \
@@ -718,6 +720,8 @@ class DbAdminToolsIntegrationTests(TestCase):
                     self.assertEqual(req_calls[1].kwargs['headers']['X-pgA-CSRFToken'], 'csrf_xyz_123')
                     self.assertIn(b'csrf_token=csrf_xyz_123', req_calls[1].kwargs['body'])
                     self.assertIn(b'internal_button=Login', req_calls[1].kwargs['body'])
+                    self.assertEqual(req_calls[2].args[0], 'GET')
+                    self.assertEqual(req_calls[2].args[1], '/pgadmin4/browser/')
 
                     # Failed pgAdmin login redirects to /pgadmin4 (SCRIPT_NAME) and must NOT set pga4_session
                     c_adm.cookies.pop('pga4_session', None)
@@ -729,9 +733,14 @@ class DbAdminToolsIntegrationTests(TestCase):
                         ]),
                     )
                     fail_post_resp.read.return_value = b''
+                    fail_verify_resp = MagicMock(
+                        status=302,
+                        headers=_FakeHeaders([('Location', '/pgadmin4/login?next=/pgadmin4/browser/')]),
+                    )
+                    fail_verify_resp.read.return_value = b''
                     fail_diag_resp = MagicMock(status=200, headers=_FakeHeaders([]))
                     fail_diag_resp.read.return_value = b'{"messages": [["Warning", "Email/Username is not valid"]]}'
-                    fake_conn.getresponse.side_effect = [login_get_resp, fail_post_resp, fail_diag_resp]
+                    fake_conn.getresponse.side_effect = [login_get_resp, fail_post_resp, fail_verify_resp, fail_diag_resp]
                     failed_launch = c_adm.get('/services/db-tool/pgadmin4/', **adm_extra)
                     self.assertEqual(failed_launch.status_code, 302)
                     self.assertNotIn('pga4_session', failed_launch.cookies)
