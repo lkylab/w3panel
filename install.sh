@@ -177,6 +177,7 @@ else
 fi
 
 cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt} "$INSTALL_DIR/"
+git -C "$SRC_DIR" rev-parse HEAD > "$INSTALL_DIR/.w3panel_commit" 2>/dev/null || true
 if [[ -f "$SRC_DIR/update.sh" ]]; then
     cp "$SRC_DIR/update.sh" "$INSTALL_DIR/"
     chmod +x "$INSTALL_DIR/update.sh"

@@ -22,10 +22,12 @@ VENV_DIR="$INSTALL_DIR/venv"
 PANEL_USER="w3panel"
 REPO_URL="https://github.com/lkylab/w3panel.git"
 BRANCH="main"
+FORCE_UPDATE="false"
 
 for arg in "$@"; do
     case "$arg" in
         --branch=*) BRANCH="${arg#*=}" ;;
+        --force)    FORCE_UPDATE="true" ;;
     esac
 done
 
@@ -48,22 +50,49 @@ fi
 
 TMP_SRC="/tmp/w3panel-update-$$"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
+COMMIT_FILE="$INSTALL_DIR/.w3panel_commit"
+INSTALLED_COMMIT=""
+if [[ -f "$COMMIT_FILE" ]]; then
+    INSTALLED_COMMIT="$(tr -d '[:space:]' < "$COMMIT_FILE")"
+fi
 
+exit_if_up_to_date() {
+    local target_commit="$1"
+    if [[ "$FORCE_UPDATE" != "true" ]] && [[ -n "$INSTALLED_COMMIT" ]] && [[ -n "$target_commit" ]] && [[ "$INSTALLED_COMMIT" == "$target_commit" ]]; then
+        success "No updates available. W3Panel is already up to date (${target_commit:0:7})."
+        exit 0
+    fi
+}
+
+TARGET_COMMIT=""
 if [[ -d "$SCRIPT_DIR/.git" ]]; then
-    info "Fetching updates in local repository ($SCRIPT_DIR)..."
+    info "Checking remote updates in local repository ($SCRIPT_DIR)..."
     cd "$SCRIPT_DIR"
+    if [[ -z "$INSTALLED_COMMIT" ]]; then
+        INSTALLED_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
+    fi
     git fetch origin "$BRANCH"
+    TARGET_COMMIT="$(git rev-parse "origin/$BRANCH")"
+    exit_if_up_to_date "$TARGET_COMMIT"
+    info "Applying updates (${INSTALLED_COMMIT:+${INSTALLED_COMMIT:0:7} -> }${TARGET_COMMIT:0:7})..."
     git reset --hard "origin/$BRANCH"
     SRC_DIR="$SCRIPT_DIR"
 else
+    info "Checking latest revision from ${REPO_URL} (${BRANCH})..."
+    TARGET_COMMIT="$(git ls-remote "$REPO_URL" "refs/heads/$BRANCH" | awk '{print $1}' | head -n 1)"
+    exit_if_up_to_date "$TARGET_COMMIT"
     info "Cloning latest code from ${REPO_URL} (${BRANCH})..."
     rm -rf "$TMP_SRC"
     git clone --depth 1 -b "$BRANCH" "$REPO_URL" "$TMP_SRC"
     SRC_DIR="$TMP_SRC"
+    TARGET_COMMIT="$(git -C "$SRC_DIR" rev-parse HEAD 2>/dev/null || echo "$TARGET_COMMIT")"
 fi
 
 info "Updating panel files in ${INSTALL_DIR}..."
 cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt} "$INSTALL_DIR/"
+if [[ -n "$TARGET_COMMIT" ]]; then
+    printf '%s\n' "$TARGET_COMMIT" > "$COMMIT_FILE"
+fi
 if [[ -f "$SRC_DIR/update.sh" ]]; then
     cp "$SRC_DIR/update.sh" "$INSTALL_DIR/update.sh.tmp"
     chmod +x "$INSTALL_DIR/update.sh.tmp"
