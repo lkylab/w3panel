@@ -4,7 +4,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pyotp
 from django.test import TestCase, Client
@@ -545,3 +545,83 @@ class HostAndUserPanelHardeningTests(TestCase):
                 for tag in tags:
                     self.assertIn('target="_blank"', tag, f'Missing target="_blank" in {tag} on {path}')
                     self.assertIn('rel="noopener noreferrer"', tag, f'Missing rel="noopener noreferrer" in {tag} on {path}')
+
+    def test_hosting_account_creation_rejects_system_user_conflicts(self):
+        import json
+        from packages.core.models import APIToken
+        c, extra = self._login('secadmin', url='/login/', port='2087')
+
+        with tempfile.TemporaryDirectory() as tmpdir, \
+             patch.dict(os.environ, {'W3PANEL_USERS_DIR': f'{tmpdir}/users'}), \
+             patch('services.webserver.sync_system_user_password') as mock_sync_pw:
+            # 1. Existing Linux system user (pwd.getpwnam succeeds)
+            with patch('pwd.getpwnam', return_value=MagicMock(pw_name='existingos')), \
+                 patch('grp.getgrnam', side_effect=KeyError('no grp')):
+                r_sys = c.post('/users/create/', {
+                    'username': 'existingos',
+                    'email': 'ex@example.com',
+                    'password': 'StrongPassword123!',
+                }, **extra)
+                self.assertEqual(r_sys.status_code, 200)
+                self.assertContains(r_sys, 'System user')
+                self.assertFalse(User.objects.filter(username='existingos').exists())
+                mock_sync_pw.assert_not_called()
+
+            # 2. Existing Linux system group (grp.getgrnam succeeds)
+            with patch('pwd.getpwnam', side_effect=KeyError('no pwd')), \
+                 patch('grp.getgrnam', return_value=MagicMock(gr_name='existinggrp')):
+                r_grp = c.post('/users/create/', {
+                    'username': 'existinggrp',
+                    'email': 'grp@example.com',
+                    'password': 'StrongPassword123!',
+                }, **extra)
+                self.assertEqual(r_grp.status_code, 200)
+                self.assertContains(r_grp, 'System group')
+                self.assertFalse(User.objects.filter(username='existinggrp').exists())
+
+            # 3. Reserved system account name
+            r_res = c.post('/users/create/', {
+                'username': 'postgres',
+                'email': 'pg@example.com',
+                'password': 'StrongPassword123!',
+            }, **extra)
+            self.assertEqual(r_res.status_code, 200)
+            self.assertContains(r_res, 'reserved by the system')
+            self.assertFalse(User.objects.filter(username='postgres').exists())
+
+            # 4. Pre-existing home directory
+            (Path(tmpdir) / 'users' / 'orphanhome').mkdir(parents=True)
+            with patch('pwd.getpwnam', side_effect=KeyError('no pwd')), \
+                 patch('grp.getgrnam', side_effect=KeyError('no grp')):
+                r_home = c.post('/users/create/', {
+                    'username': 'orphanhome',
+                    'email': 'home@example.com',
+                    'password': 'StrongPassword123!',
+                }, **extra)
+                self.assertEqual(r_home.status_code, 200)
+                self.assertContains(r_home, 'Home directory')
+                self.assertFalse(User.objects.filter(username='orphanhome').exists())
+
+            # 5. API /api/v1/users/ also rejects existing system user with 409
+            import hashlib
+            raw_tok = 'w3p_conflict_tok_1234567890'
+            APIToken.objects.create(
+                user=self.admin,
+                name='conflict-test',
+                token_hash=hashlib.sha256(raw_tok.encode()).hexdigest(),
+            )
+            with patch('pwd.getpwnam', return_value=MagicMock(pw_name='existingos')), \
+                 patch('grp.getgrnam', side_effect=KeyError('no grp')):
+                r_api = self.client.post(
+                    '/api/v1/users/',
+                    data=json.dumps({
+                        'username': 'existingos',
+                        'password': 'StrongPassword123!',
+                        'email': 'ex@example.com',
+                    }),
+                    content_type='application/json',
+                    HTTP_AUTHORIZATION=f'Bearer {raw_tok}',
+                )
+                self.assertEqual(r_api.status_code, 409)
+                self.assertIn('System user', r_api.json()['error'])
+                self.assertFalse(User.objects.filter(username='existingos').exists())

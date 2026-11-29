@@ -108,6 +108,52 @@ def _remove_privileged_file(target_path: Path) -> bool:
             return False
 
 
+_RESERVED_HOSTING_USERNAMES = frozenset({
+    'root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail',
+    'news', 'uucp', 'proxy', 'www-data', 'backup', 'list', 'irc', 'gnats',
+    'nobody', 'systemd-network', 'systemd-resolve', 'syslog', 'messagebus',
+    'sshd', 'postfix', 'dovecot', 'dovenull', 'vmail', 'opendkim', 'rspamd',
+    '_rspamd', 'redis', 'mysql', 'mariadb', 'postgres', 'ftp', 'pure-ftpd',
+    'w3panel', 'admin',
+})
+
+
+def check_hosting_username_conflict(username: str) -> str | None:
+    """Return an error message if username conflicts with an existing panel user, OS user/group, or home dir."""
+    import grp
+    import pwd
+    from packages.core.models import User
+
+    clean = (username or '').strip()
+    if not clean:
+        return 'Username is required.'
+
+    if User.objects.filter(username__iexact=clean).exists():
+        return f'Username "{clean}" already exists.'
+
+    lowered = clean.lower()
+    if lowered in _RESERVED_HOSTING_USERNAMES:
+        return f'Username "{clean}" is reserved by the system and cannot be used.'
+
+    for candidate in (clean, lowered) if lowered != clean else (clean,):
+        try:
+            pwd.getpwnam(candidate)
+            return f'System user "{candidate}" already exists on the server.'
+        except KeyError:
+            pass
+        try:
+            grp.getgrnam(candidate)
+            return f'System group "{candidate}" already exists on the server.'
+        except KeyError:
+            pass
+
+    home_path = _get_users_base_dir() / clean
+    if home_path.exists():
+        return f'Home directory "{home_path}" already exists on the server.'
+
+    return None
+
+
 def _ensure_system_user(username: str, home_dir: Path) -> str:
     """
     Ensure a Linux user exists for the tenant.

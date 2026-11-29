@@ -292,12 +292,14 @@ def admin_user_create(request):
         parent_reseller = current_admin if current_admin and current_admin.role == 'reseller' else None
 
         if username and password:
+            from services.webserver import check_hosting_username_conflict
+            conflict_err = check_hosting_username_conflict(username)
             if not re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$', username):
                 messages.error(request, 'Invalid username. Use letters, digits, underscores, or hyphens.')
             elif domain and not re.match(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$', domain):
                 messages.error(request, f'Invalid domain name "{domain}".')
-            elif User.objects.filter(username=username).exists():
-                messages.error(request, f'Username "{username}" already exists.')
+            elif conflict_err:
+                messages.error(request, conflict_err)
             elif domain and Website.objects.filter(domain=domain).exists():
                 messages.error(request, f'Domain "{domain}" is already registered.')
             else:

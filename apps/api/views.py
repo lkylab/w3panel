@@ -421,8 +421,14 @@ def user_endpoint(request):
         if not username or not password:
             return JsonResponse({'error': 'Username and password are required'}, status=400)
 
-        if User.objects.filter(username=username).exists():
-            return JsonResponse({'error': f'Username {username} already exists'}, status=409)
+        import re as _re
+        if not _re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$', username):
+            return JsonResponse({'error': 'Invalid username format'}, status=400)
+
+        from services.webserver import check_hosting_username_conflict
+        conflict_err = check_hosting_username_conflict(username)
+        if conflict_err:
+            return JsonResponse({'error': conflict_err}, status=409)
 
         if domain and Website.objects.filter(domain=domain).exists():
             return JsonResponse({'error': f'Domain {domain} already exists'}, status=409)
