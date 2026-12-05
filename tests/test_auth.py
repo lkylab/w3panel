@@ -789,5 +789,74 @@ class AuthAndRoleTests(TestCase):
         saved_profiles_after = json.loads(SystemSetting.get('w3packager_saved_profiles', '[]'))
         self.assertFalse(any(p.get('id') == custom_id for p in saved_profiles_after))
 
+    def test_custom_admin_username_install_and_delete_guard(self):
+        """Installer allows custom ADMIN_USER (not 'admin') and panel protects non-'admin' primary admin."""
+        import os
+        import stat
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from django.test import Client
+        from packages.core.models import User, SystemSetting
+
+        SystemSetting.set('initial_setup_completed', 'true')
+        sysop = User.objects.create_user('sysop', 'sysop@localhost', 'SysPass123!', role='admin')
+
+        c = Client()
+        c.post('/login/', {'username': 'sysop', 'password': 'SysPass123!'}, SERVER_PORT='2087')
+
+        # Cannot delete or suspend self or last active admin even when username != 'admin'
+        del_resp = c.post(f'/users/{sysop.id}/delete/', {}, SERVER_PORT='2087')
+        self.assertEqual(del_resp.status_code, 302)
+        self.assertTrue(User.objects.filter(id=sysop.id).exists())
+
+        susp_resp = c.post(f'/users/{sysop.id}/toggle-status/', {}, SERVER_PORT='2087')
+        self.assertEqual(susp_resp.status_code, 302)
+        self.assertTrue(User.objects.get(id=sysop.id).is_active)
+
+        admins_page = c.get('/administrators/', SERVER_PORT='2087').content.decode('utf-8')
+        self.assertIn('sysop', admins_page)
+        self.assertIn('Current', admins_page)
+        self.assertNotIn('rename_admin', admins_page)
+
+        # Verify install.sh admin block creates custom ADMIN_USER and rejects literal 'admin'
+        install_src = Path('/home/lky/Documents/Projects/w3panel/install.sh').read_text(encoding='utf-8')
+        start = install_src.index('# ── Create admin user ──')
+        end = install_src.index('# ── Self-signed SSL ──')
+        block = install_src[start:end]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'chown').write_text('#!/usr/bin/env bash\nexit 0\n')
+            (bin_dir / 'chown').chmod(0o755)
+            out_log = tmp_path / 'creds_captured.txt'
+            sudo_stub = bin_dir / 'sudo'
+            sudo_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                "for a in \"$@\"; do\n"
+                "  if [[ \"$a\" == W3PANEL_INIT_CREDS=* ]]; then cp \"${a#W3PANEL_INIT_CREDS=}\" "
+                f"\"{out_log}\"; fi\n"
+                "done\n"
+                "cat >/dev/null\n"
+            )
+            sudo_stub.chmod(0o755)
+
+            wrapper = (
+                "info() { :; }\nwarn() { :; }\ndie() { echo \"$*\" >&2; exit 1; }\n"
+                f"PANEL_USER=w3panel\nPKG_MGR=apt-get\nVENV_DIR={tmp_path}\nNONINTERACTIVE=1\n"
+                f"{block}\n"
+            )
+            clean_env = {'PATH': f"{bin_dir}:/usr/bin:/bin", 'HOME': str(tmp_path), 'ADMIN_USER': 'customop', 'ADMIN_PASS': 'Secret!23'}
+            res_ok = subprocess.run(['bash', '-c', wrapper], env=clean_env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+            self.assertEqual(out_log.read_text(encoding='utf-8').splitlines()[:2], ['customop', 'Secret!23'])
+
+            bad_env = {'PATH': f"{bin_dir}:/usr/bin:/bin", 'HOME': str(tmp_path), 'ADMIN_USER': 'admin', 'ADMIN_PASS': '123'}
+            res_bad = subprocess.run(['bash', '-c', wrapper], env=bad_env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(res_bad.returncode, 0)
+
+
 
 

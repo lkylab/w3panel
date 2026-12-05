@@ -115,13 +115,15 @@
                             </span>
                         </td>
                         <td class="px-5 py-3.5 text-right">
-                            {% if a.username != 'admin' %}
+                            {% if a.id != panel_user.id and administrators|length > 1 %}
                             <form method="post" action="{% url 'admin_user_delete' a.id %}" onsubmit="return confirm('Delete administrator {{ a.username }}?');" class="inline">
                                 {% csrf_token %}
                                 <button type="submit" class="p-1.5 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition" title="Delete">
                                     <i class="ti ti-trash text-base"></i>
                                 </button>
                             </form>
+                            {% elif a.id == panel_user.id %}
+                            <span class="text-xs text-gray-400 italic">Current</span>
                             {% else %}
                             <span class="text-xs text-gray-400 italic">Primary</span>
                             {% endif %}

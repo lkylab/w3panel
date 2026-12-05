@@ -450,8 +450,12 @@ def admin_user_toggle_status(request, user_id):
         target_user = _get_scoped_target_user(request, user_id)
         if not target_user:
             return HttpResponseForbidden('Permission denied.')
-        if target_user.username == 'admin' or target_user.id == request.session.get('user_id'):
-            messages.error(request, 'Cannot suspend primary administrator account.')
+        is_last_admin = (
+            target_user.role == 'admin'
+            and User.objects.filter(role='admin', is_active=True).exclude(id=target_user.id).count() == 0
+        )
+        if target_user.id == request.session.get('user_id') or is_last_admin:
+            messages.error(request, 'Cannot suspend the active or last administrator account.')
         else:
             target_user.is_active = not target_user.is_active
             target_user.save(update_fields=['is_active'])
@@ -575,8 +579,12 @@ def admin_user_delete(request, user_id):
         user = _get_scoped_target_user(request, user_id)
         if not user:
             return HttpResponseForbidden('Permission denied.')
-        if user.username == 'admin' or user.id == request.session.get('user_id'):
-            messages.error(request, 'You cannot delete the primary admin account.')
+        is_last_admin = (
+            user.role == 'admin'
+            and User.objects.filter(role='admin', is_active=True).exclude(id=user.id).count() == 0
+        )
+        if user.id == request.session.get('user_id') or is_last_admin:
+            messages.error(request, 'You cannot delete your active or last administrator account.')
         else:
             username = user.username
             role = user.role

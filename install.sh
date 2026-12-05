@@ -27,7 +27,8 @@ SERVICE_DIR="/etc/systemd/system"
 PANEL_USER="w3panel"
 ADMIN_PORT=2087
 USER_PORT=2083
-ADMIN_PASS="123"
+ADMIN_USER="${ADMIN_USER:-}"
+ADMIN_PASS="${ADMIN_PASS:-}"
 REPO_URL="https://github.com/lkylab/w3panel.git"
 BRANCH="main"
 
@@ -235,20 +236,53 @@ sudo -u "$PANEL_USER" "$VENV_DIR/bin/python" manage.py collectstatic --noinput
 success "Migrations and static files complete"
 
 # ── Create admin user ─────────────────────────────────────────────────────────
-info "Creating admin user..."
-sudo -u "$PANEL_USER" "$VENV_DIR/bin/python" - <<PYEOF
+if [[ -z "$ADMIN_USER" && "${NONINTERACTIVE:-0}" != "1" ]] && (: </dev/tty) 2>/dev/null; then
+    echo "" >/dev/tty
+    while true; do
+        read -r -p "  Host Admin Username [w3admin]: " _input_admin_user </dev/tty || true
+        ADMIN_USER="${_input_admin_user:-w3admin}"
+        if [[ "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] && [[ "$ADMIN_USER" != "admin" ]]; then
+            break
+        fi
+        warn "Enter a valid username (3-32 chars: letters, digits, . _ -) other than 'admin'." >/dev/tty
+        ADMIN_USER=""
+    done
+    if [[ -z "$ADMIN_PASS" ]]; then
+        read -r -s -p "  Host Admin Password [123]: " _input_admin_pass </dev/tty || true
+        echo "" >/dev/tty
+        ADMIN_PASS="${_input_admin_pass:-123}"
+    fi
+fi
+ADMIN_USER="${ADMIN_USER:-w3admin}"
+ADMIN_PASS="${ADMIN_PASS:-123}"
+if [[ ! "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] || [[ "$ADMIN_USER" == "admin" ]]; then
+    die "Invalid ADMIN_USER '$ADMIN_USER': use 3-32 safe characters and not 'admin'."
+fi
+
+info "Creating host administrator ($ADMIN_USER)..."
+_INIT_CREDS_FILE=$(mktemp)
+printf '%s\n%s\n%s\n' "$ADMIN_USER" "$ADMIN_PASS" "$PKG_MGR" > "$_INIT_CREDS_FILE"
+chown "$PANEL_USER":"$PANEL_USER" "$_INIT_CREDS_FILE"
+chmod 600 "$_INIT_CREDS_FILE"
+sudo -u "$PANEL_USER" env DJANGO_SETTINGS_MODULE=panel.settings W3PANEL_INIT_CREDS="$_INIT_CREDS_FILE" \
+    "$VENV_DIR/bin/python" - <<'PYEOF'
 import os, django
 os.environ['DJANGO_SETTINGS_MODULE'] = 'panel.settings'
 django.setup()
+from pathlib import Path
 from packages.core.models import User, SystemSetting
-if not User.objects.filter(username='admin').exists():
-    User.objects.create_user('admin', 'admin@localhost', '${ADMIN_PASS}', role='admin')
-    print('Admin user created: admin / ${ADMIN_PASS}')
+
+lines = Path(os.environ['W3PANEL_INIT_CREDS']).read_text(encoding='utf-8').splitlines()
+admin_user, admin_pass, pkg_mgr = lines[0], lines[1], lines[2] if len(lines) > 2 else ''
+if not User.objects.filter(role='admin').exists():
+    User.objects.create_user(admin_user, f'{admin_user}@localhost', admin_pass, role='admin')
+    print(f'Admin user created: {admin_user}')
 else:
     print('Admin user already exists')
-if '${PKG_MGR}' == 'apt-get':
+if pkg_mgr == 'apt-get':
     SystemSetting.set('sury_repo_enabled', 'true')
 PYEOF
+rm -f "$_INIT_CREDS_FILE"
 
 # ── Self-signed SSL ───────────────────────────────────────────────────────────
 info "Generating self-signed SSL certificate..."
@@ -490,7 +524,7 @@ echo ""
 echo -e "  W3Host Manager (Admin):    ${CYAN}https://${SERVER_IP}:$ADMIN_PORT${NC}"
 echo -e "  W3Client Portal (User):    ${CYAN}https://${SERVER_IP}:$USER_PORT${NC}"
 echo ""
-echo -e "  Admin Login:        ${BOLD}admin${NC} / ${BOLD}$ADMIN_PASS${NC}"
+echo -e "  Admin Login:        ${BOLD}$ADMIN_USER${NC} / ${BOLD}$ADMIN_PASS${NC}"
 echo ""
 echo -e "  Setup:"
 echo -e "    • Sign in to W3Host Manager to complete the Initial Setup Wizard"
