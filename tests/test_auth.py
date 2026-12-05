@@ -853,6 +853,11 @@ class AuthAndRoleTests(TestCase):
             self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
             self.assertEqual(out_log.read_text(encoding='utf-8').splitlines()[:2], ['customop', 'Secret!23'])
 
+            default_env = {'PATH': f"{bin_dir}:/usr/bin:/bin", 'HOME': str(tmp_path)}
+            res_def = subprocess.run(['bash', '-c', wrapper], env=default_env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(res_def.returncode, 0, res_def.stderr)
+            self.assertEqual(out_log.read_text(encoding='utf-8').splitlines()[:2], ['w3host', '123'])
+
             bad_env = {'PATH': f"{bin_dir}:/usr/bin:/bin", 'HOME': str(tmp_path), 'ADMIN_USER': 'admin', 'ADMIN_PASS': '123'}
             res_bad = subprocess.run(['bash', '-c', wrapper], env=bad_env, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(res_bad.returncode, 0)

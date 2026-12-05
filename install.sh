@@ -239,21 +239,23 @@ success "Migrations and static files complete"
 if [[ -z "$ADMIN_USER" && "${NONINTERACTIVE:-0}" != "1" ]] && (: </dev/tty) 2>/dev/null; then
     echo "" >/dev/tty
     while true; do
-        read -r -p "  Host Admin Username [w3admin]: " _input_admin_user </dev/tty || true
-        ADMIN_USER="${_input_admin_user:-w3admin}"
+        _input_admin_user=""
+        _read_rc=0
+        read -r -t 15 -p "  Host Admin Username [w3host] (press Enter to skip or wait 15s): " _input_admin_user </dev/tty || _read_rc=$?
+        if [[ $_read_rc -gt 128 ]]; then
+            echo "" >/dev/tty
+            ADMIN_USER="w3host"
+            break
+        fi
+        ADMIN_USER="${_input_admin_user:-w3host}"
         if [[ "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] && [[ "$ADMIN_USER" != "admin" ]]; then
             break
         fi
         warn "Enter a valid username (3-32 chars: letters, digits, . _ -) other than 'admin'." >/dev/tty
         ADMIN_USER=""
     done
-    if [[ -z "$ADMIN_PASS" ]]; then
-        read -r -s -p "  Host Admin Password [123]: " _input_admin_pass </dev/tty || true
-        echo "" >/dev/tty
-        ADMIN_PASS="${_input_admin_pass:-123}"
-    fi
 fi
-ADMIN_USER="${ADMIN_USER:-w3admin}"
+ADMIN_USER="${ADMIN_USER:-w3host}"
 ADMIN_PASS="${ADMIN_PASS:-123}"
 if [[ ! "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] || [[ "$ADMIN_USER" == "admin" ]]; then
     die "Invalid ADMIN_USER '$ADMIN_USER': use 3-32 safe characters and not 'admin'."
