@@ -748,8 +748,14 @@ def configure_db_admin_webserver() -> dict:
                     subprocess.run(['sudo', '-n', 'systemctl', 'reload', 'apache2'], capture_output=True, timeout=5)
 
     if (ols_conf_dir.exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
+        from services.webserver.manager import detect_installed_lsphp_bin, get_lsphp_bin
         pma_dir = _get_phpmyadmin_dir()
-        ols_uds = f"uds://{php_sock.lstrip('/')}"
+        try:
+            from packages.core.models import SystemSetting
+            default_php = SystemSetting.get('default_php', '8.3') or '8.3'
+        except Exception:
+            default_php = '8.3'
+        lsphp_bin = detect_installed_lsphp_bin() or get_lsphp_bin(default_php)
         vh_parts = [
             f"docRoot                   {pma_dir}",
             "enableGzip                1",
@@ -758,15 +764,17 @@ def configure_db_admin_webserver() -> dict:
         if pma_on:
             vh_parts.append(
                 f"extprocessor w3p_db_php {{\n"
-                f"  type                    fcgi\n"
-                f"  address                 {ols_uds}\n"
+                f"  type                    lsapi\n"
+                f"  address                 uds://tmp/lshttpd/w3p_db_lsphp.sock\n"
                 f"  maxConns                20\n"
+                f"  env                     PHP_LSAPI_CHILDREN=20\n"
                 f"  initTimeout             60\n"
                 f"  persistConn             1\n"
-                f"  autoStart               0\n"
+                f"  autoStart               1\n"
+                f"  path                    {lsphp_bin}\n"
                 f"}}\n\n"
                 f"scripthandler {{\n"
-                f"  add                     fcgi:w3p_db_php php\n"
+                f"  add                     lsapi:w3p_db_php php\n"
                 f"}}\n\n"
                 f"context /phpmyadmin/ {{\n"
                 f"  location                {pma_dir}/\n"

@@ -224,7 +224,7 @@
                         {% endif %}
                     </div>
                     <p class="text-xs text-gray-600 leading-relaxed">
-                        High-speed event-driven HTTP/3 server with native .htaccess rewrite loading and PHP-FPM / Node.js support.
+                        High-speed event-driven HTTP/3 server with native .htaccess rewrite loading and LSPHP (LSAPI) / Node.js support.
                     </p>
                 </label>
             </div>
@@ -239,7 +239,9 @@
                     </div>
                     <div>
                         <h3 class="text-base font-bold text-gray-900">Step 3: PHP Runtimes Selection</h3>
-                        <p class="text-xs text-gray-500">Choose which PHP-FPM versions to install and set the default runtime</p>
+                        <p class="text-xs text-gray-500">
+                            Choose which <span x-text="webserver === 'openlitespeed' ? 'LSPHP (LSAPI)' : 'PHP-FPM'">PHP</span> versions to install and set the default runtime
+                        </p>
                     </div>
                 </div>
             </div>

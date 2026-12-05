@@ -1450,15 +1450,55 @@ def admin_api_settings(request):
     })
 
 
+def is_php_runtime_installed(ver: str, webserver: str = '', installed_pkgs: set = None) -> bool:
+    """Return True if the requested PHP version runtime is installed for the target web server."""
+    from services.webserver import get_active_webserver, get_lsphp_bin, get_lsphp_slug, normalize_webserver_choice
+    eng = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
+    pkgs = installed_pkgs if installed_pkgs is not None else set()
+    if eng == 'openlitespeed':
+        return (get_lsphp_slug(ver) in pkgs) or Path(get_lsphp_bin(ver)).exists()
+    return (
+        (f"php{ver}-fpm" in pkgs)
+        or Path(f"/etc/php/{ver}/fpm").exists()
+        or bool(shutil.which(f"php-fpm{ver}"))
+    )
+
+
 def get_installed_php_versions():
-    """Detect installed PHP versions and runtime statuses on server."""
+    """Detect installed PHP versions and runtime statuses for the active web server."""
+    from services.webserver import get_active_webserver, get_lsphp_bin, get_lsphp_slug
+    active_ws = get_active_webserver()
     versions = ['8.1', '8.2', '8.3', '8.4']
     results = []
+
+    lsws_active = False
+    if active_ws == 'openlitespeed':
+        try:
+            lsws_res = subprocess.run(['systemctl', 'is-active', 'lsws'], capture_output=True, text=True, timeout=2)
+            lsws_active = (lsws_res.stdout.strip() == 'active')
+        except Exception:
+            pass
+
     for ver in versions:
+        if active_ws == 'openlitespeed':
+            lsphp_slug = get_lsphp_slug(ver)
+            lsphp_bin = Path(get_lsphp_bin(ver))
+            conf_dir = Path(f"/usr/local/lsws/{lsphp_slug}/etc/php/{ver}/litespeed")
+            is_installed = lsphp_bin.exists() or conf_dir.exists()
+            is_active = is_installed and lsws_active
+            results.append({
+                'version': ver,
+                'installed': is_installed,
+                'active': is_active,
+                'fpm_dir': str(conf_dir),
+                'sapi': 'lsapi',
+            })
+            continue
+
         fpm_bin = Path(f"/usr/sbin/php-fpm{ver}")
         fpm_dir = Path(f"/etc/php/{ver}/fpm")
         cli_bin = shutil.which(f"php{ver}")
-        
+
         is_installed = fpm_dir.exists() or fpm_bin.exists()
         if not is_installed and cli_bin:
             try:
@@ -1467,7 +1507,7 @@ def get_installed_php_versions():
                     is_installed = True
             except Exception:
                 pass
-        
+
         is_active = False
         if is_installed:
             try:
@@ -1475,19 +1515,23 @@ def get_installed_php_versions():
                 is_active = (res.stdout.strip() == 'active')
             except Exception:
                 pass
-                
+
         results.append({
             'version': ver,
             'installed': is_installed,
             'active': is_active,
             'fpm_dir': str(fpm_dir),
+            'sapi': 'fpm',
         })
     return results
 
 
 def _resolve_ini_path(php_version: str, target: str = 'fpm') -> Path:
-    if target not in ('fpm', 'cli'):
+    from services.webserver import get_active_webserver, get_lsphp_slug
+    if target not in ('fpm', 'cli', 'lsapi'):
         target = 'fpm'
+    if target == 'lsapi' or (target == 'fpm' and get_active_webserver() == 'openlitespeed'):
+        return Path(f"/usr/local/lsws/{get_lsphp_slug(php_version)}/etc/php/{php_version}/litespeed/php.ini")
     test_path = Path(f"/tmp/w3panel_test/php/{php_version}/{target}/php.ini")
     if test_path.exists() or (Path("/tmp/w3panel_test").exists() and not Path(f"/etc/php/{php_version}/{target}").exists()):
         return test_path
@@ -1497,12 +1541,15 @@ def _resolve_ini_path(php_version: str, target: str = 'fpm') -> Path:
 def get_raw_php_ini(php_version: str, target: str = 'fpm') -> tuple[str, str, bool]:
     """
     Returns (content, file_path_str, exists).
-    Reads the full php.ini from /etc/php/<php_version>/<target>/php.ini.
+    Reads php.ini for the active PHP runtime (LSPHP or FPM/CLI).
     """
-    if target not in ('fpm', 'cli'):
+    from services.webserver import get_active_webserver
+    if target not in ('fpm', 'cli', 'lsapi'):
         target = 'fpm'
     ini_path = _resolve_ini_path(php_version, target)
     if not ini_path.exists():
+        if target == 'lsapi' or (target == 'fpm' and get_active_webserver() == 'openlitespeed'):
+            return f"; php.ini for LSPHP {php_version} was not found at {ini_path}\n", str(ini_path), False
         std_path = Path(f"/etc/php/{php_version}/{target}/php.ini")
         if std_path.exists():
             ini_path = std_path
@@ -1589,7 +1636,8 @@ def _sync_directives_from_ini(php_version: str, ini_content: str):
 
 
 def save_php_ini_directives(php_version: str, directives: dict):
-    """Write customized INI directives to /etc/php/<ver>/fpm/conf.d/20-w3panel-directives.ini."""
+    """Write customized INI directives to the active runtime's conf.d/20-w3panel-directives.ini."""
+    from services.webserver import get_active_webserver, get_lsphp_slug
     content = f"""; W3Panel MultiPHP Managed Directives for PHP {php_version}
 memory_limit = {directives.get('memory_limit', '256M')}
 upload_max_filesize = {directives.get('upload_max_filesize', '64M')}
@@ -1598,7 +1646,10 @@ max_execution_time = {directives.get('max_execution_time', '120')}
 max_input_time = {directives.get('max_input_time', '60')}
 display_errors = {directives.get('display_errors', 'Off')}
 """
-    target_dir = Path(f"/etc/php/{php_version}/fpm/conf.d")
+    if get_active_webserver() == 'openlitespeed':
+        target_dir = Path(f"/usr/local/lsws/{get_lsphp_slug(php_version)}/etc/php/{php_version}/litespeed/conf.d")
+    else:
+        target_dir = Path(f"/etc/php/{php_version}/fpm/conf.d")
     if target_dir.exists():
         from services.webserver.manager import _write_privileged_file
         _write_privileged_file(target_dir / '20-w3panel-directives.ini', content)
@@ -1683,16 +1734,26 @@ def admin_php_settings(request):
         elif action == 'install_php':
             ver = request.POST.get('php_version', '').strip()
             if ver in ('8.1', '8.2', '8.3', '8.4'):
-                cmd = [
-                    'sudo', '-n', 'apt-get', 'install', '-y',
-                    f'php{ver}-fpm', f'php{ver}-cli', f'php{ver}-mysql',
-                    f'php{ver}-curl', f'php{ver}-mbstring', f'php{ver}-xml',
-                    f'php{ver}-zip', f'php{ver}-intl', f'php{ver}-bcmath'
-                ]
+                from services.webserver import get_active_webserver, install_openlitespeed_repo, reload_php_fpm
+                active_ws = get_active_webserver()
+                if active_ws == 'openlitespeed':
+                    install_openlitespeed_repo()
+                    pkgs = get_php_runtime_packages(ver, 'openlitespeed')
+                    label = f"LSPHP {ver} (LSAPI)"
+                else:
+                    pkgs = [
+                        f'php{ver}-fpm', f'php{ver}-cli', f'php{ver}-mysql',
+                        f'php{ver}-curl', f'php{ver}-mbstring', f'php{ver}-xml',
+                        f'php{ver}-zip', f'php{ver}-intl', f'php{ver}-bcmath',
+                    ]
+                    label = f"PHP {ver}-FPM"
+                cmd = ['sudo', '-n', 'apt-get', 'install', '-y'] + pkgs
                 try:
                     res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
                     if res.returncode == 0:
-                        messages.success(request, f"PHP {ver}-FPM stack provisioned successfully.")
+                        if active_ws == 'openlitespeed':
+                            reload_php_fpm(ver)
+                        messages.success(request, f"{label} stack provisioned successfully.")
                     else:
                         messages.error(request, f"Failed to install PHP {ver}: {res.stderr[:200]}")
                 except Exception as e:
@@ -2097,8 +2158,22 @@ def disable_ondrej_ppa() -> tuple[bool, str]:
     return ok_upd, out_all
 
 
-def get_php_runtime_packages(ver: str) -> list[str]:
-    """Return canonical APT package list for a PHP runtime version."""
+def get_php_runtime_packages(ver: str, webserver: str = '') -> list[str]:
+    """Return canonical APT package list for a PHP version based on active web server."""
+    from services.webserver import get_active_webserver, get_lsphp_slug, normalize_webserver_choice
+    eng = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
+    if eng == 'openlitespeed':
+        slug = get_lsphp_slug(ver)
+        candidates = [
+            slug, f'{slug}-common', f'{slug}-mysql', f'{slug}-curl',
+            f'{slug}-pgsql', f'{slug}-opcache', f'{slug}-intl',
+            f'{slug}-imagick', f'{slug}-redis',
+        ]
+        avail = get_available_apt_packages(candidates)
+        if avail:
+            return [p for p in candidates if p in avail] or [slug, f'{slug}-common', f'{slug}-mysql', f'{slug}-curl']
+        return [slug, f'{slug}-common', f'{slug}-mysql', f'{slug}-curl']
+
     return [
         f'php{ver}-fpm', f'php{ver}-cli', f'php{ver}-common',
         f'php{ver}-mysql', f'php{ver}-pgsql', f'php{ver}-curl',
@@ -2109,19 +2184,36 @@ def get_php_runtime_packages(ver: str) -> list[str]:
 
 
 def get_supported_php_runtimes(default_php: str = '8.3', installed_pkgs=None,
-                               available_apt_pkgs=None, include_domains: bool = False) -> list[dict]:
+                               available_apt_pkgs=None, include_domains: bool = False,
+                               webserver: str = '') -> list[dict]:
     """Build OS-supported PHP runtime metadata shared by W3Packager and Initial Setup Wizard."""
+    from services.webserver import get_active_webserver, get_lsphp_slug, normalize_webserver_choice
+    eng = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
+
     if installed_pkgs is None:
         installed_pkgs = get_installed_dpkg_packages()
     if available_apt_pkgs is None:
-        available_apt_pkgs = get_available_apt_packages([f"php{r['version']}-fpm" for r in PHP_RUNTIME_DEFS])
+        check_list = [
+            get_lsphp_slug(r['version']) if eng == 'openlitespeed' else f"php{r['version']}-fpm"
+            for r in PHP_RUNTIME_DEFS
+        ]
+        available_apt_pkgs = get_available_apt_packages(check_list)
+
+    has_lsphp_in_apt = any(p.startswith('lsphp') for p in available_apt_pkgs)
 
     runtimes = []
     for r in PHP_RUNTIME_DEFS:
         v = r['version']
-        fpm_pkg = f'php{v}-fpm'
-        is_inst = (fpm_pkg in installed_pkgs) or Path(f'/etc/php/{v}/fpm').exists() or bool(shutil.which(f'php-fpm{v}'))
-        is_supported = is_inst or (fpm_pkg in available_apt_pkgs) or not available_apt_pkgs
+        is_inst = is_php_runtime_installed(v, eng, installed_pkgs)
+        if eng == 'openlitespeed':
+            ls_pkg = get_lsphp_slug(v)
+            if has_lsphp_in_apt:
+                is_supported = is_inst or (ls_pkg in available_apt_pkgs)
+            else:
+                is_supported = is_inst or (v in ('8.4', '8.3', '8.2', '8.1'))
+        else:
+            fpm_pkg = f'php{v}-fpm'
+            is_supported = is_inst or (fpm_pkg in available_apt_pkgs) or not available_apt_pkgs
         if not is_supported:
             continue
 
@@ -2132,6 +2224,7 @@ def get_supported_php_runtimes(default_php: str = '8.3', installed_pkgs=None,
             'installed': is_inst,
             'is_default': (v == default_php),
             'supported': True,
+            'sapi': 'lsapi' if eng == 'openlitespeed' else 'fpm',
         }
         if include_domains:
             domains_qs = Website.objects.filter(php_version=v)
@@ -2142,41 +2235,57 @@ def get_supported_php_runtimes(default_php: str = '8.3', installed_pkgs=None,
 
 
 def install_php_runtime(ver: str) -> tuple[bool, str]:
-    """Provisions a full PHP runtime stack (FPM, CLI, core extensions)."""
+    """Provisions a PHP runtime stack (LSPHP for OpenLiteSpeed, PHP-FPM for Nginx/Apache)."""
+    from services.webserver import get_active_webserver, install_openlitespeed_repo, reload_php_fpm
     if ver not in ('7.4', '8.0', '8.1', '8.2', '8.3', '8.4'):
         return False, f"Unsupported PHP version: {ver}"
-    if not is_ondrej_ppa_enabled():
+    active_ws = get_active_webserver()
+    if active_ws == 'openlitespeed':
+        install_openlitespeed_repo()
+    elif not is_ondrej_ppa_enabled():
         enable_ondrej_ppa()
-    pkgs = get_php_runtime_packages(ver)
+    pkgs = get_php_runtime_packages(ver, active_ws)
     ok, out = _run_apt_transaction(['apt-get', 'install', '-y'] + pkgs)
     if ok:
-        subprocess.run(['sudo', '-n', 'systemctl', 'enable', f'php{ver}-fpm'], capture_output=True)
-        subprocess.run(['sudo', '-n', 'systemctl', 'start', f'php{ver}-fpm'], capture_output=True)
+        if active_ws == 'openlitespeed':
+            reload_php_fpm(ver)
+        else:
+            subprocess.run(['sudo', '-n', 'systemctl', 'enable', f'php{ver}-fpm'], capture_output=True)
+            subprocess.run(['sudo', '-n', 'systemctl', 'start', f'php{ver}-fpm'], capture_output=True)
     return ok, out
 
 
 def uninstall_php_runtime(ver: str) -> tuple[bool, str]:
     """Removes a PHP runtime stack if not in use by domains or default."""
+    from services.webserver import get_active_webserver, get_lsphp_slug
     default_php = SystemSetting.get('default_php', '8.3')
     if ver == default_php:
         return False, f"Cannot uninstall PHP {ver}: It is currently set as the System Default PHP version."
-    
+
     in_use = list(Website.objects.filter(php_version=ver).values_list('domain', flat=True)[:5])
     if in_use:
         domains_str = ", ".join(in_use)
         return False, f"Cannot uninstall PHP {ver}: Actively assigned to {domains_str}. Switch these domains to another version first."
-    
-    pkgs = [f'php{ver}-fpm', f'php{ver}-cli']
+
+    if get_active_webserver() == 'openlitespeed':
+        pkgs = [get_lsphp_slug(ver)]
+    else:
+        pkgs = [f'php{ver}-fpm', f'php{ver}-cli']
     ok, out = _run_apt_transaction(['apt-get', 'remove', '-y', '--purge'] + pkgs)
     return ok, out
 
 
 def install_php_extension(ver: str, ext: str) -> tuple[bool, str]:
-    """Installs a PHP extension and reloads PHP-FPM."""
-    from services.webserver.manager import reload_php_fpm
-    if not is_ondrej_ppa_enabled():
-        enable_ondrej_ppa()
-    pkg = f'php{ver}-{ext}'
+    """Installs a PHP extension and reloads the active PHP runtime."""
+    from services.webserver import get_active_webserver, get_lsphp_slug, install_openlitespeed_repo, reload_php_fpm
+    active_ws = get_active_webserver()
+    if active_ws == 'openlitespeed':
+        install_openlitespeed_repo()
+        pkg = f"{get_lsphp_slug(ver)}-{ext}"
+    else:
+        if not is_ondrej_ppa_enabled():
+            enable_ondrej_ppa()
+        pkg = f'php{ver}-{ext}'
     ok, out = _run_apt_transaction(['apt-get', 'install', '-y', pkg])
     if ok:
         reload_php_fpm(ver)
@@ -2184,9 +2293,9 @@ def install_php_extension(ver: str, ext: str) -> tuple[bool, str]:
 
 
 def uninstall_php_extension(ver: str, ext: str) -> tuple[bool, str]:
-    """Removes a PHP extension and reloads PHP-FPM."""
-    from services.webserver.manager import reload_php_fpm
-    pkg = f'php{ver}-{ext}'
+    """Removes a PHP extension and reloads the active PHP runtime."""
+    from services.webserver import get_active_webserver, get_lsphp_slug, reload_php_fpm
+    pkg = f"{get_lsphp_slug(ver)}-{ext}" if get_active_webserver() == 'openlitespeed' else f'php{ver}-{ext}'
     ok, out = _run_apt_transaction(['apt-get', 'remove', '-y', pkg])
     if ok:
         reload_php_fpm(ver)
@@ -2498,10 +2607,10 @@ def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list
         if not is_webserver_installed(selected_webserver):
             apt_install_pkgs.extend(webserver_pkg_map[selected_webserver])
 
-    if runtimes_provided:
+    if runtimes_provided or switch_webserver_to:
         for v in selected_runtimes:
-            if v not in installed_runtimes:
-                apt_install_pkgs.extend(get_php_runtime_packages(v))
+            if not is_php_runtime_installed(v, selected_webserver, installed_pkgs):
+                apt_install_pkgs.extend(get_php_runtime_packages(v, selected_webserver))
 
     if extensions_provided or runtimes_provided:
         for ext_pkg in selected_extensions:
@@ -2547,8 +2656,12 @@ def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list
             if s not in ('phpmyadmin', 'pgadmin4', 'snappymail'):
                 apt_remove_pkgs.extend(_W3PACKAGER_SERVICE_MAP[s]['pkgs'])
 
+    from services.webserver import get_lsphp_slug
     for v in runtimes_to_remove:
-        apt_remove_pkgs.append(f'php{v}-*')
+        if selected_webserver == 'openlitespeed':
+            apt_remove_pkgs.append(f'{get_lsphp_slug(v)}*')
+        else:
+            apt_remove_pkgs.append(f'php{v}-*')
 
     return {
         'selected_runtimes': selected_runtimes,
@@ -2574,9 +2687,14 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
     ppa_enabled = is_ondrej_ppa_enabled()
     default_php = SystemSetting.get('default_php', '8.3')
 
+    from services.webserver import get_active_webserver, get_lsphp_slug
+    active_ws = get_active_webserver()
     all_runtime_defs = PHP_RUNTIME_DEFS
 
-    candidate_runtimes = [f"php{r['version']}-fpm" for r in all_runtime_defs]
+    if active_ws == 'openlitespeed':
+        candidate_runtimes = [get_lsphp_slug(r['version']) for r in all_runtime_defs]
+    else:
+        candidate_runtimes = [f"php{r['version']}-fpm" for r in all_runtime_defs]
 
     # 2. Candidate PHP Extensions definitions
     extension_defs = [
@@ -2616,9 +2734,14 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
     candidate_cli_pkgs = ['nodejs', 'npm', 'composer', 'wp-cli', 'redis-server']
 
     # Query all candidate packages in one fast APT batch (0.2s)
+    if active_ws == 'openlitespeed':
+        candidate_ext_pkgs = [f"{get_lsphp_slug(r['version'])}-{e['name']}" for r in all_runtime_defs for e in extension_defs]
+    else:
+        candidate_ext_pkgs = [f"php{r['version']}-{e['name']}" for r in all_runtime_defs for e in extension_defs]
+
     all_check_pkgs = (
         candidate_runtimes +
-        [f"php{r['version']}-{e['name']}" for r in all_runtime_defs for e in extension_defs] +
+        candidate_ext_pkgs +
         candidate_web_pkgs +
         candidate_cli_pkgs
     )
@@ -2630,6 +2753,7 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
         installed_pkgs=installed_pkgs,
         available_apt_pkgs=available_apt_pkgs,
         include_domains=True,
+        webserver=active_ws,
     )
     installed_versions = [r['version'] for r in runtimes if r['installed']]
 
@@ -2643,8 +2767,13 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
     all_extensions = []
     for v in supported_versions:
         for ext in extension_defs:
-            pkg = f"php{v}-{ext['name']}"
-            mods_avail = Path(f"/etc/php/{v}/mods-available/{ext['name']}.ini")
+            if active_ws == 'openlitespeed':
+                ls_slug = get_lsphp_slug(v)
+                pkg = f"{ls_slug}-{ext['name']}"
+                mods_avail = Path(f"/usr/local/lsws/{ls_slug}/etc/php/{v}/mods-available/{ext['name']}.ini")
+            else:
+                pkg = f"php{v}-{ext['name']}"
+                mods_avail = Path(f"/etc/php/{v}/mods-available/{ext['name']}.ini")
             is_inst = (pkg in installed_pkgs) or mods_avail.exists()
             is_supported_by_os = is_inst or (pkg in available_apt_pkgs)
 
@@ -2957,9 +3086,9 @@ def admin_w3packager_provision(request):
             'line': '>> [1/5] Validating runtime selections, services, and domain bindings...'
         })
 
-        installed_runtimes = get_installed_php_versions()
         installed_pkgs = get_installed_dpkg_packages()
         catalog = get_w3packager_catalog()
+        installed_runtimes = [r['version'] for r in catalog['runtimes'] if r['installed']]
         plan, plan_err = _resolve_w3packager_plan(payload, default_php, installed_runtimes, installed_pkgs, catalog)
         if plan_err:
             yield sse({
@@ -2997,15 +3126,16 @@ def admin_w3packager_provision(request):
             'line': '>> [2/5] Resolving package dependency graph...'
         })
 
-        for v in runtimes_to_remove:
-            yield sse({
-                'status': 'running',
-                'percent': 25,
-                'step': f'Stopping service php{v}-fpm...',
-                'line': f'>> Stopping and disabling daemon php{v}-fpm...'
-            })
-            _run_privileged(['systemctl', 'stop', f'php{v}-fpm'])
-            _run_privileged(['systemctl', 'disable', f'php{v}-fpm'])
+        if plan.get('selected_webserver') != 'openlitespeed':
+            for v in runtimes_to_remove:
+                yield sse({
+                    'status': 'running',
+                    'percent': 25,
+                    'step': f'Stopping service php{v}-fpm...',
+                    'line': f'>> Stopping and disabling daemon php{v}-fpm...'
+                })
+                _run_privileged(['systemctl', 'stop', f'php{v}-fpm'])
+                _run_privileged(['systemctl', 'disable', f'php{v}-fpm'])
 
         for svc in services_to_remove:
             if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
@@ -3066,7 +3196,7 @@ def admin_w3packager_provision(request):
 
         # 4. Installations
         if apt_install_pkgs:
-            if 'openlitespeed' in apt_install_pkgs:
+            if 'openlitespeed' in apt_install_pkgs or any(p.startswith('lsphp') for p in apt_install_pkgs):
                 from services.webserver import install_openlitespeed_repo
                 yield sse({'status': 'running', 'percent': 46, 'step': 'Adding OpenLiteSpeed repository...', 'line': '>> Configuring official OpenLiteSpeed APT repository...'})
                 ols_ok, ols_err = install_openlitespeed_repo()
@@ -3173,18 +3303,35 @@ def admin_w3packager_provision(request):
             from services.database import configure_db_admin_webserver
             configure_db_admin_webserver()
 
-        newly_installed_runtimes = get_installed_php_versions()
-        for v in newly_installed_runtimes:
-            fpm_svc = f'php{v}-fpm'
-            _run_privileged(['systemctl', 'enable', fpm_svc])
-            _run_privileged(['systemctl', 'restart', fpm_svc])
-            check = subprocess.run(['systemctl', 'is-active', fpm_svc], capture_output=True, text=True)
-            status_text = check.stdout.strip() or 'inactive'
+        target_ws = plan.get('selected_webserver', 'nginx')
+        if target_ws != 'openlitespeed':
+            newly_installed_runtimes = get_installed_php_versions()
+            for r_info in newly_installed_runtimes:
+                if isinstance(r_info, dict):
+                    if not r_info.get('installed'):
+                        continue
+                    v = r_info['version']
+                else:
+                    v = str(r_info)
+                fpm_svc = f'php{v}-fpm'
+                _run_privileged(['systemctl', 'enable', fpm_svc])
+                _run_privileged(['systemctl', 'restart', fpm_svc])
+                check = subprocess.run(['systemctl', 'is-active', fpm_svc], capture_output=True, text=True)
+                status_text = check.stdout.strip() or 'inactive'
+                yield sse({
+                    'status': 'running',
+                    'percent': 91,
+                    'step': f'Service {fpm_svc} {status_text}',
+                    'line': f'>> Daemon {fpm_svc}: {status_text.upper()}'
+                })
+        else:
+            from services.webserver import restart_lsphp_processes
+            restart_lsphp_processes()
             yield sse({
                 'status': 'running',
                 'percent': 91,
-                'step': f'Service {fpm_svc} {status_text}',
-                'line': f'>> Daemon {fpm_svc}: {status_text.upper()}'
+                'step': 'LSPHP (LSAPI) runtimes ready',
+                'line': '>> OpenLiteSpeed LSPHP runtimes ready.'
             })
 
         # Switch or reload active webserver
@@ -3831,9 +3978,10 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
         services_to_start.append('lsws')
 
     for ver in selected_php_versions:
-        if not shutil.which(f'php-fpm{ver}') and not Path(f'/etc/php/{ver}/fpm').exists():
-            install_pkgs.extend(get_php_runtime_packages(ver))
-            services_to_start.append(f'php{ver}-fpm')
+        if not is_php_runtime_installed(ver, webserver_choice):
+            install_pkgs.extend(get_php_runtime_packages(ver, webserver_choice))
+            if webserver_choice != 'openlitespeed':
+                services_to_start.append(f'php{ver}-fpm')
 
     if enable_mariadb and not stack_status['db_mariadb']['installed']:
         install_pkgs.extend(['mariadb-server', 'mariadb-client'])
@@ -3865,6 +4013,7 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     services_to_start = list(dict.fromkeys(services_to_start))
     opts = {
         'webserver_choice': webserver_choice,
+        'selected_php_versions': selected_php_versions,
         'enable_mariadb': enable_mariadb,
         'enable_postgresql': enable_postgresql,
         'tune_mariadb': tune_mariadb,
@@ -3931,16 +4080,17 @@ def admin_wizard_provision(request):
                 return 'failed'
 
         has_error = False
+        pkgs_to_install = list(install_pkgs)
         try:
             yield sse({
                 'status': 'running',
                 'percent': 10,
                 'step': 'Saved server settings & stack preferences',
-                'line': f'>> [1/4] Configuration saved. Packages to install: {", ".join(install_pkgs) or "None"}',
+                'line': f'>> [1/4] Configuration saved. Packages to install: {", ".join(pkgs_to_install) or "None"}',
             })
 
-            if install_pkgs:
-                if 'openlitespeed' in install_pkgs:
+            if pkgs_to_install:
+                if 'openlitespeed' in pkgs_to_install or any(p.startswith('lsphp') for p in pkgs_to_install):
                     from services.webserver import install_openlitespeed_repo
                     yield sse({
                         'status': 'running',
@@ -3961,13 +4111,19 @@ def admin_wizard_provision(request):
                 for line in _stream_cmd(['apt-get', 'update', '-y']):
                     yield sse({'status': 'running', 'percent': 28, 'step': 'Updating APT package index...', 'line': line})
 
+                if opts.get('webserver_choice') == 'openlitespeed':
+                    for ver in opts.get('selected_php_versions', []):
+                        if not is_php_runtime_installed(ver, 'openlitespeed'):
+                            pkgs_to_install.extend(get_php_runtime_packages(ver, 'openlitespeed'))
+                    pkgs_to_install = list(dict.fromkeys(pkgs_to_install))
+
                 yield sse({
                     'status': 'running',
                     'percent': 35,
-                    'step': f'Installing {len(install_pkgs)} server packages...',
-                    'line': f'>> [3/4] Installing: {" ".join(install_pkgs)}',
+                    'step': f'Installing {len(pkgs_to_install)} server packages...',
+                    'line': f'>> [3/4] Installing: {" ".join(pkgs_to_install)}',
                 })
-                for line in _stream_cmd(['apt-get', 'install', '-y'] + install_pkgs):
+                for line in _stream_cmd(['apt-get', 'install', '-y'] + pkgs_to_install):
                     if line.startswith('>> [ERROR]'):
                         has_error = True
                     yield sse({'status': 'running', 'percent': 65, 'step': 'Installing server packages...', 'line': line})

@@ -1626,7 +1626,13 @@ def configure_webmail_webserver() -> dict:
     ols_conf_dir = _get_ols_conf_dir()
     ols_vh_file = _get_ols_vhosts_dir() / 'w3panel_webmail' / 'vhconf.conf'
     if (ols_conf_dir.exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
-        ols_uds = f"uds://{php_sock.lstrip('/')}"
+        from services.webserver.manager import detect_installed_lsphp_bin, get_lsphp_bin
+        try:
+            from packages.core.models import SystemSetting
+            default_php = SystemSetting.get('default_php', '8.3') or '8.3'
+        except Exception:
+            default_php = '8.3'
+        lsphp_bin = detect_installed_lsphp_bin() or get_lsphp_bin(default_php)
         ols_vh_body = f"""docRoot                   {webmail_dir}
 enableGzip                1
 
@@ -1636,16 +1642,18 @@ index {{
 }}
 
 extprocessor w3p_sm_php {{
-  type                    fcgi
-  address                 {ols_uds}
+  type                    lsapi
+  address                 uds://tmp/lshttpd/w3p_sm_lsphp.sock
   maxConns                20
+  env                     PHP_LSAPI_CHILDREN=20
   initTimeout             60
   persistConn             1
-  autoStart               0
+  autoStart               1
+  path                    {lsphp_bin}
 }}
 
 scripthandler {{
-  add                     fcgi:w3p_sm_php php
+  add                     lsapi:w3p_sm_php php
 }}
 
 context /snappymail/ {{

@@ -492,14 +492,28 @@ def _validate_tenant_vhost(user, site, content: str) -> str | None:
         return None
 
     if eng == 'openlitespeed':
+        from services.webserver.manager import _ols_vhost_name
+        slug = _ols_vhost_name(site.domain)
         for m in re.finditer(r'^\s*docRoot\s+(\S+)', content, re.IGNORECASE | re.MULTILINE):
             doc_val = m.group(1).strip('\'"')
             if '$VH_ROOT' not in doc_val and not _is_in_home(doc_val):
                 return f'Path "{doc_val}" must remain inside your account home directory.'
+        for m in re.finditer(r'^\s*(?:extUser|extGroup)\s+(\S+)', content, re.IGNORECASE | re.MULTILINE):
+            if m.group(1).strip() != username:
+                return f'External application user/group must match your account "{username}".'
+        for m in re.finditer(r'^\s*path\s+(.+)$', content, re.IGNORECASE | re.MULTILINE):
+            bin_path = m.group(1).strip().strip('\'"')
+            if not re.match(r'^/usr/local/lsws/lsphp\d+/bin/lsphp$', bin_path):
+                return f'Executable path "{bin_path}" is not permitted.'
         for m in re.finditer(r'uds://([^\s;]+)', content, re.IGNORECASE):
             sock = '/' + m.group(1).lstrip('/')
-            if f'-{username}.sock' not in sock and sock != f'/run/php/php{site.php_version}-fpm.sock':
-                return 'Cannot reference another account PHP-FPM socket.'
+            allowed_ols_sock = (
+                sock in (f'/tmp/lshttpd/w3p_lsphp_{slug}.sock', f'/tmp/lshttpd/w3p_{slug}.sock')
+                or f'-{username}.sock' in sock
+                or sock == f'/run/php/php{site.php_version}-fpm.sock'
+            )
+            if not allowed_ols_sock:
+                return 'Cannot reference another account PHP socket.'
         return None
 
     if re.search(r'\b(lua_[a-z0-9_]*|content_by_lua[a-z0-9_]*|access_by_lua[a-z0-9_]*|perl_[a-z0-9_]*|passenger_[a-z0-9_]*|load_module)\b', content, re.IGNORECASE):
@@ -1548,7 +1562,7 @@ def user_php(request):
             from services.webserver import create_vhost
             create_vhost(selected_domain)
 
-        # Write .user.ini
+        # Write .user.ini and reload active PHP runtime
         if selected_domain.doc_root:
             try:
                 doc_root = Path(selected_domain.doc_root)
@@ -1563,6 +1577,8 @@ display_errors = {errors}
                 (doc_root / '.user.ini').write_text(ini_content)
             except Exception:
                 pass
+        from services.webserver import reload_php_fpm
+        reload_php_fpm(selected_domain.php_version)
 
         messages.success(request, f'PHP configuration for {selected_domain.domain} updated successfully.')
         return redirect(f'/user/php/?domain_id={selected_domain.id}')

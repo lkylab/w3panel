@@ -104,15 +104,19 @@ class WebserverDriverTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertTrue(res_ap_node['success'])
         self.assertIn('ProxyPass / http://127.0.0.1:4100/', get_vhost_path('nodeapp.test', 'apache').read_text())
 
-        # 3. OpenLiteSpeed
+        # 3. OpenLiteSpeed (native LSPHP / LSAPI)
         SystemSetting.set('webserver_choice', 'openlitespeed')
         res_ols = create_vhost(self.php_site)
         self.assertTrue(res_ols['success'])
         ols_vh = get_vhost_path('example.test', 'openlitespeed')
         self.assertTrue(ols_vh.exists())
         ols_text = ols_vh.read_text()
-        self.assertIn('type                    fcgi', ols_text)
-        self.assertIn('uds://run/php/php8.3-fpm-alice.sock', ols_text)
+        self.assertIn('type                    lsapi', ols_text)
+        self.assertIn('/usr/local/lsws/lsphp83/bin/lsphp', ols_text)
+        self.assertIn('address                 uds://tmp/lshttpd/w3p_lsphp_example.test.sock', ols_text)
+        self.assertIn('extUser                 alice', ols_text)
+        self.assertIn('extGroup                alice', ols_text)
+        self.assertIn('add                     lsapi:w3p_lsphp_example.test php', ols_text)
         httpd_conf = (Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf').read_text()
         self.assertIn('virtualHost example.test', httpd_conf)
         self.assertIn('map                     example.test example.test, www.example.test', httpd_conf)
@@ -212,7 +216,9 @@ class DbAndWebmailRoutingTests(IsolatedWebserverEnvMixin, TestCase):
             self.assertTrue(ols_vh.exists())
             ols_text = ols_vh.read_text()
             self.assertIn('docRoot', ols_text)
-            self.assertIn('uds://run/php/php8.3-fpm.sock', ols_text)
+            self.assertIn('type                    lsapi', ols_text)
+            self.assertIn('/usr/local/lsws/lsphp83/bin/lsphp', ols_text)
+            self.assertIn('add                     lsapi:w3p_db_php php', ols_text)
             httpd_conf = (Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf').read_text()
             self.assertIn('W3PANEL DBTOOLS', httpd_conf)
             self.assertIn('127.0.0.1:8090', httpd_conf)
@@ -245,7 +251,10 @@ class DbAndWebmailRoutingTests(IsolatedWebserverEnvMixin, TestCase):
             self.assertTrue(res_ols.get('success'))
             ols_vh = Path(self.env_dirs['W3PANEL_OLS_VHOSTS_DIR']) / 'w3panel_webmail' / 'vhconf.conf'
             self.assertTrue(ols_vh.exists())
-            self.assertIn('uds://run/php/php8.3-fpm.sock', ols_vh.read_text())
+            ols_sm_text = ols_vh.read_text()
+            self.assertIn('type                    lsapi', ols_sm_text)
+            self.assertIn('/usr/local/lsws/lsphp83/bin/lsphp', ols_sm_text)
+            self.assertIn('add                     lsapi:w3p_sm_php php', ols_sm_text)
             httpd_conf = (Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf').read_text()
             self.assertIn('W3PANEL WEBMAIL', httpd_conf)
             self.assertIn('127.0.0.1:8091', httpd_conf)
@@ -302,16 +311,24 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         stack_empty = self._empty_stack()
 
         qd_ap = QueryDict('webserver_choice=apache&default_php=8.3&php_versions=8.3')
-        pkgs_ap, svcs_ap, opts_ap = _prepare_wizard_setup(qd_ap, stack_empty, mark_completed=False)
+        with patch('apps.admin.views.is_php_runtime_installed', return_value=False):
+            pkgs_ap, svcs_ap, opts_ap = _prepare_wizard_setup(qd_ap, stack_empty, mark_completed=False)
         self.assertIn('apache2', pkgs_ap)
+        self.assertIn('php8.3-fpm', pkgs_ap)
         self.assertIn('apache2', svcs_ap)
+        self.assertIn('php8.3-fpm', svcs_ap)
         self.assertEqual(opts_ap['webserver_choice'], 'apache')
         self.assertEqual(SystemSetting.get('webserver_choice'), 'apache')
 
         qd_ols = QueryDict('webserver_choice=openlitespeed&default_php=8.3&php_versions=8.3')
-        pkgs_ols, svcs_ols, opts_ols = _prepare_wizard_setup(qd_ols, stack_empty, mark_completed=False)
+        with patch('apps.admin.views.is_php_runtime_installed', return_value=False), \
+             patch('apps.admin.views.get_available_apt_packages', return_value=set()):
+            pkgs_ols, svcs_ols, opts_ols = _prepare_wizard_setup(qd_ols, stack_empty, mark_completed=False)
         self.assertIn('openlitespeed', pkgs_ols)
+        self.assertIn('lsphp83', pkgs_ols)
+        self.assertNotIn('php8.3-fpm', pkgs_ols)
         self.assertIn('lsws', svcs_ols)
+        self.assertNotIn('php8.3-fpm', svcs_ols)
         self.assertEqual(opts_ols['webserver_choice'], 'openlitespeed')
         self.assertEqual(SystemSetting.get('webserver_choice'), 'openlitespeed')
 
@@ -361,6 +378,8 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertEqual(post_resp.status_code, 200)
         stream_out = b''.join(post_resp.streaming_content).decode('utf-8')
         self.assertIn('PROVISION_COMPLETE', stream_out)
+        self.assertIn('Target install list', stream_out)
+        self.assertIn('lsphp83', stream_out)
         self.assertTrue(mock_ols_repo.called)
         mock_switch.assert_called_once_with('openlitespeed')
 
@@ -414,8 +433,19 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         ))
 
         SystemSetting.set('webserver_choice', 'openlitespeed')
-        valid_ols = "docRoot $VH_ROOT/public_html\naddress uds://run/php/php8.3-fpm-bob.sock"
+        valid_ols = (
+            "docRoot $VH_ROOT/public_html\n"
+            "extUser bob\nextGroup bob\n"
+            "path /usr/local/lsws/lsphp83/bin/lsphp\n"
+            "address uds://tmp/lshttpd/w3p_lsphp_bobsite.test.sock"
+        )
         self.assertIsNone(_validate_tenant_vhost(self.tenant, self.site, valid_ols))
         self.assertIsNotNone(_validate_tenant_vhost(
-            self.tenant, self.site, 'address uds://run/php/php8.3-fpm-alice.sock'
+            self.tenant, self.site, 'address uds://tmp/lshttpd/w3p_lsphp_other_test.sock'
+        ))
+        self.assertIsNotNone(_validate_tenant_vhost(
+            self.tenant, self.site, 'extUser root\nextGroup root'
+        ))
+        self.assertIsNotNone(_validate_tenant_vhost(
+            self.tenant, self.site, 'path /bin/sh'
         ))

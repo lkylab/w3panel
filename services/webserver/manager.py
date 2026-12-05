@@ -371,6 +371,47 @@ def sync_system_user_status(username: str, is_active: bool) -> bool:
 
 
 
+def _php_ver_nodot(php_version: str = '8.3') -> str:
+    raw = str(php_version or '8.3').strip().replace('.', '')
+    return raw if raw.isdigit() else '83'
+
+
+def _get_lsws_base_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_LSWS_DIR', '/usr/local/lsws'))
+
+
+def get_lsphp_slug(php_version: str = '8.3') -> str:
+    """Return OpenLiteSpeed LSPHP package/directory name, e.g. 'lsphp83'."""
+    return f"lsphp{_php_ver_nodot(php_version)}"
+
+
+def get_lsphp_bin(php_version: str = '8.3') -> str:
+    """Return expected LSPHP binary path for OpenLiteSpeed."""
+    return str(_get_lsws_base_dir() / get_lsphp_slug(php_version) / 'bin' / 'lsphp')
+
+
+def detect_installed_lsphp_bin(preferred: tuple = ('8.3', '8.4', '8.2', '8.1', '8.0', '7.4')) -> str | None:
+    """Return path to first installed lsphp binary, if any."""
+    for ver in preferred:
+        candidate = Path(get_lsphp_bin(ver))
+        if candidate.exists():
+            return str(candidate)
+    return shutil.which('lsphp')
+
+
+def restart_lsphp_processes(php_version: str = '') -> bool:
+    """Terminate detached LSPHP workers so OpenLiteSpeed respawns them cleanly."""
+    if os.geteuid() != 0 and not _has_sudo():
+        return False
+    prefix = [] if os.geteuid() == 0 else ['sudo', '-n']
+    target = get_lsphp_slug(php_version) if php_version else 'lsphp'
+    try:
+        subprocess.run(prefix + ['pkill', '-f', target], capture_output=True, timeout=3)
+        return True
+    except Exception:
+        return False
+
+
 def get_user_php_socket(username: str, php_version: str = '8.3') -> str:
     """Return UNIX socket path for user's PHP-FPM pool."""
     if not username or username == 'w3panel':
@@ -517,21 +558,26 @@ def remove_user_php_pool(username: str, php_version: str = '8.3') -> dict:
 
 
 def reload_php_fpm(php_version: str = '8.3') -> bool:
-    """Reload PHP-FPM service if active and sudo is available."""
+    """Reload PHP runtime workers (LSPHP/LSWS when OpenLiteSpeed is active, else PHP-FPM)."""
+    ok = False
+    if get_active_webserver() == 'openlitespeed':
+        ok = restart_lsphp_processes(php_version)
+        if reload_webserver('openlitespeed'):
+            ok = True
     service_name = f"php{php_version}-fpm"
     try:
         res = subprocess.run(['systemctl', 'is-active', service_name], capture_output=True, text=True, timeout=3)
-        if res.stdout.strip() == 'active' and _has_sudo():
-            reload_res = subprocess.run(['sudo', '-n', 'systemctl', 'reload', service_name], capture_output=True, timeout=5)
+        if res.stdout.strip() == 'active' and (_has_sudo() or os.geteuid() == 0):
+            prefix = [] if os.geteuid() == 0 else ['sudo', '-n']
+            reload_res = subprocess.run(prefix + ['systemctl', 'reload', service_name], capture_output=True, timeout=5)
             if reload_res.returncode == 0:
                 logger.info(f"Reloaded {service_name}")
                 return True
-            else:
-                subprocess.run(['sudo', '-n', 'systemctl', 'restart', service_name], timeout=5)
-                return True
+            subprocess.run(prefix + ['systemctl', 'restart', service_name], timeout=5)
+            return True
     except Exception as e:
         logger.debug(f"PHP-FPM reload bypassed: {e}")
-    return False
+    return ok
 
 
 def apply_system_tuning(php_version: str = '8.3') -> dict:
@@ -716,9 +762,9 @@ def create_vhost(website, ssl_cert: str = '', ssl_key: str = '', aliases: list =
     except Exception as e:
         logger.warning(f"Could not create doc_root or default index: {e}")
 
-    # 2. Provision dedicated per-user PHP pool (if PHP framework)
+    # 2. Provision dedicated per-user PHP-FPM pool when running Nginx or Apache
     pool_res = {}
-    if framework != 'nodejs' and username:
+    if framework != 'nodejs' and username and active_engine in ('nginx', 'apache'):
         try:
             pool_res = create_user_php_pool(username=username, php_version=php_version)
         except Exception as e:
@@ -1371,10 +1417,7 @@ def _generate_openlitespeed_vhost_config(
     aliases: list = None,
     extra_rules: str = '',
 ) -> str:
-    """Build OpenLiteSpeed vhconf.conf with PHP-FPM FastCGI or Node.js proxy + .htaccess rewrite support."""
-    php_sock = get_user_php_socket(username, php_version)
-    sock_path = php_sock[5:] if php_sock.startswith('unix:') else php_sock
-    ols_uds = f"uds://{sock_path.lstrip('/')}"
+    """Build OpenLiteSpeed vhconf.conf with native LSPHP (LSAPI) or Node.js proxy + .htaccess rewrite support."""
     slug = _ols_vhost_name(domain)
     extra_block = f"\n{extra_rules.rstrip()}\n" if extra_rules and extra_rules.strip() else ""
 
@@ -1400,7 +1443,11 @@ websocketProxy {{
   address                 127.0.0.1:{port}
 }}"""
     else:
-        proc_name = f"w3p_php_{slug}"
+        proc_name = f"w3p_lsphp_{slug}"
+        lsphp_bin = get_lsphp_bin(php_version)
+        suexec_block = ""
+        if username and username != 'w3panel':
+            suexec_block = f"\n  extUser                 {username}\n  extGroup                {username}"
         framework_rules = ""
         if framework in ('wordpress', 'laravel'):
             framework_rules = """
@@ -1408,15 +1455,20 @@ websocketProxy {{
   rewriteCond             %{REQUEST_FILENAME} !-d
   rewriteRule             ^/(.*)$ /index.php/$1 [L]"""
         handler_block = f"""extprocessor {proc_name} {{
-  type                    fcgi
-  address                 {ols_uds}
+  type                    lsapi
+  address                 uds://tmp/lshttpd/{proc_name}.sock
   maxConns                35
+  env                     PHP_LSAPI_CHILDREN=35
+  env                     LSAPI_AVOID_FORK=200M
   initTimeout             60
   retryTimeout            0
   persistConn             1
   pcKeepAliveTimeout      60
   respBuffer              0
-  autoStart               0
+  autoStart               1
+  path                    {lsphp_bin}
+  backlog                 100
+  instances               1{suexec_block}
   memSoftLimit            2047M
   memHardLimit            2047M
   procSoftLimit           1400
@@ -1424,7 +1476,7 @@ websocketProxy {{
 }}
 
 scripthandler {{
-  add                     fcgi:{proc_name} php
+  add                     lsapi:{proc_name} php
 }}
 
 rewrite {{
