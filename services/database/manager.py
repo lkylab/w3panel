@@ -747,7 +747,8 @@ def configure_db_admin_webserver() -> dict:
                 if active_ws == 'apache':
                     subprocess.run(['sudo', '-n', 'systemctl', 'reload', 'apache2'], capture_output=True, timeout=5)
 
-    if (ols_conf_dir.exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
+    from services.webserver.manager import _path_exists_privileged
+    if (_path_exists_privileged(ols_conf_dir) or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
         from services.webserver.manager import detect_installed_lsphp_bin, get_lsphp_bin
         pma_dir = _get_phpmyadmin_dir()
         try:

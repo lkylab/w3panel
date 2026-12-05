@@ -188,6 +188,67 @@ def _get_php_pool_dir(php_version: str = '8.3') -> Path:
     return fallback
 
 
+def _read_privileged_file(target_path: Path) -> str:
+    """Read file directly or escalate with sudo -n cat if permission denied."""
+    try:
+        return target_path.read_text(encoding='utf-8', errors='ignore')
+    except FileNotFoundError:
+        return ''
+    except (PermissionError, OSError):
+        if os.geteuid() == 0 or not _has_sudo():
+            return ''
+        try:
+            proc = subprocess.run(['sudo', '-n', 'cat', str(target_path)], capture_output=True, text=True, timeout=3)
+            if proc.returncode == 0:
+                return proc.stdout
+        except Exception as e:
+            logger.debug(f"Failed to read privileged file {target_path}: {e}")
+    return ''
+
+
+def _path_exists_privileged(target_path: Path) -> bool:
+    """Check whether path exists directly or via sudo -n test -e when directory is restricted."""
+    try:
+        if target_path.exists():
+            return True
+    except OSError:
+        pass
+    if os.geteuid() != 0 and _has_sudo():
+        try:
+            return subprocess.run(['sudo', '-n', 'test', '-e', str(target_path)], capture_output=True, timeout=3).returncode == 0
+        except Exception:
+            pass
+    return False
+
+
+def _resolve_ols_service_unit() -> str:
+    """Return the primary OpenLiteSpeed systemd unit ('lshttpd' on Ubuntu/Debian or 'lsws')."""
+    for unit_path in (
+        Path('/etc/systemd/system/lshttpd.service'),
+        Path('/lib/systemd/system/lshttpd.service'),
+        Path('/usr/lib/systemd/system/lshttpd.service'),
+    ):
+        if unit_path.exists():
+            return 'lshttpd'
+    try:
+        chk = subprocess.run(['systemctl', 'cat', 'lshttpd'], capture_output=True, timeout=2)
+        if chk.returncode == 0:
+            return 'lshttpd'
+    except Exception:
+        pass
+    return 'lsws'
+
+
+def resolve_webserver_unit(engine: str = '') -> str:
+    """Return systemd unit name for the target web server."""
+    eng = normalize_webserver_choice(engine) if engine else get_active_webserver()
+    if eng == 'apache':
+        return 'apache2'
+    if eng == 'openlitespeed':
+        return _resolve_ols_service_unit()
+    return 'nginx'
+
+
 def _write_privileged_file(target_path: Path, content: str) -> bool:
     """Write file directly or escalate with sudo -n tee if permission denied."""
     try:
@@ -961,7 +1022,10 @@ def reload_webserver(engine: str = None) -> bool:
             return False
 
         if eng == 'openlitespeed':
-            res = subprocess.run(['systemctl', 'is-active', 'lsws'], capture_output=True, text=True, timeout=3)
+            unit = _resolve_ols_service_unit()
+            res = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=3)
+            if res.stdout.strip() != 'active' and unit != 'lsws':
+                res = subprocess.run(['systemctl', 'is-active', 'lsws'], capture_output=True, text=True, timeout=3)
             ctrl = _ols_ctrl_path()
             if res.stdout.strip() == 'active' or ctrl:
                 ok, err = _test_webserver_config('openlitespeed')
@@ -971,7 +1035,7 @@ def reload_webserver(engine: str = None) -> bool:
                 if ctrl:
                     rel = subprocess.run(prefix + [ctrl, 'restart'], capture_output=True, timeout=10)
                     return rel.returncode == 0
-                rel = subprocess.run(prefix + ['systemctl', 'reload', 'lsws'], capture_output=True, timeout=10)
+                rel = subprocess.run(prefix + ['systemctl', 'reload', unit], capture_output=True, timeout=10)
                 return rel.returncode == 0
             return False
 
@@ -998,11 +1062,11 @@ def get_vhost_path(domain: str, webserver: str = '') -> Path:
         return _get_vhost_dir() / f"{domain}.apache.conf"
     if eng == 'openlitespeed':
         vh = _get_ols_vhosts_dir() / _ols_vhost_name(domain) / 'vhconf.conf'
-        if vh.exists():
+        if _path_exists_privileged(vh):
             return vh
         return _get_vhost_dir() / f"{domain}.ols.conf"
     avail = _get_nginx_sites_dir() / f"{domain}.conf"
-    if avail.exists():
+    if _path_exists_privileged(avail):
         return avail
     return _get_vhost_dir() / f"{domain}.conf"
 
@@ -1011,11 +1075,10 @@ def get_vhost_content(website, webserver: str = '') -> str:
     """Read the current VirtualHost configuration or generate default for the active web server."""
     eng = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
     vhost_file = get_vhost_path(website.domain, webserver=eng)
-    if vhost_file.exists():
-        try:
-            return vhost_file.read_text()
-        except Exception:
-            pass
+    if _path_exists_privileged(vhost_file):
+        existing = _read_privileged_file(vhost_file)
+        if existing:
+            return existing
 
     domain = website.domain
     username = website.owner.username if website.owner else 'w3panel'
@@ -1525,10 +1588,10 @@ accessLog /var/log/w3panel/{domain}_access.log {{
 def _upsert_ols_managed_block(tag: str, block_body: str) -> bool:
     """Insert, replace, or remove a `# BEGIN <tag>` ... `# END <tag>` section in OLS httpd_config.conf."""
     ols_conf_dir = _get_ols_conf_dir()
-    if not ols_conf_dir.exists() and not os.environ.get('W3PANEL_OLS_CONF_DIR'):
+    if not _path_exists_privileged(ols_conf_dir) and not os.environ.get('W3PANEL_OLS_CONF_DIR'):
         return False
     httpd_conf = ols_conf_dir / 'httpd_config.conf'
-    existing = httpd_conf.read_text(encoding='utf-8', errors='ignore') if httpd_conf.exists() else ''
+    existing = _read_privileged_file(httpd_conf) if _path_exists_privileged(httpd_conf) else ''
     begin_marker = f'# BEGIN {tag}'
     end_marker = f'# END {tag}'
     pattern = re.compile(rf"\n?{re.escape(begin_marker)}.*?{re.escape(end_marker)}\n?", flags=re.DOTALL)
@@ -1552,12 +1615,13 @@ def _sync_openlitespeed_httpd_config(
     import json
 
     ols_conf_dir = _get_ols_conf_dir()
-    if not ols_conf_dir.exists() and not os.environ.get('W3PANEL_OLS_CONF_DIR'):
+    if not _path_exists_privileged(ols_conf_dir) and not os.environ.get('W3PANEL_OLS_CONF_DIR'):
         return
 
     index_file = ols_conf_dir / 'w3panel_vhosts.json'
     try:
-        vhosts_map = json.loads(index_file.read_text(encoding='utf-8')) if index_file.exists() else {}
+        raw_idx = _read_privileged_file(index_file) if _path_exists_privileged(index_file) else ''
+        vhosts_map = json.loads(raw_idx) if raw_idx.strip() else {}
         if not isinstance(vhosts_map, dict):
             vhosts_map = {}
     except Exception:
@@ -1665,6 +1729,49 @@ def ensure_webserver_configured(engine: str) -> dict:
     return {'success': True, 'webserver': 'nginx'}
 
 
+def activate_webserver(engine: str, runner=None) -> tuple[bool, str]:
+    """Stop conflicting web servers, configure target engine, and start/enable its service."""
+    eng = normalize_webserver_choice(engine)
+    if eng not in SUPPORTED_WEBSERVERS:
+        return False, 'failed'
+    target_unit = resolve_webserver_unit(eng)
+
+    def _exec(cmd_args: list[str], timeout: int = 15):
+        if runner is not None:
+            return runner(cmd_args, timeout=timeout)
+        prefix = [] if os.geteuid() == 0 else (['sudo', '-n'] if _has_sudo() else None)
+        if prefix is None:
+            return None
+        return subprocess.run(prefix + cmd_args, capture_output=True, text=True, timeout=timeout)
+
+    other_units = {
+        'nginx': ('apache2', 'lsws', 'lshttpd'),
+        'apache': ('nginx', 'lsws', 'lshttpd'),
+        'openlitespeed': ('nginx', 'apache2'),
+    }[eng]
+    for u in other_units:
+        _exec(['systemctl', 'disable', '--now', u], timeout=15)
+
+    ensure_webserver_configured(eng)
+
+    if eng == 'openlitespeed':
+        _exec(['systemctl', 'daemon-reload'], timeout=10)
+        res = _exec(['systemctl', 'enable', '--now', target_unit], timeout=20)
+        if res is None or res.returncode == 0:
+            return True, 'active'
+        ctrl = _ols_ctrl_path()
+        if ctrl:
+            c_res = _exec([ctrl, 'start'], timeout=15)
+            if c_res is not None and c_res.returncode == 0:
+                return True, 'active'
+        return False, 'failed'
+
+    res = _exec(['systemctl', 'enable', '--now', target_unit], timeout=20)
+    if res is None or res.returncode == 0:
+        return True, 'active'
+    return False, 'failed'
+
+
 def switch_webserver(target_engine: str, websites=None) -> dict:
     """
     Switch the active web server cleanly between 'nginx', 'apache', and 'openlitespeed':
@@ -1679,19 +1786,8 @@ def switch_webserver(target_engine: str, websites=None) -> dict:
     if target not in SUPPORTED_WEBSERVERS:
         return {'success': False, 'error': f'Unsupported web server: {target_engine}'}
 
-    unit_map = {
-        'nginx': 'nginx',
-        'apache': 'apache2',
-        'openlitespeed': 'lsws',
-    }
-    prefix = [] if os.geteuid() == 0 else (['sudo', '-n'] if _has_sudo() else None)
-
-    for eng, unit in unit_map.items():
-        if eng != target and prefix is not None:
-            subprocess.run(prefix + ['systemctl', 'disable', '--now', unit], capture_output=True, timeout=15)
-
     SystemSetting.set('webserver_choice', target)
-    ensure_webserver_configured(target)
+    ok, _ = activate_webserver(target)
 
     if websites is None:
         from packages.core.models import Website
@@ -1711,11 +1807,9 @@ def switch_webserver(target_engine: str, websites=None) -> dict:
     except Exception:
         pass
 
-    if prefix is not None:
-        subprocess.run(prefix + ['systemctl', 'enable', '--now', unit_map[target]], capture_output=True, timeout=15)
-        reload_webserver(target)
+    reload_webserver(target)
 
-    return {'success': True, 'webserver': target}
+    return {'success': ok, 'webserver': target}
 
 
 WEBSERVER_UI_META = {

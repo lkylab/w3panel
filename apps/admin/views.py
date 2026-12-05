@@ -896,7 +896,7 @@ def admin_services_status(request):
 
         elif action in ('start', 'stop', 'restart') and service_name:
             allowed_services = {
-                'nginx', 'apache2', 'lsws', 'mariadb', 'mysql', 'postgresql', 'redis-server', 'redis',
+                'nginx', 'apache2', 'lsws', 'lshttpd', 'mariadb', 'mysql', 'postgresql', 'redis-server', 'redis',
                 'ufw', 'ssh', 'pgadmin4', 'postfix', 'postfix@-', 'dovecot',
             } | {f"php{r['version']}-fpm" for r in PHP_RUNTIME_DEFS}
             if service_name not in allowed_services:
@@ -917,7 +917,15 @@ def admin_services_status(request):
                     chk = subprocess.run(['systemctl', 'cat', 'postfix@-.service'], capture_output=True, timeout=3)
                     if chk.returncode == 0:
                         unit_name = 'postfix@-'
+                elif service_name in ('lsws', 'lshttpd'):
+                    from services.webserver import resolve_webserver_unit
+                    unit_name = resolve_webserver_unit('openlitespeed')
                 res = _run_privileged(['systemctl', action, unit_name], timeout=15)
+                if service_name in ('lsws', 'lshttpd') and res is not None and res.returncode != 0:
+                    from services.webserver.manager import _ols_ctrl_path
+                    ctrl = _ols_ctrl_path()
+                    if ctrl:
+                        res = _run_privileged([ctrl, 'restart' if action == 'restart' else action], timeout=15)
                 if res is None:
                     messages.error(request, f'Insufficient privileges to {action} {service_name}.')
                 elif res.returncode != 0:
@@ -934,7 +942,7 @@ def admin_services_status(request):
     candidate_daemons = [
         {'name': 'nginx', 'display': 'Nginx Web Server', 'icon': 'ti ti-world', 'cmds': ('nginx',), 'units': ('nginx',), 'desc': 'High-Performance Web Server for User Websites (Ports 80 & 443)'},
         {'name': 'apache2', 'display': 'Apache HTTP Server', 'icon': 'ti ti-world', 'cmds': ('apache2', 'apache2ctl'), 'units': ('apache2',), 'desc': 'Multi-Process Web Server with Native .htaccess Support (Ports 80 & 443)'},
-        {'name': 'lsws', 'display': 'OpenLiteSpeed Web Server', 'icon': 'ti ti-bolt', 'cmds': ('openlitespeed', 'lswsctrl'), 'units': ('lsws',), 'desc': 'Event-Driven Web Server with .htaccess & HTTP/3 Support (Ports 80 & 443)'},
+        {'name': 'lsws', 'display': 'OpenLiteSpeed Web Server', 'icon': 'ti ti-bolt', 'cmds': ('openlitespeed', 'lswsctrl'), 'units': ('lshttpd', 'lsws'), 'desc': 'Event-Driven Web Server with .htaccess & HTTP/3 Support (Ports 80 & 443)'},
         {'name': 'mariadb', 'display': 'MariaDB Database Server', 'icon': 'ti ti-database', 'cmds': ('mariadbd', 'mysqld', 'mariadb', 'mysql'), 'units': ('mariadb', 'mysql'), 'desc': 'Relational MySQL Database Engine'},
         {'name': 'postgresql', 'display': 'PostgreSQL Database Server', 'icon': 'ti ti-database-import', 'cmds': ('psql', 'postgres'), 'units': ('postgresql',), 'desc': 'Advanced Object-Relational SQL Database Engine'},
         {'name': 'redis-server', 'display': 'Redis Cache Server', 'icon': 'ti ti-bolt', 'cmds': ('redis-server',), 'units': ('redis-server', 'redis'), 'desc': 'In-Memory Key-Value Cache & Message Daemon'},
@@ -1343,11 +1351,14 @@ def get_server_stack_status():
     ols_installed = bool(_find_bin('openlitespeed', 'lswsctrl')) or Path('/usr/local/lsws/bin/openlitespeed').exists()
     ols_active = False
     if ols_installed:
-        try:
-            ols_res = subprocess.run(['systemctl', 'is-active', 'lsws'], capture_output=True, text=True, timeout=2)
-            ols_active = ols_res.stdout.strip() == 'active'
-        except Exception:
-            pass
+        for ols_unit in ('lshttpd', 'lsws'):
+            try:
+                ols_res = subprocess.run(['systemctl', 'is-active', ols_unit], capture_output=True, text=True, timeout=2)
+                if ols_res.stdout.strip() == 'active':
+                    ols_active = True
+                    break
+            except Exception:
+                pass
 
     return {
         'webserver_nginx': _check('nginx'),
@@ -1481,11 +1492,14 @@ def get_installed_php_versions():
 
     lsws_active = False
     if active_ws == 'openlitespeed':
-        try:
-            lsws_res = subprocess.run(['systemctl', 'is-active', 'lsws'], capture_output=True, text=True, timeout=2)
-            lsws_active = (lsws_res.stdout.strip() == 'active')
-        except Exception:
-            pass
+        for ols_unit in ('lshttpd', 'lsws'):
+            try:
+                lsws_res = subprocess.run(['systemctl', 'is-active', ols_unit], capture_output=True, text=True, timeout=2)
+                if lsws_res.stdout.strip() == 'active':
+                    lsws_active = True
+                    break
+            except Exception:
+                pass
 
     for ver in versions:
         if active_ws == 'openlitespeed':
@@ -4143,6 +4157,8 @@ def admin_wizard_provision(request):
                     'line': '>> [4/4] Starting installed services...',
                 })
                 for svc in services_to_start:
+                    if svc in ('nginx', 'apache2', 'lsws', 'lshttpd') and opts.get('webserver_choice') in ('nginx', 'apache', 'openlitespeed'):
+                        continue
                     state = _safe_start_service(svc)
                     yield sse({'status': 'running', 'percent': 84, 'step': f'Service {svc}: {state}', 'line': f'>> Service {svc}: {state.upper()}'})
             else:
@@ -4154,14 +4170,15 @@ def admin_wizard_provision(request):
                 })
 
             if opts.get('webserver_choice') in ('nginx', 'apache', 'openlitespeed'):
-                from services.webserver import ensure_webserver_configured
+                from services.webserver import activate_webserver
                 ws_choice = opts['webserver_choice']
-                ws_unit = {'nginx': 'nginx', 'apache': 'apache2', 'openlitespeed': 'lsws'}[ws_choice]
-                for other_unit in ('nginx', 'apache2', 'lsws'):
-                    if other_unit != ws_unit:
-                        _run_privileged(['systemctl', 'disable', '--now', other_unit], timeout=10)
-                ensure_webserver_configured(ws_choice)
-                _safe_start_service(ws_unit)
+                ws_ok, ws_state = activate_webserver(ws_choice, runner=_run_privileged)
+                yield sse({
+                    'status': 'running',
+                    'percent': 85,
+                    'step': f'Service {ws_choice}: {ws_state}',
+                    'line': f'>> Service {ws_choice}: {ws_state.upper()}',
+                })
 
             from services.database import is_mariadb_installed, is_postgresql_installed
             from services.webserver.manager import _has_sudo as _ws_has_sudo
@@ -4288,19 +4305,15 @@ def wizard_dashboard(request):
                 _run_apt_transaction(['apt-get', 'update', '-y'])
                 _run_apt_transaction(['apt-get', 'install', '-y'] + install_pkgs)
                 for svc in services_to_start:
+                    if svc in ('nginx', 'apache2', 'lsws', 'lshttpd') and opts.get('webserver_choice') in ('nginx', 'apache', 'openlitespeed'):
+                        continue
                     _run_privileged(['systemctl', 'enable', '--now', svc], timeout=10)
             except Exception as e:
                 logger.warning(f"Wizard package install exception: {e}")
 
         if opts.get('webserver_choice') in ('nginx', 'apache', 'openlitespeed'):
-            from services.webserver import ensure_webserver_configured
-            ws_choice = opts['webserver_choice']
-            ws_unit = {'nginx': 'nginx', 'apache': 'apache2', 'openlitespeed': 'lsws'}[ws_choice]
-            for other_unit in ('nginx', 'apache2', 'lsws'):
-                if other_unit != ws_unit:
-                    _run_privileged(['systemctl', 'disable', '--now', other_unit], timeout=10)
-            ensure_webserver_configured(ws_choice)
-            _run_privileged(['systemctl', 'enable', '--now', ws_unit], timeout=10)
+            from services.webserver import activate_webserver
+            activate_webserver(opts['webserver_choice'], runner=_run_privileged)
 
         if opts['tune_mariadb']:
             try:

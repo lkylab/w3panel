@@ -1625,7 +1625,8 @@ def configure_webmail_webserver() -> dict:
 
     ols_conf_dir = _get_ols_conf_dir()
     ols_vh_file = _get_ols_vhosts_dir() / 'w3panel_webmail' / 'vhconf.conf'
-    if (ols_conf_dir.exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
+    from services.webserver.manager import _path_exists_privileged
+    if (_path_exists_privileged(ols_conf_dir) or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
         from services.webserver.manager import detect_installed_lsphp_bin, get_lsphp_bin
         try:
             from packages.core.models import SystemSetting

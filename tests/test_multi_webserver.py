@@ -175,7 +175,37 @@ class WebserverDriverTests(IsolatedWebserverEnvMixin, TestCase):
         calls = [' '.join(c.args[0]) for c in mock_sub.call_args_list]
         self.assertTrue(any('systemctl disable --now nginx' in c for c in calls))
         self.assertTrue(any('systemctl disable --now apache2' in c for c in calls))
-        self.assertTrue(any('systemctl enable --now lsws' in c for c in calls))
+        self.assertTrue(any('systemctl enable --now lshttpd' in c or 'systemctl enable --now lsws' in c for c in calls))
+
+    def test_ols_privileged_read_when_httpd_conf_raises_permission_error(self):
+        from services.webserver.manager import _upsert_ols_managed_block, _sync_openlitespeed_httpd_config
+
+        httpd_path = Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf'
+        httpd_path.write_text('serverName restricted-host\n')
+        orig_read_text = Path.read_text
+
+        def guarded_read(p, *args, **kwargs):
+            if p.name in ('httpd_config.conf', 'w3panel_vhosts.json'):
+                raise PermissionError(13, 'Permission denied', str(p))
+            return orig_read_text(p, *args, **kwargs)
+
+        written = {}
+
+        def fake_write(target, content):
+            written[target.name] = content
+            return True
+
+        with patch.object(Path, 'read_text', guarded_read), \
+             patch('services.webserver.manager._has_sudo', return_value=True), \
+             patch('services.webserver.manager.os.geteuid', return_value=1000), \
+             patch('services.webserver.manager.subprocess.run', return_value=MagicMock(returncode=0, stdout='serverName via-sudo\n', stderr='')), \
+             patch('services.webserver.manager._write_privileged_file', side_effect=fake_write):
+            ok = _upsert_ols_managed_block('W3PANEL MANAGED', 'virtualHost demo {}')
+            self.assertTrue(ok)
+            self.assertIn('serverName via-sudo', written['httpd_config.conf'])
+            self.assertIn('virtualHost demo {}', written['httpd_config.conf'])
+            _sync_openlitespeed_httpd_config(domain='demo.test', doc_root='/tmp/demo/public_html')
+            self.assertIn('demo.test', written['w3panel_vhosts.json'])
 
 
 class DbAndWebmailRoutingTests(IsolatedWebserverEnvMixin, TestCase):
@@ -332,11 +362,12 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertEqual(opts_ols['webserver_choice'], 'openlitespeed')
         self.assertEqual(SystemSetting.get('webserver_choice'), 'openlitespeed')
 
-    @patch('apps.admin.views._run_privileged', return_value=None)
+    @patch('services.webserver.manager.resolve_webserver_unit', return_value='lshttpd')
+    @patch('apps.admin.views._run_privileged', return_value=MagicMock(returncode=0, stdout='', stderr=''))
     @patch('services.webserver.install_openlitespeed_repo', return_value=(True, 'OLS repo ready'))
     @patch('apps.admin.views._stream_cmd', side_effect=lambda args: iter(['>> [SIMULATION] OK']))
     @patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='active\n', stderr=''))
-    def test_wizard_provision_openlitespeed_stream(self, mock_sub, mock_stream, mock_ols_repo, mock_priv):
+    def test_wizard_provision_openlitespeed_stream(self, mock_sub, mock_stream, mock_ols_repo, mock_priv, mock_unit):
         self._login_as(self.admin)
         with patch('apps.admin.views.get_server_stack_status', return_value=self._empty_stack()):
             resp = self.client.post('/wizards/provision/', {
@@ -348,8 +379,14 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertEqual(resp.status_code, 200)
         body = b''.join(resp.streaming_content).decode('utf-8')
         self.assertIn('Initial Server Setup completed successfully!', body)
+        self.assertIn('Service openlitespeed: ACTIVE', body)
+        self.assertNotIn('Service lsws: FAILED', body)
         self.assertTrue(mock_ols_repo.called)
         self.assertEqual(SystemSetting.get('webserver_choice'), 'openlitespeed')
+
+        cmds = [' '.join(c.args[0]) for c in mock_priv.call_args_list]
+        self.assertLess(cmds.index('systemctl disable --now nginx'), cmds.index('systemctl enable --now lshttpd'))
+        self.assertLess(cmds.index('systemctl disable --now apache2'), cmds.index('systemctl enable --now lshttpd'))
 
     @patch('services.webserver.switch_webserver', return_value={'success': True, 'webserver': 'openlitespeed'})
     @patch('services.webserver.install_openlitespeed_repo', return_value=(True, 'OLS repo ready'))
