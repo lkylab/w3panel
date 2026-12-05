@@ -116,7 +116,7 @@ class AdminHeaderTests(TestCase):
         self.assertNotIn('Gunicorn', header_html)
         self.assertNotIn('Ports 80', header_html)
 
-    def test_header_shows_label_and_value_for_each_server_detail(self):
+    def test_header_shows_values_without_label_text(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
              patch('services.webserver.get_active_webserver', return_value='nginx'), \
              patch('services.database.is_mariadb_installed', return_value=True), \
@@ -129,7 +129,7 @@ class AdminHeaderTests(TestCase):
             ('Kernel Version', 'generic'),
             ('Web Server Engine', 'Nginx'),
         ):
-            self.assertRegex(header_html, rf'<span[^>]*>{label}</span>')
+            self.assertNotRegex(header_html, rf'<span[^>]*>{label}</span>')
             self.assertIn(value, header_html)
         self.assertIn('MariaDB', header_html)
         self.assertIn('PostgreSQL', header_html)
