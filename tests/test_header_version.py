@@ -116,6 +116,18 @@ class AdminHeaderTests(TestCase):
         self.assertNotIn('Gunicorn', header_html)
         self.assertNotIn('Ports 80', header_html)
 
+    def test_header_server_details_share_row_with_logout(self):
+        with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
+             patch('services.database.is_mariadb_installed', return_value=True), \
+             patch('services.database.is_postgresql_installed', return_value=False):
+            resp = self.client.get('/dashboard/', SERVER_PORT='2087')
+        header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
+        left, controls = header_html.split('<!-- Host Server Metrics & Controls -->', 1)
+        self.assertIn('title="Server Hostname:', left)
+        self.assertIn('title="Operating System:', left)
+        self.assertIn('title="Sign Out"', controls)
+        self.assertNotIn('flex flex-wrap items-center gap-x-5', header_html)
+
     def test_header_shows_values_without_label_text(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
              patch('services.webserver.get_active_webserver', return_value='nginx'), \
