@@ -3,6 +3,7 @@ W3Panel v2 — Context Processors
 Inject global state into templates.
 """
 from packages.core.models import SystemSetting
+from packages.core.version import get_panel_version
 
 
 def panel_context(request):
@@ -34,6 +35,7 @@ def panel_context(request):
         'impersonated_by': impersonated_by,
         'admin_panel_url': admin_panel_url,
         'initial_setup_completed': SystemSetting.get('initial_setup_completed', 'false') == 'true',
+        'panel_version': get_panel_version(),
     }
 
 
@@ -58,9 +60,13 @@ def system_metrics(request):
     disk = psutil.disk_usage('/')
     load = psutil.getloadavg()
 
+    hostname = SystemSetting.get('server_hostname', '') or socket.gethostname()
+    server_ip = SystemSetting.get('server_ip', '')
+
     return {
         'system': {
-            'hostname': socket.gethostname(),
+            'hostname': hostname,
+            'ip': server_ip,
             'kernel': platform.release(),
             'os': os_name,
         },

@@ -1,0 +1,104 @@
+"""
+W3Panel v2 — Dynamic Version & WHM-style Admin Header Tests
+"""
+import os
+import re
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+from django.test import TestCase, Client
+
+from packages.core.models import User, SystemSetting
+from packages.core.version import get_panel_version
+
+
+class DynamicVersionTests(TestCase):
+    def test_env_override_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'VERSION').write_text('2.0.0\n', encoding='utf-8')
+            (root / '.w3panel_version').write_text('2.1.0\n', encoding='utf-8')
+            with patch.dict(os.environ, {'W3PANEL_VERSION': '9.9.9-custom'}):
+                self.assertEqual(get_panel_version(root), '9.9.9-custom')
+
+    def test_provisioned_w3panel_version_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'VERSION').write_text('2.0.0\n', encoding='utf-8')
+            (root / '.w3panel_version').write_text('2.0.0+abc1234\n', encoding='utf-8')
+            with patch.dict(os.environ, {'W3PANEL_VERSION': ''}):
+                self.assertEqual(get_panel_version(root), '2.0.0+abc1234')
+
+    def test_commit_file_fallback_with_version_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'VERSION').write_text('2.4.0\n', encoding='utf-8')
+            (root / '.w3panel_commit').write_text('deadbeef1234567890\n', encoding='utf-8')
+            with patch.dict(os.environ, {'W3PANEL_VERSION': ''}):
+                self.assertEqual(get_panel_version(root), '2.4.0+deadbee')
+
+    def test_git_head_ref_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'VERSION').write_text('2.0.0\n', encoding='utf-8')
+            git_dir = root / '.git'
+            (git_dir / 'refs' / 'heads').mkdir(parents=True)
+            (git_dir / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
+            (git_dir / 'refs' / 'heads' / 'main').write_text('1ec57ed999999999\n', encoding='utf-8')
+            with patch.dict(os.environ, {'W3PANEL_VERSION': ''}):
+                self.assertEqual(get_panel_version(root), '2.0.0+1ec57ed')
+
+    def test_git_tag_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'VERSION').write_text('2.0.0\n', encoding='utf-8')
+            git_dir = root / '.git'
+            (git_dir / 'refs' / 'tags').mkdir(parents=True)
+            (git_dir / 'refs' / 'tags' / 'v2.2.0').write_text('abcdef1234567890\n', encoding='utf-8')
+            with patch.dict(os.environ, {'W3PANEL_VERSION': ''}), \
+                 patch('packages.core.version.subprocess.run') as mock_run:
+                mock_run.return_value.returncode = 0
+                mock_run.return_value.stdout = 'v2.2.0\n'
+                self.assertEqual(get_panel_version(root), '2.2.0')
+
+
+class AdminHeaderTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.admin = User.objects.create_user('admin_hdr', 'admin_hdr@local.test', 'Pass123!', role='admin')
+        SystemSetting.set('initial_setup_completed', 'true')
+        SystemSetting.set('server_hostname', 'whm-node.example.com')
+        SystemSetting.set('server_ip', '203.0.113.42')
+        self.client.post('/login/', {'username': 'admin_hdr', 'password': 'Pass123!'}, SERVER_PORT='2087')
+
+    def _extract_tag(self, html: str, tag: str) -> str:
+        match = re.search(rf'<{tag}\b[^>]*>.*?</{tag}>', html, flags=re.DOTALL)
+        self.assertIsNotNone(match, f'<{tag}> element not found in HTML')
+        return match.group(0)
+
+    def test_header_shows_server_details_and_dynamic_version_without_w3host_manager(self):
+        expected_ver = get_panel_version()
+        with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}):
+            for path in ('/dashboard/', '/users/'):
+                resp = self.client.get(path, SERVER_PORT='2087')
+                self.assertEqual(resp.status_code, 200)
+                html = resp.content.decode('utf-8')
+                aside_html = self._extract_tag(html, 'aside')
+                header_html = self._extract_tag(html, 'header')
+
+                # Logo in sidebar keeps W3Host Manager
+                self.assertIn('W3Host Manager', aside_html)
+
+                # Top header removes W3Host Manager and displays WHM-style server details + dynamic version
+                self.assertNotIn('W3Host Manager', header_html)
+                self.assertIn('whm-node.example.com', header_html)
+                self.assertIn('203.0.113.42', header_html)
+                self.assertIn(f'W3Panel v{expected_ver}', header_html)
+
+        with patch.dict(os.environ, {'W3PANEL_VERSION': '2.5.1+cafe123'}), \
+             patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}):
+            resp = self.client.get('/dashboard/', SERVER_PORT='2087')
+            self.assertEqual(resp.status_code, 200)
+            header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
+            self.assertIn('W3Panel v2.5.1+cafe123', header_html)

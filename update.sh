@@ -90,9 +90,22 @@ fi
 
 info "Updating panel files in ${INSTALL_DIR}..."
 cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt} "$INSTALL_DIR/"
+[[ -f "$SRC_DIR/VERSION" ]] && cp "$SRC_DIR/VERSION" "$INSTALL_DIR/VERSION" || true
 if [[ -n "$TARGET_COMMIT" ]]; then
     printf '%s\n' "$TARGET_COMMIT" > "$COMMIT_FILE"
 fi
+PANEL_VER="$(git -C "$SRC_DIR" describe --tags --exact-match HEAD 2>/dev/null || git -C "$SRC_DIR" describe --tags --abbrev=7 2>/dev/null || true)"
+PANEL_VER="${PANEL_VER#v}"
+if [[ -z "$PANEL_VER" ]]; then
+    BASE_VER="2.0.0"
+    [[ -f "$SRC_DIR/VERSION" ]] && BASE_VER="$(tr -d '[:space:]' < "$SRC_DIR/VERSION")"
+    SHORT_SHA="${TARGET_COMMIT:0:7}"
+    if [[ -z "$SHORT_SHA" ]]; then
+        SHORT_SHA="$(git -C "$SRC_DIR" rev-parse --short=7 HEAD 2>/dev/null || true)"
+    fi
+    PANEL_VER="${BASE_VER}${SHORT_SHA:++${SHORT_SHA}}"
+fi
+printf '%s\n' "$PANEL_VER" > "$INSTALL_DIR/.w3panel_version"
 if [[ -f "$SRC_DIR/update.sh" ]]; then
     cp "$SRC_DIR/update.sh" "$INSTALL_DIR/update.sh.tmp"
     chmod +x "$INSTALL_DIR/update.sh.tmp"

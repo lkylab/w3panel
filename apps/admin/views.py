@@ -23,6 +23,7 @@ from packages.core.models import (
     Database, Mailbox, EmailForwarder, EmailAutoresponder, EmailCatchAll,
     DNSRecord, FTPAccount, CronJob, Backup, FirewallRule, APIToken
 )
+from packages.core.version import get_panel_version
 from packages.plugins.manager import PluginManager
 
 logger = logging.getLogger('w3panel.admin')
@@ -207,7 +208,8 @@ def admin_dashboard(request):
         os_name = f"{platform.system()} {platform.release()}"
 
     system = {
-        'hostname': platform.node(),
+        'hostname': SystemSetting.get('server_hostname', '') or platform.node(),
+        'ip': SystemSetting.get('server_ip', ''),
         'kernel': platform.release(),
         'os': os_name,
         'python_version': platform.python_version(),
@@ -229,7 +231,7 @@ def admin_dashboard(request):
         'system': system,
         'license_tier': license_tier,
         'db_tools': db_tools,
-        'panel_version': getattr(settings, 'W3PANEL_VERSION', '2.0.0'),
+        'panel_version': get_panel_version(),
     })
 
 
@@ -1610,7 +1612,7 @@ def admin_settings(request):
         'admin_email': SystemSetting.get('admin_email', f'admin@{hostname}'),
         'default_php': SystemSetting.get('default_php', '8.3'),
         'api_rate_limit': SystemSetting.get('api_rate_limit', '50'),
-        'panel_version': getattr(settings, 'W3PANEL_VERSION', '2.0.0'),
+        'panel_version': get_panel_version(),
         'initial_completed': SystemSetting.get('initial_setup_completed', 'false') == 'true',
     })
 

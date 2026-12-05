@@ -36,3 +36,5 @@ Thumbs.db
 
 # Local settings
 local_settings.py
+.w3panel_commit
+.w3panel_version

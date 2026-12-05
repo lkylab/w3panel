@@ -13,7 +13,8 @@ ALLOWED_HOSTS = ['localhost', '127.0.0.1', '*']
 CSRF_TRUSTED_ORIGINS = ['https://*', 'http://*']
 
 # Version
-W3PANEL_VERSION = '2.0.0'
+from packages.core.version import get_panel_version
+W3PANEL_VERSION = get_panel_version(BASE_DIR)
 
 # Apps
 INSTALLED_APPS = [

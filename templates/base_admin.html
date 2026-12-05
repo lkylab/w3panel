@@ -94,12 +94,23 @@ tailwind.config = { darkMode: 'class' }
         <!-- Top Host Header -->
         <header class="sticky top-0 z-40 border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur transition-colors duration-200">
             <div class="flex h-14 items-center justify-between gap-4 px-6">
-                <div class="flex items-center gap-3">
-                    <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]">
+                <div class="flex items-center gap-3 min-w-0">
+                    <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] shrink-0">
                         <i class="ti ti-menu-2 text-base"></i>
                     </button>
-                    <div class="flex items-center gap-2 text-xs">
-                        <span class="font-bold text-slate-900 dark:text-[#e8eaf2] text-sm tracking-tight">{% block header_title %}W3Host Manager{% endblock %}</span>
+                    <div class="flex items-center gap-2 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0">
+                        <div class="flex items-center gap-1.5 min-w-0" title="Server Hostname">
+                            <i class="ti ti-server text-slate-400 dark:text-[#70789a] shrink-0"></i>
+                            <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[160px] xl:max-w-[200px]">{{ system.hostname|default:"localhost" }}</span>
+                        </div>
+                        {% if system.ip %}
+                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
+                        <span class="hidden xl:inline font-mono text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Server IP">{{ system.ip }}</span>
+                        {% endif %}
+                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
+                        <span class="hidden xl:inline text-[11px] text-slate-500 dark:text-[#a5adc7] truncate max-w-[160px]" title="Operating System">{{ system.os|default:"Linux" }}</span>
+                        <span class="hidden sm:inline text-slate-300 dark:text-[#262b42]">|</span>
+                        <span class="hidden sm:inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">W3Panel v{{ panel_version }}</span>
                     </div>
                 </div>
 
