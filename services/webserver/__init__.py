@@ -1,7 +1,15 @@
 from .manager import (
+    SUPPORTED_WEBSERVERS,
     create_vhost,
     remove_vhost,
     reload_webserver,
+    get_active_webserver,
+    get_webserver_ui_meta,
+    normalize_webserver_choice,
+    is_webserver_installed,
+    ensure_webserver_configured,
+    switch_webserver,
+    install_openlitespeed_repo,
     get_doc_root,
     create_user_php_pool,
     remove_user_php_pool,
@@ -21,9 +29,17 @@ from .manager import (
 )
 
 __all__ = [
+    'SUPPORTED_WEBSERVERS',
     'create_vhost',
     'remove_vhost',
     'reload_webserver',
+    'get_active_webserver',
+    'get_webserver_ui_meta',
+    'normalize_webserver_choice',
+    'is_webserver_installed',
+    'ensure_webserver_configured',
+    'switch_webserver',
+    'install_openlitespeed_repo',
     'get_doc_root',
     'create_user_php_pool',
     'remove_user_php_pool',

@@ -207,6 +207,8 @@ def admin_dashboard(request):
     except Exception:
         os_name = f"{platform.system()} {platform.release()}"
 
+    from services.webserver import get_active_webserver, get_webserver_ui_meta
+    active_ws = get_active_webserver()
     system = {
         'hostname': SystemSetting.get('server_hostname', '') or platform.node(),
         'ip': SystemSetting.get('server_ip', ''),
@@ -215,6 +217,8 @@ def admin_dashboard(request):
         'python_version': platform.python_version(),
         'django_version': '4.2',
         'podman_version': _get_podman_version(),
+        'webserver': active_ws,
+        'webserver_meta': get_webserver_ui_meta(active_ws),
     }
     
     license_tier = SystemSetting.get('license_tier', 'free')
@@ -721,9 +725,12 @@ def admin_website_delete(request, website_id):
 
 
 def admin_website_vhost(request, website_id):
-    """Host VirtualHost (Nginx configuration) editor with safety check and rollback."""
+    """Host VirtualHost configuration editor with safety check and rollback."""
     site = get_object_or_404(Website, id=website_id)
-    from services.webserver import get_vhost_content, save_custom_vhost, reset_vhost_to_default
+    from services.webserver import (
+        get_active_webserver, get_webserver_ui_meta, get_vhost_path,
+        get_vhost_content, is_webserver_installed, save_custom_vhost, reset_vhost_to_default,
+    )
 
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -740,12 +747,18 @@ def admin_website_vhost(request, website_id):
             messages.success(request, f'VirtualHost configuration for {site.domain} reset to default template.')
             return redirect('admin_website_vhost', website_id=site.id)
 
+    active_ws = get_active_webserver()
+    webserver_meta = get_webserver_ui_meta(active_ws)
     vhost_content = get_vhost_content(site)
+    vhost_path = str(get_vhost_path(site.domain, active_ws))
     return render(request, 'admin/website_vhost.html', {
         **_sidebar_context('websites'),
         'site': site,
         'vhost_content': vhost_content,
-        'is_nginx_installed': bool(shutil.which('nginx')),
+        'vhost_path': vhost_path,
+        'active_webserver': active_ws,
+        'webserver_meta': webserver_meta,
+        'is_nginx_installed': is_webserver_installed(active_ws),
     })
 
 
@@ -875,7 +888,7 @@ def admin_services_status(request):
 
         elif action in ('start', 'stop', 'restart') and service_name:
             allowed_services = {
-                'nginx', 'mariadb', 'mysql', 'postgresql', 'redis-server', 'redis',
+                'nginx', 'apache2', 'lsws', 'mariadb', 'mysql', 'postgresql', 'redis-server', 'redis',
                 'ufw', 'ssh', 'pgadmin4', 'postfix', 'postfix@-', 'dovecot',
             } | {f"php{r['version']}-fpm" for r in PHP_RUNTIME_DEFS}
             if service_name not in allowed_services:
@@ -912,6 +925,8 @@ def admin_services_status(request):
 
     candidate_daemons = [
         {'name': 'nginx', 'display': 'Nginx Web Server', 'icon': 'ti ti-world', 'cmds': ('nginx',), 'units': ('nginx',), 'desc': 'High-Performance Web Server for User Websites (Ports 80 & 443)'},
+        {'name': 'apache2', 'display': 'Apache HTTP Server', 'icon': 'ti ti-world', 'cmds': ('apache2', 'apache2ctl'), 'units': ('apache2',), 'desc': 'Multi-Process Web Server with Native .htaccess Support (Ports 80 & 443)'},
+        {'name': 'lsws', 'display': 'OpenLiteSpeed Web Server', 'icon': 'ti ti-bolt', 'cmds': ('openlitespeed', 'lswsctrl'), 'units': ('lsws',), 'desc': 'Event-Driven Web Server with .htaccess & HTTP/3 Support (Ports 80 & 443)'},
         {'name': 'mariadb', 'display': 'MariaDB Database Server', 'icon': 'ti ti-database', 'cmds': ('mariadbd', 'mysqld', 'mariadb', 'mysql'), 'units': ('mariadb', 'mysql'), 'desc': 'Relational MySQL Database Engine'},
         {'name': 'postgresql', 'display': 'PostgreSQL Database Server', 'icon': 'ti ti-database-import', 'cmds': ('psql', 'postgres'), 'units': ('postgresql',), 'desc': 'Advanced Object-Relational SQL Database Engine'},
         {'name': 'redis-server', 'display': 'Redis Cache Server', 'icon': 'ti ti-bolt', 'cmds': ('redis-server',), 'units': ('redis-server', 'redis'), 'desc': 'In-Memory Key-Value Cache & Message Daemon'},
@@ -939,6 +954,8 @@ def admin_services_status(request):
         if not is_installed and s['name'] == 'postgresql':
             pg_lib = Path('/usr/lib/postgresql')
             is_installed = pg_lib.exists() and any(pg_lib.glob('*/bin/postgres'))
+        elif not is_installed and s['name'] == 'lsws':
+            is_installed = Path('/usr/local/lsws/bin/openlitespeed').exists() or Path('/usr/local/lsws/bin/lswsctrl').exists()
         if not is_installed:
             continue
         s['status'] = 'stopped'
@@ -1315,9 +1332,19 @@ def get_server_stack_status():
     from services.database import get_db_admin_tools_status
     db_tools = get_db_admin_tools_status()
 
+    ols_installed = bool(_find_bin('openlitespeed', 'lswsctrl')) or Path('/usr/local/lsws/bin/openlitespeed').exists()
+    ols_active = False
+    if ols_installed:
+        try:
+            ols_res = subprocess.run(['systemctl', 'is-active', 'lsws'], capture_output=True, text=True, timeout=2)
+            ols_active = ols_res.stdout.strip() == 'active'
+        except Exception:
+            pass
+
     return {
         'webserver_nginx': _check('nginx'),
         'webserver_apache': _check('apache2'),
+        'webserver_openlitespeed': {'installed': ols_installed, 'active': ols_active},
         'db_mariadb': _check(('mariadbd', 'mysqld', 'mariadb', 'mysql'), ('mariadb', 'mysql')),
         'db_postgresql': _check(('psql', 'postgres'), 'postgresql'),
         'tool_phpmyadmin': {'installed': db_tools['phpmyadmin_available'], 'active': db_tools['phpmyadmin_available']},
@@ -2379,11 +2406,22 @@ def _save_w3packager_custom_profile(
 
 def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list[str], installed_pkgs: set, catalog: dict) -> tuple[dict | None, str]:
     """Compute validated install/remove transaction plan from a W3Packager payload."""
+    from services.webserver import get_active_webserver, is_webserver_installed, normalize_webserver_choice
+
     runtimes_provided = 'selected_runtimes' in payload
     extensions_provided = 'selected_extensions' in payload
     web_provided = 'selected_web' in payload
     cli_provided = 'selected_cli' in payload
     services_provided = 'selected_services' in payload
+    webserver_provided = 'selected_webserver' in payload
+
+    active_webserver = get_active_webserver()
+    if webserver_provided:
+        selected_webserver = normalize_webserver_choice(payload.get('selected_webserver', ''))
+        if selected_webserver not in ('nginx', 'apache', 'openlitespeed'):
+            selected_webserver = active_webserver
+    else:
+        selected_webserver = active_webserver
 
     if runtimes_provided:
         selected_runtimes = _w3packager_payload_list(payload, 'selected_runtimes')
@@ -2399,7 +2437,7 @@ def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list
 
     if web_provided:
         selected_web = _w3packager_payload_list(payload, 'selected_web')
-        if 'nginx' not in selected_web:
+        if selected_webserver == 'nginx' and 'nginx' not in selected_web:
             selected_web.append('nginx')
     else:
         selected_web = [w['key'] for w in catalog['web_components'] if w['installed']]
@@ -2434,16 +2472,31 @@ def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list
 
     avail_brotli = get_available_apt_packages(['libnginx-mod-http-brotli-filter', 'libnginx-mod-brotli'])
     brotli_pkg_name = 'libnginx-mod-http-brotli-filter' if 'libnginx-mod-http-brotli-filter' in avail_brotli else 'libnginx-mod-brotli'
+    certbot_pkg = (
+        'python3-certbot-apache' if selected_webserver == 'apache'
+        else ('certbot' if selected_webserver == 'openlitespeed' else 'python3-certbot-nginx')
+    )
     web_pkg_map = {
         'nginx': 'nginx',
         'brotli': brotli_pkg_name,
-        'certbot': 'python3-certbot-nginx',
+        'certbot': certbot_pkg,
     }
     cli_pkg_map = {
         'nodejs': ['nodejs', 'npm'],
         'composer': ['composer'],
         'redis-server': ['redis-server'],
     }
+
+    webserver_pkg_map = {
+        'nginx': ['nginx'],
+        'apache': ['apache2'],
+        'openlitespeed': ['openlitespeed'],
+    }
+    switch_webserver_to = ''
+    if webserver_provided and (selected_webserver != active_webserver or not is_webserver_installed(selected_webserver)):
+        switch_webserver_to = selected_webserver
+        if not is_webserver_installed(selected_webserver):
+            apt_install_pkgs.extend(webserver_pkg_map[selected_webserver])
 
     if runtimes_provided:
         for v in selected_runtimes:
@@ -2460,6 +2513,8 @@ def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list
 
     if web_provided:
         for k, pkg in web_pkg_map.items():
+            if k == 'nginx' and selected_webserver != 'nginx':
+                continue
             if k in selected_web and pkg not in installed_pkgs:
                 apt_install_pkgs.append(pkg)
             elif k not in selected_web and pkg in installed_pkgs and k != 'nginx':
@@ -2501,6 +2556,8 @@ def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list
         'selected_web': selected_web,
         'selected_cli': selected_cli,
         'selected_services': selected_services,
+        'selected_webserver': selected_webserver,
+        'switch_webserver_to': switch_webserver_to,
         'runtimes_to_remove': runtimes_to_remove,
         'services_to_install': services_to_install,
         'services_to_remove': services_to_remove,
@@ -2787,8 +2844,37 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
     except Exception:
         pass
 
+    from services.webserver import get_active_webserver, is_webserver_installed
+
+    active_webserver = get_active_webserver()
+    webserver_engines = [
+        {
+            'key': 'nginx',
+            'name': 'Nginx Web Server',
+            'pkg_name': 'nginx',
+            'installed': ('nginx' in installed_pkgs) or is_webserver_installed('nginx'),
+            'description': 'High-performance event-driven HTTP reverse proxy and PHP-FPM server.',
+        },
+        {
+            'key': 'apache',
+            'name': 'Apache HTTP Server',
+            'pkg_name': 'apache2',
+            'installed': ('apache2' in installed_pkgs) or is_webserver_installed('apache'),
+            'description': 'Multi-process HTTP server with native runtime .htaccess rewrite support.',
+        },
+        {
+            'key': 'openlitespeed',
+            'name': 'OpenLiteSpeed Web Server',
+            'pkg_name': 'openlitespeed',
+            'installed': ('openlitespeed' in installed_pkgs) or is_webserver_installed('openlitespeed'),
+            'description': 'Event-driven HTTP/3 web server with native .htaccess compatibility.',
+        },
+    ]
+
     packager_init = {
         'default_php': default_php,
+        'active_webserver': active_webserver,
+        'webserver_engines': webserver_engines,
         'supported_runtimes': supported_versions,
         'installed_runtimes': installed_versions,
         'all_extensions': all_extensions,
@@ -2806,6 +2892,8 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
         'os_info': os_info,
         'ppa_enabled': ppa_enabled,
         'default_php': default_php,
+        'active_webserver': active_webserver,
+        'webserver_engines': webserver_engines,
         'selected_php': selected_php,
         'search_query': search_query,
         'runtimes': runtimes,
@@ -2978,6 +3066,14 @@ def admin_w3packager_provision(request):
 
         # 4. Installations
         if apt_install_pkgs:
+            if 'openlitespeed' in apt_install_pkgs:
+                from services.webserver import install_openlitespeed_repo
+                yield sse({'status': 'running', 'percent': 46, 'step': 'Adding OpenLiteSpeed repository...', 'line': '>> Configuring official OpenLiteSpeed APT repository...'})
+                ols_ok, ols_err = install_openlitespeed_repo()
+                if not ols_ok:
+                    yield sse({'status': 'error', 'percent': 100, 'error': ols_err})
+                    return
+
             if 'pgadmin4' in services_to_install:
                 yield sse({'status': 'running', 'percent': 47, 'step': 'Adding pgAdmin 4 repository...', 'line': '>> Configuring official pgAdmin 4 APT repository...'})
                 repo_ok, repo_err = _configure_pgadmin4_apt_repo()
@@ -3091,22 +3187,32 @@ def admin_w3packager_provision(request):
                 'line': f'>> Daemon {fpm_svc}: {status_text.upper()}'
             })
 
-        # Test and reload Nginx
-        nginx_test = subprocess.run(['nginx', '-t'], capture_output=True, text=True)
-        if nginx_test.returncode == 0:
-            _run_privileged(['systemctl', 'reload', 'nginx'])
+        # Switch or reload active webserver
+        from services.webserver import get_active_webserver, reload_webserver, switch_webserver
+        if plan.get('switch_webserver_to'):
             yield sse({
                 'status': 'running',
-                'percent': 95,
-                'step': 'Nginx proxy verified and reloaded',
-                'line': '>> Nginx configuration syntax OK. Proxy service reloaded.'
+                'percent': 94,
+                'step': f"Switching active web server to {plan['switch_webserver_to']}...",
+                'line': f">> Configuring {plan['switch_webserver_to']} and regenerating virtual hosts...",
+            })
+            switch_webserver(plan['switch_webserver_to'])
+            active_ws_label = plan['switch_webserver_to'].upper() if plan['switch_webserver_to'] == 'openlitespeed' else plan['switch_webserver_to'].capitalize()
+            yield sse({
+                'status': 'running',
+                'percent': 96,
+                'step': f'{active_ws_label} active and reloaded',
+                'line': f'>> Active web server switched to {active_ws_label}.',
             })
         else:
+            active_ws = get_active_webserver()
+            reload_ok = reload_webserver(active_ws)
+            ws_label = 'OpenLiteSpeed' if active_ws == 'openlitespeed' else active_ws.capitalize()
             yield sse({
                 'status': 'running',
                 'percent': 95,
-                'step': 'Nginx syntax warning',
-                'line': f'>> [WARNING] Nginx test output: {nginx_test.stderr[:100]}'
+                'step': f'{ws_label} verified and reloaded' if reload_ok else f'{ws_label} reload skipped',
+                'line': f'>> {ws_label} configuration verified.' if reload_ok else f'>> {ws_label} reload skipped (inactive or unprivileged).',
             })
 
         # Profile Saving if requested
@@ -3166,6 +3272,8 @@ def admin_w3packager_provision(request):
             'installed_web': packager_init_dict.get('installed_web', []),
             'installed_cli': packager_init_dict.get('installed_cli', []),
             'installed_services': packager_init_dict.get('installed_services', []),
+            'active_webserver': packager_init_dict.get('active_webserver', 'nginx'),
+            'webserver_engines': packager_init_dict.get('webserver_engines', []),
             'profiles': packager_init_dict.get('profiles', []),
         })
 
@@ -3260,6 +3368,11 @@ def admin_w3packager(request):
                 configure_db_admin_webserver()
 
             if apt_install_pkgs:
+                if 'openlitespeed' in apt_install_pkgs:
+                    from services.webserver import install_openlitespeed_repo
+                    ols_ok, ols_err = install_openlitespeed_repo()
+                    if not ols_ok:
+                        err_msg += f" {ols_err}"
                 if 'pgadmin4' in services_to_install:
                     repo_ok, repo_err = _configure_pgadmin4_apt_repo()
                     if not repo_ok:
@@ -3314,7 +3427,11 @@ def admin_w3packager(request):
                 _run_privileged(['systemctl', 'enable', fpm_svc])
                 _run_privileged(['systemctl', 'restart', fpm_svc])
 
-            _run_privileged(['systemctl', 'reload', 'nginx'])
+            from services.webserver import reload_webserver, switch_webserver
+            if plan.get('switch_webserver_to'):
+                switch_webserver(plan['switch_webserver_to'])
+            else:
+                reload_webserver()
 
             if save_profile_name:
                 _save_w3packager_custom_profile(
@@ -3613,13 +3730,14 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     secondary_ns = post_data.get('secondary_ns', '').strip()
     admin_email = post_data.get('admin_email', '').strip()
 
-    webserver_choice = post_data.get('webserver_choice', 'nginx')
+    from services.webserver import normalize_webserver_choice
+    webserver_choice = normalize_webserver_choice(post_data.get('webserver_choice', 'nginx'))
     default_php = post_data.get('default_php', '8.3')
     valid_php_versions = {r['version'] for r in PHP_RUNTIME_DEFS}
     if default_php not in valid_php_versions:
         default_php = '8.3'
     selected_php_versions = [v for v in post_data.getlist('php_versions') if v in valid_php_versions]
-    if webserver_choice in ('nginx', 'apache') and default_php not in selected_php_versions:
+    if webserver_choice in ('nginx', 'apache', 'openlitespeed') and default_php not in selected_php_versions:
         selected_php_versions.append(default_php)
     selected_php_versions = list(dict.fromkeys(selected_php_versions))
 
@@ -3666,6 +3784,9 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     elif webserver_choice == 'apache' and not stack_status['webserver_apache']['installed']:
         install_pkgs.extend(['apache2'])
         services_to_start.append('apache2')
+    elif webserver_choice == 'openlitespeed' and not stack_status.get('webserver_openlitespeed', {}).get('installed'):
+        install_pkgs.extend(['openlitespeed'])
+        services_to_start.append('lsws')
 
     for ver in selected_php_versions:
         if not shutil.which(f'php-fpm{ver}') and not Path(f'/etc/php/{ver}/fpm').exists():
@@ -3701,6 +3822,7 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     install_pkgs = list(dict.fromkeys(install_pkgs))
     services_to_start = list(dict.fromkeys(services_to_start))
     opts = {
+        'webserver_choice': webserver_choice,
         'enable_mariadb': enable_mariadb,
         'enable_postgresql': enable_postgresql,
         'tune_mariadb': tune_mariadb,
@@ -3761,6 +3883,18 @@ def admin_wizard_provision(request):
             })
 
             if install_pkgs:
+                if 'openlitespeed' in install_pkgs:
+                    from services.webserver import install_openlitespeed_repo
+                    yield sse({
+                        'status': 'running',
+                        'percent': 15,
+                        'step': 'Adding OpenLiteSpeed repository...',
+                        'line': '>> Configuring official OpenLiteSpeed APT repository...',
+                    })
+                    ols_ok, ols_err = install_openlitespeed_repo()
+                    if not ols_ok:
+                        yield sse({'status': 'running', 'percent': 18, 'step': 'OpenLiteSpeed repo warning', 'line': f'>> [WARNING] {ols_err}'})
+
                 yield sse({
                     'status': 'running',
                     'percent': 20,
@@ -3797,6 +3931,16 @@ def admin_wizard_provision(request):
                     'step': 'Selected packages already installed',
                     'line': '>> [2/4] All selected packages are already installed.',
                 })
+
+            if opts.get('webserver_choice') in ('nginx', 'apache', 'openlitespeed'):
+                from services.webserver import ensure_webserver_configured
+                ws_choice = opts['webserver_choice']
+                ws_unit = {'nginx': 'nginx', 'apache': 'apache2', 'openlitespeed': 'lsws'}[ws_choice]
+                for other_unit in ('nginx', 'apache2', 'lsws'):
+                    if other_unit != ws_unit:
+                        _run_privileged(['systemctl', 'disable', '--now', other_unit], timeout=10)
+                ensure_webserver_configured(ws_choice)
+                _safe_start_service(ws_unit)
 
             from services.database import is_mariadb_installed, is_postgresql_installed
             from services.webserver.manager import _has_sudo as _ws_has_sudo
@@ -3914,12 +4058,25 @@ def wizard_dashboard(request):
         installed_count = len(install_pkgs)
         if install_pkgs:
             try:
+                if 'openlitespeed' in install_pkgs:
+                    from services.webserver import install_openlitespeed_repo
+                    install_openlitespeed_repo()
                 _run_apt_transaction(['apt-get', 'update', '-y'])
                 _run_apt_transaction(['apt-get', 'install', '-y'] + install_pkgs)
                 for svc in services_to_start:
                     _run_privileged(['systemctl', 'enable', '--now', svc], timeout=10)
             except Exception as e:
                 logger.warning(f"Wizard package install exception: {e}")
+
+        if opts.get('webserver_choice') in ('nginx', 'apache', 'openlitespeed'):
+            from services.webserver import ensure_webserver_configured
+            ws_choice = opts['webserver_choice']
+            ws_unit = {'nginx': 'nginx', 'apache': 'apache2', 'openlitespeed': 'lsws'}[ws_choice]
+            for other_unit in ('nginx', 'apache2', 'lsws'):
+                if other_unit != ws_unit:
+                    _run_privileged(['systemctl', 'disable', '--now', other_unit], timeout=10)
+            ensure_webserver_configured(ws_choice)
+            _run_privileged(['systemctl', 'enable', '--now', ws_unit], timeout=10)
 
         if opts['tune_mariadb']:
             try:
@@ -3968,6 +4125,7 @@ def wizard_dashboard(request):
     admin_email = SystemSetting.get('admin_email', f"admin@{hostname}")
     server_ip = SystemSetting.get('server_ip', detected_ip)
     default_php = SystemSetting.get('default_php', '8.3')
+    webserver_choice = SystemSetting.get('webserver_choice', 'nginx')
     db_tuning = get_database_tuning_status()
     php_runtimes = get_supported_php_runtimes(default_php=default_php)
 
@@ -3980,6 +4138,7 @@ def wizard_dashboard(request):
         'secondary_ns': secondary_ns,
         'admin_email': admin_email,
         'default_php': default_php,
+        'webserver_choice': webserver_choice,
         'php_runtimes': php_runtimes,
         'db_tuning': db_tuning,
         'initial_completed': SystemSetting.get('initial_setup_completed', 'false') == 'true',

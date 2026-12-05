@@ -52,7 +52,7 @@
                         <option value="8.3" {% if selected_domain.php_version == '8.3' %}selected{% endif %}>PHP 8.3 (Recommended)</option>
                         <option value="8.2" {% if selected_domain.php_version == '8.2' %}selected{% endif %}>PHP 8.2</option>
                     </select>
-                    <span class="text-[11px] text-slate-400">Switches tenant socket pool and Nginx fastcgi pass</span>
+                    <span class="text-[11px] text-slate-400">Switches tenant PHP-FPM socket pool for {{ webserver_meta.label|default:"the web server" }}</span>
                 </div>
 
                 <!-- Memory Limit -->

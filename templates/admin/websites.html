@@ -1,14 +1,14 @@
 {% extends "base_admin.html" %}
 {% load static %}
 
-{% block title %}Nginx VirtualHosts — W3Host Manager{% endblock %}
-{% block page_title %}Nginx VirtualHosts{% endblock %}
+{% block title %}{{ webserver_meta.label|default:"Web" }} VirtualHosts — W3Host Manager{% endblock %}
+{% block page_title %}{{ webserver_meta.label|default:"Web" }} VirtualHosts{% endblock %}
 
 {% block content %}
 <div class="space-y-6">
     <div class="flex items-center justify-between">
         <div>
-            <h2 class="text-lg font-bold text-gray-900">Nginx VirtualHosts & Server Mappings</h2>
+            <h2 class="text-lg font-bold text-gray-900">{{ webserver_meta.label|default:"Web" }} VirtualHosts & Server Mappings</h2>
             <p class="text-xs text-gray-500">Low-level server vhost configurations and proxy real-IP settings. Client websites and CMS frameworks are managed inside the Client Portal.</p>
         </div>
         <div class="flex items-center gap-2">
@@ -28,12 +28,12 @@
                 <i class="ti ti-alert-triangle"></i>
             </div>
             <div>
-                <h4 class="text-xs font-bold text-amber-900">Nginx Web Server is Not Installed</h4>
-                <p class="text-xs text-amber-700 mt-0.5">Sites can be registered in the panel, but won't serve HTTP/HTTPS requests until Nginx is installed.</p>
+                <h4 class="text-xs font-bold text-amber-900">{{ webserver_meta.label|default:"Web" }} Web Server is Not Installed</h4>
+                <p class="text-xs text-amber-700 mt-0.5">Sites can be registered in the panel, but won't serve HTTP/HTTPS requests until {{ webserver_meta.label|default:"a web server" }} is installed.</p>
             </div>
         </div>
         <a href="{% url 'admin_w3packager' %}?tab=webserver" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold shrink-0 transition">
-            Install Nginx in W3Packager
+            Install in W3Packager
         </a>
     </div>
     {% endif %}

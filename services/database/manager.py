@@ -589,10 +589,19 @@ def _render_db_tools_locations(pma_on: bool, pg4_on: bool, php_sock: str) -> str
 
 
 def configure_db_admin_webserver() -> dict:
-    """Configure Nginx / Apache site definitions for active phpMyAdmin and pgAdmin 4 tools."""
+    """Configure Nginx / Apache / OpenLiteSpeed site definitions for phpMyAdmin and pgAdmin 4."""
+    from services.webserver.manager import (
+        _get_ols_conf_dir,
+        _get_ols_vhosts_dir,
+        _upsert_ols_managed_block,
+        get_active_webserver,
+        reload_webserver,
+    )
+
     status = get_db_admin_tools_status()
     pma_on = status['phpmyadmin_available']
     pg4_on = status['pgadmin4_available']
+    active_ws = get_active_webserver()
 
     sites_avail = Path(os.environ.get('W3PANEL_NGINX_SITES_DIR', '/etc/nginx/sites-available'))
     sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
@@ -602,16 +611,19 @@ def configure_db_admin_webserver() -> dict:
     apache_conf_dir = Path(os.environ.get('W3PANEL_APACHE_CONF_DIR', '/etc/apache2/conf-available'))
     apache_conf = apache_conf_dir / 'w3panel-dbtools.conf'
 
+    ols_conf_dir = _get_ols_conf_dir()
+    ols_vh_file = _get_ols_vhosts_dir() / 'w3panel_dbtools' / 'vhconf.conf'
+
     if not pma_on and not pg4_on:
-        for path in (nginx_link, nginx_conf, apache_conf):
+        for path in (nginx_link, nginx_conf, apache_conf, ols_vh_file):
             try:
                 if path.exists() or path.is_symlink():
                     path.unlink()
             except (PermissionError, OSError):
                 if _has_sudo():
                     subprocess.run(['sudo', '-n', 'rm', '-f', str(path)], capture_output=True, timeout=5)
-        if shutil.which('nginx') and _has_sudo():
-            subprocess.run(['sudo', '-n', 'systemctl', 'reload', 'nginx'], capture_output=True, timeout=5)
+        _upsert_ols_managed_block('W3PANEL DBTOOLS', '')
+        reload_webserver(active_ws)
         return {'success': True, 'configured': False}
 
     # Build server_names safely without conflicting with customer domain vhosts
@@ -677,7 +689,7 @@ def configure_db_admin_webserver() -> dict:
             if _has_sudo():
                 subprocess.run(['sudo', '-n', 'ln', '-sf', str(nginx_conf), str(nginx_link)], capture_output=True, timeout=5)
 
-        if shutil.which('nginx') and _has_sudo():
+        if active_ws == 'nginx' and shutil.which('nginx') and _has_sudo():
             test_res = subprocess.run(['sudo', '-n', 'nginx', '-t'], capture_output=True, text=True, timeout=5)
             if test_res.returncode == 0:
                 subprocess.run(['sudo', '-n', 'systemctl', 'reload', 'nginx'], capture_output=True, timeout=5)
@@ -689,40 +701,150 @@ def configure_db_admin_webserver() -> dict:
                 return {'success': False, 'error': test_res.stderr or test_res.stdout}
 
     if (apache_conf_dir.exists() or os.environ.get('W3PANEL_APACHE_CONF_DIR')) and (shutil.which('apache2') or os.environ.get('W3PANEL_APACHE_CONF_DIR')):
+        pma_dir = _get_phpmyadmin_dir()
         apache_lines = ['# W3Panel Database Admin Tools']
         if pma_on and Path('/etc/apache2/conf-available/phpmyadmin.conf').exists() and _has_sudo():
             subprocess.run(['sudo', '-n', 'a2enconf', 'phpmyadmin'], capture_output=True, timeout=5)
+
+        vhost_inner = []
+        if pma_on:
+            vhost_inner.extend([
+                f'    Alias /phpmyadmin "{pma_dir}"',
+                f'    <Directory "{pma_dir}">',
+                '        Options FollowSymLinks',
+                '        AllowOverride All',
+                '        Require all granted',
+                '        <FilesMatch "\\.php$">',
+                f'            SetHandler "proxy:unix:{php_sock}|fcgi://localhost/"',
+                '        </FilesMatch>',
+                '    </Directory>',
+            ])
         if pg4_on:
+            vhost_inner.extend([
+                '    ProxyPreserveHost On',
+                '    RequestHeader set X-Script-Name "/pgadmin4"',
+                '    ProxyPass /pgadmin4 http://127.0.0.1:5050/pgadmin4',
+                '    ProxyPassReverse /pgadmin4 http://127.0.0.1:5050/pgadmin4',
+            ])
             apache_lines.extend([
                 'ProxyPreserveHost On',
                 'RequestHeader set X-Script-Name "/pgadmin4"',
                 'ProxyPass /pgadmin4 http://127.0.0.1:5050/pgadmin4',
                 'ProxyPassReverse /pgadmin4 http://127.0.0.1:5050/pgadmin4',
             ])
+        if active_ws == 'apache' and vhost_inner:
+            apache_lines.extend([
+                'Listen 127.0.0.1:8090',
+                '<VirtualHost 127.0.0.1:8090>',
+                *vhost_inner,
+                '</VirtualHost>',
+            ])
         if len(apache_lines) > 1:
             _write_privileged_file(apache_conf, "\n".join(apache_lines) + "\n")
             if _has_sudo():
-                subprocess.run(['sudo', '-n', 'a2enmod', 'proxy', 'proxy_http', 'headers'], capture_output=True, timeout=5)
+                subprocess.run(['sudo', '-n', 'a2enmod', 'proxy', 'proxy_http', 'proxy_fcgi', 'headers'], capture_output=True, timeout=5)
                 subprocess.run(['sudo', '-n', 'a2enconf', 'w3panel-dbtools'], capture_output=True, timeout=5)
-                subprocess.run(['sudo', '-n', 'systemctl', 'reload', 'apache2'], capture_output=True, timeout=5)
+                if active_ws == 'apache':
+                    subprocess.run(['sudo', '-n', 'systemctl', 'reload', 'apache2'], capture_output=True, timeout=5)
+
+    if (ols_conf_dir.exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
+        pma_dir = _get_phpmyadmin_dir()
+        ols_uds = f"uds://{php_sock.lstrip('/')}"
+        vh_parts = [
+            f"docRoot                   {pma_dir}",
+            "enableGzip                1",
+            "index {\n  useServer               0\n  indexFiles              index.php, index.html\n}",
+        ]
+        if pma_on:
+            vh_parts.append(
+                f"extprocessor w3p_db_php {{\n"
+                f"  type                    fcgi\n"
+                f"  address                 {ols_uds}\n"
+                f"  maxConns                20\n"
+                f"  initTimeout             60\n"
+                f"  persistConn             1\n"
+                f"  autoStart               0\n"
+                f"}}\n\n"
+                f"scripthandler {{\n"
+                f"  add                     fcgi:w3p_db_php php\n"
+                f"}}\n\n"
+                f"context /phpmyadmin/ {{\n"
+                f"  location                {pma_dir}/\n"
+                f"  allowBrowse             1\n"
+                f"  indexFiles              index.php\n"
+                f"}}"
+            )
+        if pg4_on:
+            vh_parts.append(
+                "extprocessor w3p_pgadmin4 {\n"
+                "  type                    proxy\n"
+                "  address                 http://127.0.0.1:5050\n"
+                "  maxConns                50\n"
+                "  initTimeout             60\n"
+                "}\n\n"
+                "context /pgadmin4/ {\n"
+                "  type                    proxy\n"
+                "  handler                 w3p_pgadmin4\n"
+                "  addDefaultCharset       off\n"
+                "}"
+            )
+        _write_privileged_file(ols_vh_file, "\n\n".join(vh_parts) + "\n")
+        if active_ws == 'openlitespeed':
+            conf_ref = (
+                "conf/vhosts/w3panel_dbtools/vhconf.conf"
+                if _get_ols_vhosts_dir() == Path('/usr/local/lsws/conf/vhosts')
+                else str(ols_vh_file)
+            )
+            _upsert_ols_managed_block(
+                'W3PANEL DBTOOLS',
+                f"virtualHost w3panel_dbtools {{\n"
+                f"  vhRoot                  {pma_dir}\n"
+                f"  configFile              {conf_ref}\n"
+                f"  allowSymbolLink         1\n"
+                f"  enableScript            1\n"
+                f"}}\n\n"
+                f"listener W3DBTools {{\n"
+                f"  address                 127.0.0.1:8090\n"
+                f"  secure                  0\n"
+                f"  map                     w3panel_dbtools *\n"
+                f"}}",
+            )
+            reload_webserver('openlitespeed')
 
     return {'success': True, 'phpmyadmin': pma_on, 'pgadmin4': pg4_on}
 
 
 def ensure_db_admin_webserver_configured() -> dict:
-    """Auto-configure Nginx/Apache DB tool routes if an installed DB+tool is not yet wired."""
+    """Auto-configure Nginx/Apache/OpenLiteSpeed DB tool routes if an installed DB+tool is not yet wired."""
+    from services.webserver.manager import get_active_webserver, is_webserver_installed
+
     status = get_db_admin_tools_status()
     if not status['phpmyadmin_available'] and not status['pgadmin4_available']:
         return {'success': True, 'configured': False}
-    sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
-    conf_link = sites_enabled / 'w3panel-dbtools.conf'
-    if conf_link.exists():
-        try:
-            if '127.0.0.1:8090' in conf_link.read_text(errors='ignore'):
-                return {'success': True, 'configured': True}
-        except Exception:
+
+    active_ws = get_active_webserver()
+    if active_ws == 'apache':
+        apache_conf = Path(os.environ.get('W3PANEL_APACHE_CONF_DIR', '/etc/apache2/conf-available')) / 'w3panel-dbtools.conf'
+        if apache_conf.exists() and '127.0.0.1:8090' in apache_conf.read_text(errors='ignore'):
             return {'success': True, 'configured': True}
-    if not _find_bin('nginx', 'apache2') and not os.environ.get('W3PANEL_NGINX_SITES_DIR'):
+    elif active_ws == 'openlitespeed':
+        from services.webserver.manager import _get_ols_conf_dir
+        httpd_conf = _get_ols_conf_dir() / 'httpd_config.conf'
+        if httpd_conf.exists() and 'W3DBTools' in httpd_conf.read_text(errors='ignore'):
+            return {'success': True, 'configured': True}
+    else:
+        sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
+        conf_link = sites_enabled / 'w3panel-dbtools.conf'
+        if conf_link.exists():
+            try:
+                if '127.0.0.1:8090' in conf_link.read_text(errors='ignore'):
+                    return {'success': True, 'configured': True}
+            except Exception:
+                return {'success': True, 'configured': True}
+
+    if not any(is_webserver_installed(w) for w in ('nginx', 'apache', 'openlitespeed')) and not (
+        os.environ.get('W3PANEL_NGINX_SITES_DIR') or os.environ.get('W3PANEL_APACHE_CONF_DIR') or os.environ.get('W3PANEL_OLS_CONF_DIR')
+    ):
         return {'success': True, 'configured': False}
     return configure_db_admin_webserver()
 

@@ -461,8 +461,38 @@
     <div x-show="step === 'webserver'" class="space-y-4" x-cloak>
         <div class="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs space-y-4">
             <div class="pb-3 border-b border-slate-100">
+                <h3 class="font-bold text-sm text-slate-900">Primary Web Server Engine</h3>
+                <p class="text-xs text-slate-500">Choose the active HTTP server for this host (Nginx, Apache, or OpenLiteSpeed).</p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                {% for eng in webserver_engines %}
+                <label class="p-4 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between gap-2"
+                       :class="selectedWebserver === '{{ eng.key }}' ? 'border-blue-600 bg-blue-50/20' : 'border-slate-200 bg-slate-50/40 hover:border-slate-300'">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <input type="radio" name="selected_webserver" value="{{ eng.key }}" x-model="selectedWebserver" class="text-blue-600 focus:ring-blue-500">
+                            <span class="font-bold text-sm text-slate-900">{{ eng.name }}</span>
+                        </div>
+                        {% if eng.installed %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">Installed</span>
+                        {% else %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-200/60 text-slate-500">Available</span>
+                        {% endif %}
+                    </div>
+                    <p class="text-xs text-slate-500">{{ eng.description }}</p>
+                    <template x-if="selectedWebserver === '{{ eng.key }}' && activeWebserver !== '{{ eng.key }}'">
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 w-fit">
+                            <i class="ti ti-switch-horizontal"></i> Will Activate
+                        </span>
+                    </template>
+                </label>
+                {% endfor %}
+            </div>
+
+            <div class="pt-2 pb-3 border-b border-slate-100">
                 <h3 class="font-bold text-sm text-slate-900">Web &amp; Proxy Modules</h3>
-                <p class="text-xs text-slate-500">Configure Nginx web server and reverse proxy modules.</p>
+                <p class="text-xs text-slate-500">Configure web server modules and Let's Encrypt SSL tooling.</p>
             </div>
 
             <div class="grid grid-cols-1 gap-3.5">
@@ -1016,6 +1046,9 @@ function w3packagerApp() {
         installedExtensions: initData.installed_extensions,
         installedWeb: initData.installed_web,
         installedCli: initData.installed_cli,
+        activeWebserver: initData.active_webserver || 'nginx',
+        selectedWebserver: initData.active_webserver || 'nginx',
+        webserverEngines: initData.webserver_engines || [],
         serviceComponents: initData.service_components || [],
         installedServices: initData.installed_services || [],
         profiles: initData.profiles,
@@ -1190,6 +1223,11 @@ function w3packagerApp() {
                     list.push({ name: pkg, key: `ext_${pkg}` });
                 }
             });
+            // Webserver Engine Switch
+            if (this.selectedWebserver && this.selectedWebserver !== this.activeWebserver) {
+                const engObj = this.webserverEngines.find(e => e.key === this.selectedWebserver);
+                list.push({ name: engObj ? engObj.pkg_name : this.selectedWebserver, key: `ws_${this.selectedWebserver}` });
+            }
             // Web
             Object.keys(this.web).forEach(k => {
                 if (this.web[k] && !this.installedWeb.includes(k)) {
@@ -1295,6 +1333,7 @@ function w3packagerApp() {
             ];
 
             const payload = {
+                selected_webserver: this.selectedWebserver,
                 selected_runtimes: Object.keys(this.runtimes).filter(k => this.runtimes[k]),
                 selected_extensions: Object.keys(this.extensions).filter(k => this.extensions[k]),
                 selected_web: Object.keys(this.web).filter(k => this.web[k]),
@@ -1365,6 +1404,8 @@ function w3packagerApp() {
                                     if (evt.installed_web) this.installedWeb = evt.installed_web;
                                     if (evt.installed_cli) this.installedCli = evt.installed_cli;
                                     if (evt.installed_services) this.installedServices = evt.installed_services;
+                                    if (evt.active_webserver) { this.activeWebserver = evt.active_webserver; this.selectedWebserver = evt.active_webserver; }
+                                    if (evt.webserver_engines) this.webserverEngines = evt.webserver_engines;
                                     if (evt.profiles) this.profiles = evt.profiles;
                                 }
                             } catch(e) {

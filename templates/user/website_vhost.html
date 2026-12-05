@@ -18,9 +18,9 @@
             </div>
             <h2 class="text-xl font-bold text-slate-900 flex items-center gap-2.5">
                 <i class="ti ti-code text-[#ff6c2c]"></i>
-                Nginx VirtualHost Editor — {{ site.domain }}
+                {{ webserver_meta.label|default:"Web" }} VirtualHost Editor — {{ site.domain }}
             </h2>
-            <p class="text-xs text-slate-500 mt-1">Directly view, test, and customize the Nginx server block for this domain with automatic safety rollback</p>
+            <p class="text-xs text-slate-500 mt-1">Directly view, test, and customize the {{ webserver_meta.block_type|default:"VirtualHost" }} for this domain with automatic safety rollback</p>
         </div>
         <div class="flex items-center gap-2">
             <a href="{% url 'user_website_manage' site.id %}" class="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold uppercase tracking-wider transition">
@@ -40,7 +40,7 @@
         <div class="text-xs text-blue-900 space-y-1">
             <p class="font-bold">Automated Syntax Validation & Zero-Downtime Rollback</p>
             <p class="text-blue-700 leading-relaxed">
-                When you save, W3Panel automatically runs <code class="bg-blue-100/80 px-1.5 py-0.5 rounded font-mono font-bold">nginx -t</code>. If there is a syntax error or typo in your directives, the change is automatically rolled back to prevent taking down your website or web server.
+                When you save, W3Panel automatically runs <code class="bg-blue-100/80 px-1.5 py-0.5 rounded font-mono font-bold">{{ webserver_meta.syntax_cmd|default:"nginx -t" }}</code>. If there is a syntax error or typo in your directives, the change is automatically rolled back to prevent taking down your website or web server.
             </p>
         </div>
     </div>
@@ -50,10 +50,10 @@
         <div class="bg-slate-900 px-5 py-3 border-b border-slate-800 flex items-center justify-between text-xs text-slate-300">
             <div class="flex items-center gap-2 font-mono">
                 <i class="ti ti-file-code text-[#ff6c2c]"></i>
-                <span>/etc/nginx/sites-available/{{ site.domain }}.conf</span>
+                <span>{{ vhost_path|default:site.domain }}</span>
             </div>
             <div class="flex items-center gap-3">
-                <span class="text-[11px] text-slate-400">Syntax: Nginx Server Block</span>
+                <span class="text-[11px] text-slate-400">Syntax: {{ webserver_meta.block_type|default:"Nginx Server Block" }}</span>
             </div>
         </div>
 
@@ -85,7 +85,7 @@
     <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
             <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900">Reset VirtualHost Configuration</h4>
-            <p class="text-xs text-slate-500 mt-0.5">Discard all custom manual modifications and regenerate W3Panel's standard optimized Nginx template for this domain.</p>
+            <p class="text-xs text-slate-500 mt-0.5">Discard all custom manual modifications and regenerate W3Panel's standard optimized {{ webserver_meta.label|default:"web server" }} template for this domain.</p>
         </div>
         <form method="post" action="{% url 'user_website_vhost' site.id %}" onsubmit="return confirm('Reset this VirtualHost to W3Panel default template? Any custom rules will be overwritten.');">
             {% csrf_token %}

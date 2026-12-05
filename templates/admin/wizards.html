@@ -158,14 +158,14 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <!-- Nginx Option -->
                 <label class="relative flex flex-col p-5 rounded-xl border-2 cursor-pointer transition"
                        :class="webserver === 'nginx' ? 'border-blue-600 bg-blue-50/20' : 'border-gray-200 hover:border-gray-300'">
                     <div class="flex items-center justify-between mb-3">
                         <div class="flex items-center gap-2.5 font-bold text-gray-900 text-sm">
                             <input type="radio" name="webserver_choice" value="nginx" x-model="webserver" class="text-blue-600 focus:ring-blue-500">
-                            <span>Nginx Web Server</span>
+                            <span>Nginx</span>
                         </div>
                         {% if stack_status.webserver_nginx.installed %}
                         <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
@@ -178,17 +178,17 @@
                         {% endif %}
                     </div>
                     <p class="text-xs text-gray-600 leading-relaxed">
-                        Industry-standard high-concurrency event-driven web server. Recommended for reverse-proxying, caching, and serving PHP-FPM, Node.js, and static assets.
+                        High-concurrency event-driven web server and reverse proxy for PHP-FPM, Node.js, and static assets.
                     </p>
                 </label>
 
                 <!-- Apache Option -->
-                <label class="relative flex flex-col p-5 rounded-xl border-2 cursor-pointer transition opacity-75 hover:opacity-100"
+                <label class="relative flex flex-col p-5 rounded-xl border-2 cursor-pointer transition"
                        :class="webserver === 'apache' ? 'border-blue-600 bg-blue-50/20' : 'border-gray-200 hover:border-gray-300'">
                     <div class="flex items-center justify-between mb-3">
                         <div class="flex items-center gap-2.5 font-bold text-gray-900 text-sm">
                             <input type="radio" name="webserver_choice" value="apache" x-model="webserver" class="text-blue-600 focus:ring-blue-500">
-                            <span>Apache HTTP Server</span>
+                            <span>Apache HTTP</span>
                         </div>
                         {% if stack_status.webserver_apache.installed %}
                         <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
@@ -196,12 +196,35 @@
                         </span>
                         {% else %}
                         <span class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                            Not Installed
+                            Will Install
                         </span>
                         {% endif %}
                     </div>
                     <p class="text-xs text-gray-600 leading-relaxed">
-                        Traditional multi-process web server supporting native .htaccess rewrite files. Recommended for legacy shared hosting compatibility.
+                        Multi-process web server with native .htaccess rewrite support and PHP-FPM proxy integration.
+                    </p>
+                </label>
+
+                <!-- OpenLiteSpeed Option -->
+                <label class="relative flex flex-col p-5 rounded-xl border-2 cursor-pointer transition"
+                       :class="webserver === 'openlitespeed' ? 'border-blue-600 bg-blue-50/20' : 'border-gray-200 hover:border-gray-300'">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="flex items-center gap-2.5 font-bold text-gray-900 text-sm">
+                            <input type="radio" name="webserver_choice" value="openlitespeed" x-model="webserver" class="text-blue-600 focus:ring-blue-500">
+                            <span>OpenLiteSpeed</span>
+                        </div>
+                        {% if stack_status.webserver_openlitespeed.installed %}
+                        <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                            <i class="ti ti-circle-check"></i> Installed
+                        </span>
+                        {% else %}
+                        <span class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                            Will Install
+                        </span>
+                        {% endif %}
+                    </div>
+                    <p class="text-xs text-gray-600 leading-relaxed">
+                        High-speed event-driven HTTP/3 server with native .htaccess rewrite loading and PHP-FPM / Node.js support.
                     </p>
                 </label>
             </div>
@@ -568,7 +591,7 @@ function wizardSetup() {
     return {
         step: 1,
         maxStep: 7,
-        webserver: 'nginx',
+        webserver: '{{ webserver_choice|default:"nginx"|escapejs }}',
         defaultPhp: '{{ default_php|default:"8.3"|escapejs }}',
         phpVersions: [{% for r in php_runtimes %}{% if r.installed or r.version == default_php %}'{{ r.version }}',{% endif %}{% endfor %}],
         mariadb: true,

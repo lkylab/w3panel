@@ -16,7 +16,7 @@
             </div>
             <h2 class="text-xl font-bold text-slate-900 flex items-center gap-2.5">
                 <i class="ti ti-code text-blue-600"></i>
-                Nginx VirtualHost — {{ site.domain }}
+                {{ webserver_meta.label|default:"Web" }} VirtualHost — {{ site.domain }}
             </h2>
             <p class="text-xs text-slate-500 mt-1">Tenant: <span class="font-bold text-slate-800 font-mono">{{ site.owner.username }}</span> | Document Root: <span class="font-mono text-slate-700">{{ site.doc_root }}</span></p>
         </div>
@@ -35,7 +35,7 @@
         <div class="text-xs text-blue-900 space-y-1">
             <p class="font-bold">Host Administrator Protection & Automated Syntax Verification</p>
             <p class="text-blue-700 leading-relaxed">
-                Modifications to this virtual host are atomically validated with <code class="bg-blue-100/80 px-1.5 py-0.5 rounded font-mono font-bold">sudo nginx -t</code> prior to applying. If a syntax mistake is encountered, changes are rolled back immediately without interrupting active Nginx workers.
+                Modifications to this virtual host are atomically validated with <code class="bg-blue-100/80 px-1.5 py-0.5 rounded font-mono font-bold">{{ webserver_meta.syntax_cmd|default:"nginx -t" }}</code> prior to applying. If a syntax mistake is encountered, changes are rolled back immediately without interrupting active {{ webserver_meta.label|default:"web server" }} workers.
             </p>
         </div>
     </div>
@@ -45,7 +45,7 @@
         <div class="bg-slate-900 px-5 py-3 border-b border-slate-800 flex items-center justify-between text-xs text-slate-300">
             <div class="flex items-center gap-2 font-mono">
                 <i class="ti ti-file-code text-blue-400"></i>
-                <span>/etc/nginx/sites-available/{{ site.domain }}.conf</span>
+                <span>{{ vhost_path|default:site.domain }}</span>
             </div>
             <span class="text-[11px] text-slate-400">Target: Ports 80 & 443</span>
         </div>
@@ -62,7 +62,7 @@
             <div class="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="text-xs text-slate-500">
                     <i class="ti ti-info-circle text-slate-400 mr-1"></i>
-                    All changes are tested before saving and triggering an Nginx graceful reload.
+                    All changes are tested before saving and triggering a graceful reload.
                 </div>
                 <div class="flex items-center gap-2.5">
                     <button type="submit"

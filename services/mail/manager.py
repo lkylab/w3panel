@@ -1523,18 +1523,27 @@ def _fetch_snappymail_release_zip(dest_zip: Path) -> str:
 
 
 def configure_webmail_webserver() -> dict:
-    """Configure Nginx loopback server (127.0.0.1:8091) for /snappymail/ PHP execution."""
+    """Configure loopback webmail server (127.0.0.1:8091) for Nginx, Apache, or OpenLiteSpeed."""
     if not is_snappymail_installed():
         return {'success': True, 'configured': False}
 
+    from services.database.manager import _detect_php_fpm_socket
+    from services.webserver.manager import (
+        _get_ols_conf_dir,
+        _get_ols_vhosts_dir,
+        _upsert_ols_managed_block,
+        get_active_webserver,
+        reload_webserver,
+    )
+
     webmail_dir = _get_webmail_dir()
+    active_ws = get_active_webserver()
+    php_sock = _detect_php_fpm_socket()
+
     sites_avail = Path(os.environ.get('W3PANEL_NGINX_SITES_DIR', '/etc/nginx/sites-available'))
     sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
     nginx_conf = sites_avail / 'w3panel-webmail.conf'
     nginx_link = sites_enabled / 'w3panel-webmail.conf'
-
-    from services.database.manager import _detect_php_fpm_socket
-    php_sock = _detect_php_fpm_socket()
 
     conf_body = f"""server {{
     listen 127.0.0.1:8091;
@@ -1576,7 +1585,7 @@ def configure_webmail_webserver() -> dict:
             if _has_sudo():
                 subprocess.run(_priv_prefix() + ['ln', '-sf', str(nginx_conf), str(nginx_link)], capture_output=True, timeout=5)
 
-        if shutil.which('nginx') and (_has_sudo() or os.geteuid() == 0):
+        if active_ws == 'nginx' and shutil.which('nginx') and (_has_sudo() or os.geteuid() == 0):
             test_res = subprocess.run(_priv_prefix() + ['nginx', '-t'], capture_output=True, text=True, timeout=5)
             if test_res.returncode == 0:
                 subprocess.run(_priv_prefix() + ['systemctl', 'reload', 'nginx'], capture_output=True, timeout=5)
@@ -1588,21 +1597,120 @@ def configure_webmail_webserver() -> dict:
                     _remove_privileged(nginx_conf)
                 return {'success': False, 'error': test_res.stderr or test_res.stdout}
 
+    apache_conf_dir = Path(os.environ.get('W3PANEL_APACHE_CONF_DIR', '/etc/apache2/conf-available'))
+    apache_conf = apache_conf_dir / 'w3panel-webmail.conf'
+    if (apache_conf_dir.exists() or os.environ.get('W3PANEL_APACHE_CONF_DIR')) and (shutil.which('apache2') or os.environ.get('W3PANEL_APACHE_CONF_DIR')):
+        apache_body = f"""# W3Panel SnappyMail Webmail
+{'Listen 127.0.0.1:8091' if active_ws == 'apache' else '# Loopback listener inactive unless Apache is primary webserver'}
+<VirtualHost 127.0.0.1:8091>
+    Alias /snappymail "{webmail_dir}"
+    <Directory "{webmail_dir}">
+        Options FollowSymLinks
+        AllowOverride All
+        Require all granted
+        <FilesMatch "\\.php$">
+            SetHandler "proxy:unix:{php_sock}|fcgi://localhost/"
+        </FilesMatch>
+    </Directory>
+    <LocationMatch "^/snappymail/(data|\\.ht)">
+        Require all denied
+    </LocationMatch>
+</VirtualHost>
+"""
+        _write_privileged(apache_conf, apache_body)
+        if active_ws == 'apache' and (_has_sudo() or os.geteuid() == 0):
+            subprocess.run(_priv_prefix() + ['a2enmod', 'proxy', 'proxy_fcgi'], capture_output=True, timeout=5)
+            subprocess.run(_priv_prefix() + ['a2enconf', 'w3panel-webmail'], capture_output=True, timeout=5)
+            subprocess.run(_priv_prefix() + ['systemctl', 'reload', 'apache2'], capture_output=True, timeout=5)
+
+    ols_conf_dir = _get_ols_conf_dir()
+    ols_vh_file = _get_ols_vhosts_dir() / 'w3panel_webmail' / 'vhconf.conf'
+    if (ols_conf_dir.exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')) and (shutil.which('openlitespeed') or Path('/usr/local/lsws/bin/openlitespeed').exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')):
+        ols_uds = f"uds://{php_sock.lstrip('/')}"
+        ols_vh_body = f"""docRoot                   {webmail_dir}
+enableGzip                1
+
+index {{
+  useServer               0
+  indexFiles              index.php, index.html
+}}
+
+extprocessor w3p_sm_php {{
+  type                    fcgi
+  address                 {ols_uds}
+  maxConns                20
+  initTimeout             60
+  persistConn             1
+  autoStart               0
+}}
+
+scripthandler {{
+  add                     fcgi:w3p_sm_php php
+}}
+
+context /snappymail/ {{
+  location                {webmail_dir}/
+  allowBrowse             1
+  indexFiles              index.php
+}}
+
+rewrite {{
+  enable                  1
+  rewriteRule             ^/snappymail/(data|\\.ht) - [F,L]
+}}
+"""
+        _write_privileged(ols_vh_file, ols_vh_body)
+        if active_ws == 'openlitespeed':
+            conf_ref = (
+                "conf/vhosts/w3panel_webmail/vhconf.conf"
+                if _get_ols_vhosts_dir() == Path('/usr/local/lsws/conf/vhosts')
+                else str(ols_vh_file)
+            )
+            _upsert_ols_managed_block(
+                'W3PANEL WEBMAIL',
+                f"virtualHost w3panel_webmail {{\n"
+                f"  vhRoot                  {webmail_dir}\n"
+                f"  configFile              {conf_ref}\n"
+                f"  allowSymbolLink         1\n"
+                f"  enableScript            1\n"
+                f"}}\n\n"
+                f"listener W3Webmail {{\n"
+                f"  address                 127.0.0.1:8091\n"
+                f"  secure                  0\n"
+                f"  map                     w3panel_webmail *\n"
+                f"}}",
+            )
+            reload_webserver('openlitespeed')
+
     return {'success': True, 'configured': True, 'config_path': str(nginx_conf)}
 
 
 def ensure_webmail_webserver_configured() -> dict:
     if not is_snappymail_installed():
         return {'success': True, 'configured': False}
-    sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
-    conf_link = sites_enabled / 'w3panel-webmail.conf'
-    if conf_link.exists():
-        try:
-            if '127.0.0.1:8091' in conf_link.read_text(errors='ignore'):
-                return {'success': True, 'configured': True}
-        except Exception:
+    from services.webserver.manager import _get_ols_conf_dir, get_active_webserver, is_webserver_installed
+
+    active_ws = get_active_webserver()
+    if active_ws == 'apache':
+        apache_conf = Path(os.environ.get('W3PANEL_APACHE_CONF_DIR', '/etc/apache2/conf-available')) / 'w3panel-webmail.conf'
+        if apache_conf.exists() and '127.0.0.1:8091' in apache_conf.read_text(errors='ignore'):
             return {'success': True, 'configured': True}
-    if not shutil.which('nginx') and not os.environ.get('W3PANEL_NGINX_SITES_DIR'):
+    elif active_ws == 'openlitespeed':
+        httpd_conf = _get_ols_conf_dir() / 'httpd_config.conf'
+        if httpd_conf.exists() and 'W3Webmail' in httpd_conf.read_text(errors='ignore'):
+            return {'success': True, 'configured': True}
+    else:
+        sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
+        conf_link = sites_enabled / 'w3panel-webmail.conf'
+        if conf_link.exists():
+            try:
+                if '127.0.0.1:8091' in conf_link.read_text(errors='ignore'):
+                    return {'success': True, 'configured': True}
+            except Exception:
+                return {'success': True, 'configured': True}
+    if not any(is_webserver_installed(w) for w in ('nginx', 'apache', 'openlitespeed')) and not (
+        os.environ.get('W3PANEL_NGINX_SITES_DIR') or os.environ.get('W3PANEL_APACHE_CONF_DIR') or os.environ.get('W3PANEL_OLS_CONF_DIR')
+    ):
         return {'success': True, 'configured': False}
     return configure_webmail_webserver()
 
@@ -1777,20 +1885,29 @@ try {{
 
 
 def uninstall_snappymail() -> dict:
-    """Remove SnappyMail installation and Nginx webmail config."""
+    """Remove SnappyMail installation and Nginx/Apache/OpenLiteSpeed webmail configs."""
+    from services.webserver.manager import _get_ols_vhosts_dir, _upsert_ols_managed_block, reload_webserver
+
     webmail_dir = _get_webmail_dir()
     sites_avail = Path(os.environ.get('W3PANEL_NGINX_SITES_DIR', '/etc/nginx/sites-available'))
     sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
-    for p in (sites_enabled / 'w3panel-webmail.conf', sites_avail / 'w3panel-webmail.conf'):
+    apache_conf_dir = Path(os.environ.get('W3PANEL_APACHE_CONF_DIR', '/etc/apache2/conf-available'))
+    ols_vh_file = _get_ols_vhosts_dir() / 'w3panel_webmail' / 'vhconf.conf'
+    for p in (
+        sites_enabled / 'w3panel-webmail.conf',
+        sites_avail / 'w3panel-webmail.conf',
+        apache_conf_dir / 'w3panel-webmail.conf',
+        ols_vh_file,
+    ):
         _remove_privileged(p)
+    _upsert_ols_managed_block('W3PANEL WEBMAIL', '')
     if webmail_dir.exists():
         try:
             shutil.rmtree(webmail_dir)
         except (PermissionError, OSError):
             if _has_sudo():
                 subprocess.run(_priv_prefix() + ['rm', '-rf', str(webmail_dir)], capture_output=True, timeout=10)
-    if shutil.which('nginx') and (_has_sudo() or os.geteuid() == 0):
-        subprocess.run(_priv_prefix() + ['systemctl', 'reload', 'nginx'], capture_output=True, timeout=5)
+    reload_webserver()
     return {'success': True}
 
 

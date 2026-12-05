@@ -9,7 +9,7 @@
     <div class="flex items-center justify-between">
         <div>
             <h2 class="text-lg font-bold text-slate-900">Create a New Domain</h2>
-            <p class="text-xs text-slate-500">Configure a new virtual host, document root, and web application stack on Nginx</p>
+            <p class="text-xs text-slate-500">Configure a new virtual host, document root, and web application stack on {{ webserver_meta.label|default:"Nginx" }}</p>
         </div>
         <a href="{% url 'user_websites' %}" class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold uppercase tracking-wider transition">
             <i class="ti ti-arrow-left"></i> Back to Domains
@@ -115,7 +115,7 @@
                     <input type="checkbox" name="proxy_real_ip" value="1" class="mt-0.5 size-4 rounded border-slate-300 text-[#ff6c2c] focus:ring-[#ff6c2c]">
                     <div>
                         <span class="text-xs font-bold uppercase tracking-wider text-slate-800">Behind Reverse Proxy (Cloudflare / CDN)</span>
-                        <p class="text-xs text-slate-500 mt-0.5">Enable visitor Real-IP restoration from CF-Connecting-IP and X-Forwarded-For headers in Nginx vhost config.</p>
+                        <p class="text-xs text-slate-500 mt-0.5">Enable visitor Real-IP restoration from CF-Connecting-IP and X-Forwarded-For headers in vhost config.</p>
                     </div>
                 </label>
             </div>

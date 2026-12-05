@@ -110,7 +110,7 @@
                     <i class="ti ti-server-cog"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">Service Manager</span>
-                <span class="text-[11px] text-slate-400">Nginx, MariaDB, Postgres</span>
+                <span class="text-[11px] text-slate-400">{{ system.webserver_meta.label|default:"Nginx" }}, MariaDB, Postgres</span>
             </a>
 
             <!-- Hosting Packages -->
@@ -210,7 +210,7 @@
                         </tr>
                         <tr>
                             <td class="py-2.5 text-slate-400 font-medium">Web Server Engine</td>
-                            <td class="py-2.5 text-right font-mono text-emerald-700 font-semibold">Nginx (Ports 80 & 443)</td>
+                            <td class="py-2.5 text-right font-mono text-emerald-700 font-semibold">{{ system.webserver_meta.label|default:"Nginx" }} (Ports 80 & 443)</td>
                         </tr>
                         <tr>
                             <td class="py-2.5 text-slate-400 font-medium">Supported Databases</td>

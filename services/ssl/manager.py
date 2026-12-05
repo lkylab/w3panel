@@ -35,25 +35,29 @@ def issue_certificate(website, email: str = '') -> dict:
 
     # Try Certbot if domain is not localhost/local IP
     if not domain.endswith('.local') and not domain.replace('.', '').isdigit() and 'localhost' not in domain:
-        try:
-            cmd = [
-                'sudo', 'certbot', 'certonly', '--webroot',
-                '-w', str(webroot),
-                '-d', domain,
-                '-d', f"www.{domain}",
-                '--non-interactive',
-                '--agree-tos',
-                '--register-unsafely-without-email' if not email else f'--email={email}',
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            if res.returncode == 0 and le_cert.exists():
-                website.ssl_enabled = True
-                website.save()
-                from services.webserver import create_vhost
-                create_vhost(website, ssl_cert=str(le_cert), ssl_key=str(le_key))
-                return {'success': True, 'type': 'letsencrypt', 'cert': str(le_cert), 'key': str(le_key)}
-        except Exception as e:
-            logger.warning(f"Certbot attempt bypassed/failed: {e}")
+        from services.webserver.manager import _has_sudo
+        can_elevate = os.geteuid() == 0 or _has_sudo()
+        if can_elevate:
+            try:
+                prefix = [] if os.geteuid() == 0 else ['sudo', '-n']
+                cmd = prefix + [
+                    'certbot', 'certonly', '--webroot',
+                    '-w', str(webroot),
+                    '-d', domain,
+                    '-d', f"www.{domain}",
+                    '--non-interactive',
+                    '--agree-tos',
+                    '--register-unsafely-without-email' if not email else f'--email={email}',
+                ]
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                if res.returncode == 0 and le_cert.exists():
+                    website.ssl_enabled = True
+                    website.save()
+                    from services.webserver import create_vhost
+                    create_vhost(website, ssl_cert=str(le_cert), ssl_key=str(le_key))
+                    return {'success': True, 'type': 'letsencrypt', 'cert': str(le_cert), 'key': str(le_key)}
+            except Exception as e:
+                logger.warning(f"Certbot attempt bypassed/failed: {e}")
 
     # Fallback to self-signed certificate for local testing
     self_cert, self_key = _generate_self_signed(domain)

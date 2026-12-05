@@ -4,6 +4,7 @@ Generates VirtualHost configurations (Nginx / OpenLiteSpeed) and provisions docu
 Phase 1: Dedicated per-user PHP-FPM pools, OS kernel tuning, and Nginx Real-IP restoration.
 """
 import os
+import re
 import shutil
 import subprocess
 import logging
@@ -13,6 +14,127 @@ logger = logging.getLogger('w3panel.webserver')
 
 NGINX_AVAILABLE = Path('/etc/nginx/sites-available')
 NGINX_ENABLED = Path('/etc/nginx/sites-enabled')
+SUPPORTED_WEBSERVERS = ('nginx', 'apache', 'openlitespeed')
+
+
+def normalize_webserver_choice(choice: str) -> str:
+    """Normalize webserver identifier to 'nginx', 'apache', 'openlitespeed', or 'none'."""
+    val = (choice or '').strip().lower()
+    if val in ('apache', 'apache2', 'httpd'):
+        return 'apache'
+    if val in ('openlitespeed', 'ols', 'lsws', 'litespeed'):
+        return 'openlitespeed'
+    if val == 'none':
+        return 'none'
+    return 'nginx'
+
+
+def _get_nginx_sites_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_NGINX_SITES_DIR', str(NGINX_AVAILABLE)))
+
+
+def _get_nginx_enabled_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', str(NGINX_ENABLED)))
+
+
+def _get_apache_sites_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_APACHE_SITES_DIR', '/etc/apache2/sites-available'))
+
+
+def _get_apache_enabled_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_APACHE_ENABLED_DIR', '/etc/apache2/sites-enabled'))
+
+
+def _get_ols_conf_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_OLS_CONF_DIR', '/usr/local/lsws/conf'))
+
+
+def _get_ols_vhosts_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_OLS_VHOSTS_DIR', str(_get_ols_conf_dir() / 'vhosts')))
+
+
+def is_webserver_installed(engine: str) -> bool:
+    """Return True if the specified webserver binary is installed on the host."""
+    eng = normalize_webserver_choice(engine)
+    if eng == 'nginx':
+        return bool(shutil.which('nginx'))
+    if eng == 'apache':
+        return bool(shutil.which('apache2') or shutil.which('apache2ctl') or Path('/usr/sbin/apache2').exists())
+    if eng == 'openlitespeed':
+        return bool(
+            shutil.which('openlitespeed')
+            or shutil.which('lswsctrl')
+            or Path('/usr/local/lsws/bin/openlitespeed').exists()
+            or Path('/usr/local/lsws/bin/lswsctrl').exists()
+        )
+    return False
+
+
+def get_active_webserver() -> str:
+    """Return active configured webserver ('nginx', 'apache', or 'openlitespeed')."""
+    env_override = os.environ.get('W3PANEL_WEBSERVER_CHOICE', '').strip()
+    if env_override:
+        norm = normalize_webserver_choice(env_override)
+        return norm if norm in SUPPORTED_WEBSERVERS else 'nginx'
+    try:
+        from packages.core.models import SystemSetting
+        configured = SystemSetting.get('webserver_choice', '').strip()
+        if configured:
+            norm = normalize_webserver_choice(configured)
+            if norm in SUPPORTED_WEBSERVERS:
+                return norm
+    except Exception:
+        pass
+    for candidate in SUPPORTED_WEBSERVERS:
+        if is_webserver_installed(candidate):
+            return candidate
+    return 'nginx'
+
+
+def _ols_bin_path() -> str | None:
+    return (
+        shutil.which('openlitespeed')
+        or ('/usr/local/lsws/bin/openlitespeed' if Path('/usr/local/lsws/bin/openlitespeed').exists() else None)
+    )
+
+
+def _ols_ctrl_path() -> str | None:
+    return (
+        shutil.which('lswsctrl')
+        or ('/usr/local/lsws/bin/lswsctrl' if Path('/usr/local/lsws/bin/lswsctrl').exists() else None)
+    )
+
+
+def install_openlitespeed_repo() -> tuple[bool, str]:
+    """Configure official OpenLiteSpeed APT repository safely."""
+    import tempfile
+    if Path('/etc/apt/sources.list.d/lst_debian_repo.list').exists():
+        return True, 'OpenLiteSpeed repository already configured'
+    if os.geteuid() != 0 and not _has_sudo():
+        return False, 'Insufficient privileges to add OpenLiteSpeed repository'
+    prefix = [] if os.geteuid() == 0 else ['sudo', '-n']
+    tmp_script = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix='.sh', delete=False) as tf:
+            tmp_script = Path(tf.name)
+        dl = subprocess.run(
+            ['curl', '-fsSL', '-o', str(tmp_script), 'https://repo.litespeed.sh'],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if dl.returncode != 0:
+            return False, dl.stderr or 'Failed to download repo.litespeed.sh'
+        res = subprocess.run(prefix + ['bash', str(tmp_script)], capture_output=True, text=True, timeout=60)
+        return res.returncode == 0, (res.stdout or '') + (res.stderr or '')
+    except Exception as e:
+        return False, str(e)
+    finally:
+        if tmp_script and tmp_script.exists():
+            try:
+                tmp_script.unlink()
+            except OSError:
+                pass
 
 
 def _has_sudo() -> bool:
@@ -524,16 +646,18 @@ def get_system_tuning_status(php_version: str = '8.3') -> dict:
     }
 
 
-def create_vhost(website, ssl_cert: str = '', ssl_key: str = '', aliases: list = None, extra_nginx_rules: str = '') -> dict:
+def create_vhost(website, ssl_cert: str = '', ssl_key: str = '', aliases: list = None, extra_nginx_rules: str = '', webserver: str = '') -> dict:
     """
     Create or update VirtualHost configuration and document root for a domain.
-    Provisions dedicated per-tenant PHP-FPM pool for isolated execution.
+    Provisions dedicated per-tenant PHP-FPM pool for isolated execution and renders
+    native configuration for the active web server (Nginx, Apache, or OpenLiteSpeed).
     """
     domain = website.domain
     username = website.owner.username if website.owner else 'w3panel'
     framework = website.framework
     php_version = website.php_version or '8.3'
     doc_root = Path(website.doc_root) if website.doc_root else get_doc_root(username, domain, framework)
+    active_engine = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
 
     # 1. Create document root directory
     try:
@@ -602,49 +726,126 @@ def create_vhost(website, ssl_cert: str = '', ssl_key: str = '', aliases: list =
 
     proxy_real_ip = getattr(website, 'proxy_real_ip', False)
     port = getattr(website, 'port', 3000) or 3000
+    ssl_dir = Path(os.environ.get('W3PANEL_SSL_DIR', '/etc/w3panel/ssl'))
+    if getattr(website, 'ssl_enabled', False) and not (ssl_cert and ssl_key):
+        le_cert = Path(f"/etc/letsencrypt/live/{domain}/fullchain.pem")
+        le_key = Path(f"/etc/letsencrypt/live/{domain}/privkey.pem")
+        self_cert = ssl_dir / f"{domain}.crt"
+        self_key = ssl_dir / f"{domain}.key"
+        if le_cert.exists() and le_key.exists():
+            ssl_cert, ssl_key = str(le_cert), str(le_key)
+        elif self_cert.exists() and self_key.exists():
+            ssl_cert, ssl_key = str(self_cert), str(self_key)
 
-    # 3. Build Nginx VirtualHost Config
-    vhost_config = _generate_nginx_config(
-        domain=domain,
-        doc_root=str(doc_root),
-        php_version=php_version,
-        framework=framework,
-        username=username,
-        port=port,
-        ssl_enabled=website.ssl_enabled,
-        ssl_cert=ssl_cert,
-        ssl_key=ssl_key,
-        proxy_real_ip=proxy_real_ip,
-        aliases=aliases,
-        extra_nginx_rules=extra_nginx_rules,
-    )
-
-    # 4. Save Vhost File
     vhost_dir = _get_vhost_dir()
-    vhost_path = vhost_dir / f"{domain}.conf"
-    if not _write_privileged_file(vhost_path, vhost_config):
-        logger.error(f"Failed to write vhost config for {domain}")
-        return {'success': False, 'error': f"Failed to write vhost config for {domain}"}
 
-    # 5. Link into Nginx if available
-    if NGINX_AVAILABLE.exists():
-        try:
-            target_avail = NGINX_AVAILABLE / f"{domain}.conf"
-            target_enabled = NGINX_ENABLED / f"{domain}.conf"
+    if active_engine == 'apache':
+        vhost_config = _generate_apache_config(
+            domain=domain,
+            doc_root=str(doc_root),
+            php_version=php_version,
+            framework=framework,
+            username=username,
+            port=port,
+            ssl_enabled=website.ssl_enabled,
+            ssl_cert=ssl_cert,
+            ssl_key=ssl_key,
+            proxy_real_ip=proxy_real_ip,
+            aliases=aliases,
+            extra_rules=extra_nginx_rules,
+        )
+        vhost_path = vhost_dir / f"{domain}.apache.conf"
+        if not _write_privileged_file(vhost_path, vhost_config):
+            logger.error(f"Failed to write Apache vhost config for {domain}")
+            return {'success': False, 'error': f"Failed to write vhost config for {domain}"}
+
+        apache_sites = _get_apache_sites_dir()
+        apache_enabled = _get_apache_enabled_dir()
+        if apache_sites.exists() or os.environ.get('W3PANEL_APACHE_SITES_DIR'):
+            target_avail = apache_sites / f"{domain}.conf"
+            target_enabled = apache_enabled / f"{domain}.conf"
             _write_privileged_file(target_avail, vhost_config)
-            if not target_enabled.exists():
-                try:
+            try:
+                apache_enabled.mkdir(parents=True, exist_ok=True)
+                if not target_enabled.exists() and not target_enabled.is_symlink():
                     os.symlink(str(target_avail), str(target_enabled))
-                except (PermissionError, OSError):
-                    if _has_sudo():
-                        subprocess.run(['sudo', '-n', 'ln', '-sf', str(target_avail), str(target_enabled)], capture_output=True)
-        except Exception as e:
-            logger.warning(f"Could not link to /etc/nginx/: {e}")
+            except (PermissionError, OSError):
+                if _has_sudo():
+                    subprocess.run(['sudo', '-n', 'ln', '-sf', str(target_avail), str(target_enabled)], capture_output=True)
 
-    # 6. Reload Nginx
-    reload_res = reload_webserver()
+    elif active_engine == 'openlitespeed':
+        vhost_config = _generate_openlitespeed_vhost_config(
+            domain=domain,
+            doc_root=str(doc_root),
+            php_version=php_version,
+            framework=framework,
+            username=username,
+            port=port,
+            ssl_enabled=website.ssl_enabled,
+            ssl_cert=ssl_cert,
+            ssl_key=ssl_key,
+            aliases=aliases,
+            extra_rules=extra_nginx_rules,
+        )
+        vhost_path = vhost_dir / f"{domain}.ols.conf"
+        if not _write_privileged_file(vhost_path, vhost_config):
+            logger.error(f"Failed to write OpenLiteSpeed vhost config for {domain}")
+            return {'success': False, 'error': f"Failed to write vhost config for {domain}"}
+
+        ols_vhosts = _get_ols_vhosts_dir()
+        ols_conf = _get_ols_conf_dir()
+        if ols_conf.exists() or os.environ.get('W3PANEL_OLS_CONF_DIR'):
+            ols_vhost_file = ols_vhosts / _ols_vhost_name(domain) / 'vhconf.conf'
+            _write_privileged_file(ols_vhost_file, vhost_config)
+            _sync_openlitespeed_httpd_config(
+                domain=domain,
+                doc_root=str(doc_root),
+                aliases=aliases,
+                ssl_cert=ssl_cert,
+                ssl_key=ssl_key,
+            )
+
+    else:
+        vhost_config = _generate_nginx_config(
+            domain=domain,
+            doc_root=str(doc_root),
+            php_version=php_version,
+            framework=framework,
+            username=username,
+            port=port,
+            ssl_enabled=website.ssl_enabled,
+            ssl_cert=ssl_cert,
+            ssl_key=ssl_key,
+            proxy_real_ip=proxy_real_ip,
+            aliases=aliases,
+            extra_nginx_rules=extra_nginx_rules,
+        )
+        vhost_path = vhost_dir / f"{domain}.conf"
+        if not _write_privileged_file(vhost_path, vhost_config):
+            logger.error(f"Failed to write vhost config for {domain}")
+            return {'success': False, 'error': f"Failed to write vhost config for {domain}"}
+
+        nginx_sites = _get_nginx_sites_dir()
+        nginx_enabled = _get_nginx_enabled_dir()
+        if nginx_sites.exists() or os.environ.get('W3PANEL_NGINX_SITES_DIR'):
+            try:
+                target_avail = nginx_sites / f"{domain}.conf"
+                target_enabled = nginx_enabled / f"{domain}.conf"
+                _write_privileged_file(target_avail, vhost_config)
+                nginx_enabled.mkdir(parents=True, exist_ok=True)
+                if not target_enabled.exists() and not target_enabled.is_symlink():
+                    try:
+                        os.symlink(str(target_avail), str(target_enabled))
+                    except (PermissionError, OSError):
+                        if _has_sudo():
+                            subprocess.run(['sudo', '-n', 'ln', '-sf', str(target_avail), str(target_enabled)], capture_output=True)
+            except Exception as e:
+                logger.warning(f"Could not link to Nginx sites dir: {e}")
+
+    reload_res = reload_webserver(active_engine)
     return {
         'success': True,
+        'webserver': active_engine,
         'vhost_path': str(vhost_path),
         'reload': reload_res,
         'pool': pool_res
@@ -652,52 +853,118 @@ def create_vhost(website, ssl_cert: str = '', ssl_key: str = '', aliases: list =
 
 
 def remove_vhost(domain: str) -> dict:
-    """Remove VirtualHost configuration when website is deleted."""
+    """Remove VirtualHost configuration across configured web servers and reload active server."""
     vhost_dir = _get_vhost_dir()
-    vhost_path = vhost_dir / f"{domain}.conf"
-    _remove_privileged_file(vhost_path)
+    for p in (
+        vhost_dir / f"{domain}.conf",
+        vhost_dir / f"{domain}.apache.conf",
+        vhost_dir / f"{domain}.ols.conf",
+        _get_nginx_enabled_dir() / f"{domain}.conf",
+        _get_nginx_sites_dir() / f"{domain}.conf",
+        _get_apache_enabled_dir() / f"{domain}.conf",
+        _get_apache_sites_dir() / f"{domain}.conf",
+        _get_ols_vhosts_dir() / _ols_vhost_name(domain) / 'vhconf.conf',
+    ):
+        _remove_privileged_file(p)
 
-    if NGINX_ENABLED.exists():
-        enabled_link = NGINX_ENABLED / f"{domain}.conf"
-        _remove_privileged_file(enabled_link)
-
-    if NGINX_AVAILABLE.exists():
-        avail_file = NGINX_AVAILABLE / f"{domain}.conf"
-        _remove_privileged_file(avail_file)
-
+    _sync_openlitespeed_httpd_config(remove_domain=domain)
     reload_webserver()
     return {'success': True}
 
 
-def reload_webserver() -> bool:
-    """Test and reload Nginx / web server if running."""
+def _test_webserver_config(engine: str) -> tuple[bool, str]:
+    """Validate active webserver syntax when binary and privileges exist."""
+    eng = normalize_webserver_choice(engine)
+    prefix = [] if os.geteuid() == 0 else (['sudo', '-n'] if _has_sudo() else None)
+    if prefix is None:
+        return True, ''
     try:
-        res = subprocess.run(['systemctl', 'is-active', 'nginx'], capture_output=True, text=True, timeout=3)
-        if res.stdout.strip() == 'active' and _has_sudo():
-            test_res = subprocess.run(['sudo', '-n', 'nginx', '-t'], capture_output=True, text=True, timeout=5)
-            if test_res.returncode == 0:
-                subprocess.run(['sudo', '-n', 'systemctl', 'reload', 'nginx'], timeout=5)
-                return True
-            else:
-                logger.error(f"Nginx config test failed: {test_res.stderr}")
-                return False
+        if eng == 'nginx' and shutil.which('nginx'):
+            res = subprocess.run(prefix + ['nginx', '-t'], capture_output=True, text=True, timeout=5)
+            return res.returncode == 0, res.stderr or res.stdout
+        if eng == 'apache' and (shutil.which('apache2ctl') or shutil.which('apache2')):
+            cmd_bin = shutil.which('apache2ctl') or 'apache2ctl'
+            res = subprocess.run(prefix + [cmd_bin, '-t'], capture_output=True, text=True, timeout=5)
+            return res.returncode == 0, res.stderr or res.stdout
+        if eng == 'openlitespeed':
+            ols_bin = _ols_bin_path()
+            if ols_bin:
+                res = subprocess.run(prefix + [ols_bin, '-t'], capture_output=True, text=True, timeout=5)
+                return res.returncode == 0, res.stderr or res.stdout
     except Exception as e:
-        logger.debug(f"Webserver reload bypassed: {e}")
+        logger.debug(f"Webserver syntax test skipped for {eng}: {e}")
+    return True, ''
+
+
+def reload_webserver(engine: str = None) -> bool:
+    """Test and reload the active web server (Nginx, Apache, or OpenLiteSpeed)."""
+    eng = normalize_webserver_choice(engine) if engine else get_active_webserver()
+    if os.geteuid() != 0 and not _has_sudo():
+        return False
+    prefix = [] if os.geteuid() == 0 else ['sudo', '-n']
+    try:
+        if eng == 'apache':
+            res = subprocess.run(['systemctl', 'is-active', 'apache2'], capture_output=True, text=True, timeout=3)
+            if res.stdout.strip() == 'active':
+                ok, err = _test_webserver_config('apache')
+                if not ok:
+                    logger.error(f"Apache config test failed: {err}")
+                    return False
+                rel = subprocess.run(prefix + ['systemctl', 'reload', 'apache2'], capture_output=True, timeout=5)
+                return rel.returncode == 0
+            return False
+
+        if eng == 'openlitespeed':
+            res = subprocess.run(['systemctl', 'is-active', 'lsws'], capture_output=True, text=True, timeout=3)
+            ctrl = _ols_ctrl_path()
+            if res.stdout.strip() == 'active' or ctrl:
+                ok, err = _test_webserver_config('openlitespeed')
+                if not ok:
+                    logger.error(f"OpenLiteSpeed config test failed: {err}")
+                    return False
+                if ctrl:
+                    rel = subprocess.run(prefix + [ctrl, 'restart'], capture_output=True, timeout=10)
+                    return rel.returncode == 0
+                rel = subprocess.run(prefix + ['systemctl', 'reload', 'lsws'], capture_output=True, timeout=10)
+                return rel.returncode == 0
+            return False
+
+        res = subprocess.run(['systemctl', 'is-active', 'nginx'], capture_output=True, text=True, timeout=3)
+        if res.stdout.strip() == 'active':
+            ok, err = _test_webserver_config('nginx')
+            if not ok:
+                logger.error(f"Nginx config test failed: {err}")
+                return False
+            rel = subprocess.run(prefix + ['systemctl', 'reload', 'nginx'], capture_output=True, timeout=5)
+            return rel.returncode == 0
+    except Exception as e:
+        logger.debug(f"Webserver reload bypassed for {eng}: {e}")
     return False
 
 
-def get_vhost_path(domain: str) -> Path:
-    """Return primary vhost path on disk."""
-    if NGINX_AVAILABLE.exists():
-        avail = NGINX_AVAILABLE / f"{domain}.conf"
+def get_vhost_path(domain: str, webserver: str = '') -> Path:
+    """Return primary vhost path on disk for the active web server."""
+    eng = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
+    if eng == 'apache':
+        avail = _get_apache_sites_dir() / f"{domain}.conf"
         if avail.exists():
             return avail
+        return _get_vhost_dir() / f"{domain}.apache.conf"
+    if eng == 'openlitespeed':
+        vh = _get_ols_vhosts_dir() / _ols_vhost_name(domain) / 'vhconf.conf'
+        if vh.exists():
+            return vh
+        return _get_vhost_dir() / f"{domain}.ols.conf"
+    avail = _get_nginx_sites_dir() / f"{domain}.conf"
+    if avail.exists():
+        return avail
     return _get_vhost_dir() / f"{domain}.conf"
 
 
-def get_vhost_content(website) -> str:
-    """Read the current VirtualHost configuration or generate default."""
-    vhost_file = get_vhost_path(website.domain)
+def get_vhost_content(website, webserver: str = '') -> str:
+    """Read the current VirtualHost configuration or generate default for the active web server."""
+    eng = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
+    vhost_file = get_vhost_path(website.domain, webserver=eng)
     if vhost_file.exists():
         try:
             return vhost_file.read_text()
@@ -711,6 +978,27 @@ def get_vhost_content(website) -> str:
     doc_root = Path(website.doc_root) if website.doc_root else get_doc_root(username, domain, framework)
     port = getattr(website, 'port', 3000) or 3000
     proxy_real_ip = getattr(website, 'proxy_real_ip', False)
+    if eng == 'apache':
+        return _generate_apache_config(
+            domain=domain,
+            doc_root=str(doc_root),
+            php_version=php_version,
+            framework=framework,
+            username=username,
+            port=port,
+            ssl_enabled=website.ssl_enabled,
+            proxy_real_ip=proxy_real_ip,
+        )
+    if eng == 'openlitespeed':
+        return _generate_openlitespeed_vhost_config(
+            domain=domain,
+            doc_root=str(doc_root),
+            php_version=php_version,
+            framework=framework,
+            username=username,
+            port=port,
+            ssl_enabled=website.ssl_enabled,
+        )
     return _generate_nginx_config(
         domain=domain,
         doc_root=str(doc_root),
@@ -725,49 +1013,52 @@ def get_vhost_content(website) -> str:
 
 def save_custom_vhost(website, content: str) -> dict:
     """
-    Save custom Nginx vhost config, test syntax, and reload Nginx safely.
-    If syntax is invalid, automatically rolls back to previous config.
+    Save custom VirtualHost config for the active web server, validate syntax,
+    and reload safely. Rolls back to previous config if validation fails.
     """
     domain = website.domain
-    prev_content = get_vhost_content(website)
-
+    eng = get_active_webserver()
+    prev_content = get_vhost_content(website, webserver=eng)
     vhost_dir = _get_vhost_dir()
-    vhost_path = vhost_dir / f"{domain}.conf"
-    avail_file = NGINX_AVAILABLE / f"{domain}.conf" if NGINX_AVAILABLE.exists() else None
-    enabled_link = NGINX_ENABLED / f"{domain}.conf" if NGINX_ENABLED.exists() else None
 
-    # 1. Write to target locations
+    if eng == 'apache':
+        vhost_path = vhost_dir / f"{domain}.apache.conf"
+        avail_file = _get_apache_sites_dir() / f"{domain}.conf" if (_get_apache_sites_dir().exists() or os.environ.get('W3PANEL_APACHE_SITES_DIR')) else None
+        enabled_link = _get_apache_enabled_dir() / f"{domain}.conf" if (_get_apache_enabled_dir().exists() or os.environ.get('W3PANEL_APACHE_ENABLED_DIR')) else None
+    elif eng == 'openlitespeed':
+        vhost_path = vhost_dir / f"{domain}.ols.conf"
+        avail_file = _get_ols_vhosts_dir() / _ols_vhost_name(domain) / 'vhconf.conf' if (_get_ols_conf_dir().exists() or os.environ.get('W3PANEL_OLS_CONF_DIR')) else None
+        enabled_link = None
+    else:
+        vhost_path = vhost_dir / f"{domain}.conf"
+        avail_file = _get_nginx_sites_dir() / f"{domain}.conf" if (_get_nginx_sites_dir().exists() or os.environ.get('W3PANEL_NGINX_SITES_DIR')) else None
+        enabled_link = _get_nginx_enabled_dir() / f"{domain}.conf" if (_get_nginx_enabled_dir().exists() or os.environ.get('W3PANEL_NGINX_ENABLED_DIR')) else None
+
     if not _write_privileged_file(vhost_path, content):
         return {'success': False, 'error': f"Failed to write configuration to {vhost_path}"}
 
     if avail_file:
         _write_privileged_file(avail_file, content)
-        if enabled_link and not enabled_link.exists():
+        if enabled_link and not enabled_link.exists() and not enabled_link.is_symlink():
             try:
+                enabled_link.parent.mkdir(parents=True, exist_ok=True)
                 os.symlink(str(avail_file), str(enabled_link))
             except Exception:
                 if _has_sudo():
                     subprocess.run(['sudo', '-n', 'ln', '-sf', str(avail_file), str(enabled_link)], capture_output=True)
 
-    # 2. Syntax validation test
-    if shutil.which('nginx') and _has_sudo():
-        try:
-            test_res = subprocess.run(['sudo', '-n', 'nginx', '-t'], capture_output=True, text=True, timeout=5)
-            if test_res.returncode != 0:
-                # Syntax error! Rollback immediately
-                logger.warning(f"Syntax error in custom vhost for {domain}: {test_res.stderr}. Rolling back.")
-                _write_privileged_file(vhost_path, prev_content)
-                if avail_file:
-                    _write_privileged_file(avail_file, prev_content)
-                return {
-                    'success': False,
-                    'error': f"Nginx syntax check failed:\n{test_res.stderr or test_res.stdout}\nChanges rolled back safely."
-                }
-        except Exception as e:
-            logger.debug(f"Syntax test skipped: {e}")
+    ok, err = _test_webserver_config(eng)
+    if not ok:
+        logger.warning(f"Syntax error in custom {eng} vhost for {domain}: {err}. Rolling back.")
+        _write_privileged_file(vhost_path, prev_content)
+        if avail_file:
+            _write_privileged_file(avail_file, prev_content)
+        return {
+            'success': False,
+            'error': f"{eng.capitalize()} syntax check failed:\n{err}\nChanges rolled back safely."
+        }
 
-    # 3. Reload webserver
-    reloaded = reload_webserver()
+    reloaded = reload_webserver(eng)
     return {
         'success': True,
         'message': f"VirtualHost for {domain} saved and validated successfully.",
@@ -785,7 +1076,13 @@ def get_website_logs(website, log_type: str = 'error', lines: int = 100) -> str:
     domain = website.domain
     log_file = Path(f"/var/log/w3panel/{domain}_{log_type}.log")
     if not log_file.exists():
-        alt = Path(f"/var/log/nginx/{log_type}.log")
+        eng = get_active_webserver()
+        fallback_map = {
+            'nginx': Path(f"/var/log/nginx/{log_type}.log"),
+            'apache': Path(f"/var/log/apache2/{log_type}.log"),
+            'openlitespeed': Path(f"/usr/local/lsws/logs/{log_type}.log"),
+        }
+        alt = fallback_map.get(eng, Path(f"/var/log/nginx/{log_type}.log"))
         if alt.exists():
             log_file = alt
         else:
@@ -949,3 +1246,450 @@ server {{
 }}
 """
     return config
+
+
+def _collect_server_names(domain: str, aliases: list = None) -> list[str]:
+    names = [domain, f"www.{domain}"]
+    for alias in (aliases or []):
+        alias = str(alias).strip().lower()
+        if alias and alias not in names:
+            names.append(alias)
+            if not alias.startswith('www.'):
+                names.append(f"www.{alias}")
+    return names
+
+
+def _generate_apache_config(
+    domain: str,
+    doc_root: str,
+    php_version: str,
+    framework: str,
+    username: str = '',
+    port: int = 3000,
+    ssl_enabled: bool = False,
+    ssl_cert: str = '',
+    ssl_key: str = '',
+    proxy_real_ip: bool = False,
+    aliases: list = None,
+    extra_rules: str = '',
+) -> str:
+    """Build Apache VirtualHost configuration with PHP-FPM proxy_fcgi, .htaccess support, and Node.js proxy."""
+    php_sock = get_user_php_socket(username, php_version)
+    sock_path = php_sock[5:] if php_sock.startswith('unix:') else php_sock
+    server_names = _collect_server_names(domain, aliases)
+    alias_line = " ".join(server_names[1:]) if len(server_names) > 1 else f"www.{domain}"
+    extra_block = f"\n{extra_rules.rstrip()}\n" if extra_rules and extra_rules.strip() else ""
+
+    real_ip_block = ""
+    if proxy_real_ip:
+        real_ip_block = """
+    <IfModule mod_remoteip.c>
+        RemoteIPHeader X-Forwarded-For
+        RemoteIPInternalProxy 127.0.0.1
+        RemoteIPTrustedProxy 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+    </IfModule>"""
+
+    if framework == 'nodejs':
+        backend_block = f"""
+    ProxyPreserveHost On
+    ProxyPass /.well-known/acme-challenge !
+    ProxyPass / http://127.0.0.1:{port}/
+    ProxyPassReverse / http://127.0.0.1:{port}/
+    <IfModule mod_rewrite.c>
+        RewriteEngine On
+        RewriteCond %{{HTTP:Upgrade}} =websocket [NC]
+        RewriteCond %{{HTTP:Connection}} upgrade [NC]
+        RewriteRule ^/(.*)$ ws://127.0.0.1:{port}/$1 [P,L]
+    </IfModule>"""
+    else:
+        backend_block = f"""
+    <FilesMatch "\\.php$">
+        SetHandler "proxy:unix:{sock_path}|fcgi://localhost/"
+    </FilesMatch>"""
+
+    def _vhost_body(ssl_directives: str = "") -> str:
+        return f"""    ServerName {domain}
+    ServerAlias {alias_line}
+    DocumentRoot {doc_root}
+    DirectoryIndex index.php index.html index.htm
+{ssl_directives}
+    CustomLog /var/log/w3panel/{domain}_access.log combined
+    ErrorLog /var/log/w3panel/{domain}_error.log
+
+    <Directory {doc_root}>
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    <IfModule mod_headers.c>
+        Header always set X-Frame-Options "SAMEORIGIN"
+        Header always set X-Content-Type-Options "nosniff"
+        Header always set X-XSS-Protection "1; mode=block"
+        Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    </IfModule>
+{real_ip_block}
+    <FilesMatch "^(\\.(git|env|user\\.ini|htaccess|htpasswd)|composer\\.(json|lock)|auth\\.json|package(-lock)?\\.json)$">
+        Require all denied
+    </FilesMatch>
+{extra_block}{backend_block}"""
+
+    blocks = [
+        f"""# W3Panel Apache VirtualHost Configuration for {domain}
+# Tenant: {username or 'system'} | Mode: {framework} | Reverse Proxy Real-IP: {'Enabled' if proxy_real_ip else 'Disabled (Direct)'}
+<VirtualHost *:80>
+{_vhost_body()}
+</VirtualHost>"""
+    ]
+
+    if ssl_enabled and ssl_cert and ssl_key:
+        ssl_directives = f"""    SSLEngine on
+    SSLCertificateFile {ssl_cert}
+    SSLCertificateKeyFile {ssl_key}
+    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1"""
+        blocks.append(f"""<VirtualHost *:443>
+{_vhost_body(ssl_directives)}
+</VirtualHost>""")
+
+    return "\n\n".join(blocks) + "\n"
+
+
+def _ols_vhost_name(domain: str) -> str:
+    return re.sub(r'[^A-Za-z0-9._-]', '_', (domain or '').strip()) or 'default'
+
+
+def _generate_openlitespeed_vhost_config(
+    domain: str,
+    doc_root: str,
+    php_version: str,
+    framework: str,
+    username: str = '',
+    port: int = 3000,
+    ssl_enabled: bool = False,
+    ssl_cert: str = '',
+    ssl_key: str = '',
+    aliases: list = None,
+    extra_rules: str = '',
+) -> str:
+    """Build OpenLiteSpeed vhconf.conf with PHP-FPM FastCGI or Node.js proxy + .htaccess rewrite support."""
+    php_sock = get_user_php_socket(username, php_version)
+    sock_path = php_sock[5:] if php_sock.startswith('unix:') else php_sock
+    ols_uds = f"uds://{sock_path.lstrip('/')}"
+    slug = _ols_vhost_name(domain)
+    extra_block = f"\n{extra_rules.rstrip()}\n" if extra_rules and extra_rules.strip() else ""
+
+    if framework == 'nodejs':
+        handler_block = f"""extprocessor w3p_node_{slug} {{
+  type                    proxy
+  address                 http://127.0.0.1:{port}
+  maxConns                100
+  pcKeepAliveTimeout      60
+  initTimeout             60
+  retryTimeout            0
+  respBuffer              0
+}}
+
+context / {{
+  type                    proxy
+  handler                 w3p_node_{slug}
+  addDefaultCharset       off
+}}
+
+websocketProxy {{
+  uri                     /
+  address                 127.0.0.1:{port}
+}}"""
+    else:
+        proc_name = f"w3p_php_{slug}"
+        framework_rules = ""
+        if framework in ('wordpress', 'laravel'):
+            framework_rules = """
+  rewriteCond             %{REQUEST_FILENAME} !-f
+  rewriteCond             %{REQUEST_FILENAME} !-d
+  rewriteRule             ^/(.*)$ /index.php/$1 [L]"""
+        handler_block = f"""extprocessor {proc_name} {{
+  type                    fcgi
+  address                 {ols_uds}
+  maxConns                35
+  initTimeout             60
+  retryTimeout            0
+  persistConn             1
+  pcKeepAliveTimeout      60
+  respBuffer              0
+  autoStart               0
+  memSoftLimit            2047M
+  memHardLimit            2047M
+  procSoftLimit           1400
+  procHardLimit           1500
+}}
+
+scripthandler {{
+  add                     fcgi:{proc_name} php
+}}
+
+rewrite {{
+  enable                  1
+  autoLoadHtaccess        1
+  rewriteRule             ^/(\\.(git|env|user\\.ini|htaccess|htpasswd)|composer\\.(json|lock)|auth\\.json|package(-lock)?\\.json)$ - [F,L]{framework_rules}
+}}"""
+
+    ssl_block = ""
+    if ssl_enabled and ssl_cert and ssl_key:
+        ssl_block = f"""
+vhssl {{
+  keyFile                 {ssl_key}
+  certFile                {ssl_cert}
+  certChain               1
+  sslProtocol             24
+}}"""
+
+    return f"""# W3Panel OpenLiteSpeed VirtualHost Configuration for {domain}
+# Tenant: {username or 'system'} | Mode: {framework}
+docRoot                   {doc_root}
+enableGzip                1
+
+index {{
+  useServer               0
+  indexFiles              index.php, index.html, index.htm
+}}
+
+errorlog /var/log/w3panel/{domain}_error.log {{
+  useServer               0
+  logLevel                ERROR
+  rollingSize             10M
+}}
+
+accessLog /var/log/w3panel/{domain}_access.log {{
+  useServer               0
+  rollingSize             10M
+  keepDays                30
+}}
+
+{handler_block}
+{extra_block}{ssl_block}
+"""
+
+
+def _upsert_ols_managed_block(tag: str, block_body: str) -> bool:
+    """Insert, replace, or remove a `# BEGIN <tag>` ... `# END <tag>` section in OLS httpd_config.conf."""
+    ols_conf_dir = _get_ols_conf_dir()
+    if not ols_conf_dir.exists() and not os.environ.get('W3PANEL_OLS_CONF_DIR'):
+        return False
+    httpd_conf = ols_conf_dir / 'httpd_config.conf'
+    existing = httpd_conf.read_text(encoding='utf-8', errors='ignore') if httpd_conf.exists() else ''
+    begin_marker = f'# BEGIN {tag}'
+    end_marker = f'# END {tag}'
+    pattern = re.compile(rf"\n?{re.escape(begin_marker)}.*?{re.escape(end_marker)}\n?", flags=re.DOTALL)
+    cleaned = pattern.sub('\n', existing).rstrip()
+    if block_body.strip():
+        managed_block = f"\n\n{begin_marker}\n{block_body.strip()}\n{end_marker}\n"
+    else:
+        managed_block = "\n"
+    return _write_privileged_file(httpd_conf, (cleaned + managed_block).lstrip('\n'))
+
+
+def _sync_openlitespeed_httpd_config(
+    domain: str = '',
+    doc_root: str = '',
+    aliases: list = None,
+    ssl_cert: str = '',
+    ssl_key: str = '',
+    remove_domain: str = '',
+) -> None:
+    """Update W3Panel-managed listeners and virtualHost entries in OpenLiteSpeed httpd_config.conf."""
+    import json
+
+    ols_conf_dir = _get_ols_conf_dir()
+    if not ols_conf_dir.exists() and not os.environ.get('W3PANEL_OLS_CONF_DIR'):
+        return
+
+    index_file = ols_conf_dir / 'w3panel_vhosts.json'
+    try:
+        vhosts_map = json.loads(index_file.read_text(encoding='utf-8')) if index_file.exists() else {}
+        if not isinstance(vhosts_map, dict):
+            vhosts_map = {}
+    except Exception:
+        vhosts_map = {}
+
+    if remove_domain:
+        vhosts_map.pop(remove_domain, None)
+
+    if domain:
+        vhosts_map[domain] = {
+            'vh_name': _ols_vhost_name(domain),
+            'doc_root': doc_root,
+            'domains': _collect_server_names(domain, aliases),
+            'ssl_cert': ssl_cert,
+            'ssl_key': ssl_key,
+        }
+
+    _write_privileged_file(index_file, json.dumps(vhosts_map, indent=2) + '\n')
+
+    default_vhosts_dir = Path('/usr/local/lsws/conf/vhosts')
+    active_vhosts_dir = _get_ols_vhosts_dir()
+
+    vh_blocks = []
+    http_maps = []
+    https_maps = []
+    fallback_cert = ''
+    fallback_key = ''
+
+    for d_key, entry in sorted(vhosts_map.items()):
+        vh_name = entry.get('vh_name') or _ols_vhost_name(d_key)
+        vh_root = str(Path(entry.get('doc_root') or f'/var/www/{d_key}').parent)
+        if active_vhosts_dir == default_vhosts_dir:
+            conf_ref = f"conf/vhosts/{vh_name}/vhconf.conf"
+        else:
+            conf_ref = str(active_vhosts_dir / vh_name / 'vhconf.conf')
+        domains_csv = ", ".join(entry.get('domains') or [d_key, f"www.{d_key}"])
+
+        vh_blocks.append(
+            f"virtualHost {vh_name} {{\n"
+            f"  vhRoot                  {vh_root}\n"
+            f"  configFile              {conf_ref}\n"
+            f"  allowSymbolLink         1\n"
+            f"  enableScript            1\n"
+            f"  restrained              0\n"
+            f"}}"
+        )
+        http_maps.append(f"  map                     {vh_name} {domains_csv}")
+        if entry.get('ssl_cert') and entry.get('ssl_key'):
+            https_maps.append(f"  map                     {vh_name} {domains_csv}")
+            if not fallback_cert:
+                fallback_cert = entry['ssl_cert']
+                fallback_key = entry['ssl_key']
+
+    if not fallback_cert:
+        ssl_dir = Path(os.environ.get('W3PANEL_SSL_DIR', '/etc/w3panel/ssl'))
+        if (ssl_dir / 'panel.crt').exists() and (ssl_dir / 'panel.key').exists():
+            fallback_cert = str(ssl_dir / 'panel.crt')
+            fallback_key = str(ssl_dir / 'panel.key')
+
+    managed_parts = []
+    if vh_blocks:
+        managed_parts.extend(vh_blocks)
+        managed_parts.append(
+            "listener W3HTTP {\n"
+            "  address                 *:80\n"
+            "  secure                  0\n"
+            + "\n".join(http_maps) + "\n"
+            "}"
+        )
+        if fallback_cert and fallback_key:
+            maps_for_https = https_maps if https_maps else http_maps
+            managed_parts.append(
+                "listener W3HTTPS {\n"
+                "  address                 *:443\n"
+                "  secure                  1\n"
+                f"  keyFile                 {fallback_key}\n"
+                f"  certFile                {fallback_cert}\n"
+                + "\n".join(maps_for_https) + "\n"
+                "}"
+            )
+
+    _upsert_ols_managed_block('W3PANEL MANAGED', "\n\n".join(managed_parts))
+
+
+def ensure_webserver_configured(engine: str) -> dict:
+    """Ensure required modules, permissions, and base config for the target web server."""
+    eng = normalize_webserver_choice(engine)
+    prefix = [] if os.geteuid() == 0 else (['sudo', '-n'] if _has_sudo() else None)
+    if eng == 'apache':
+        if prefix is not None:
+            subprocess.run(
+                prefix + ['a2enmod', 'rewrite', 'ssl', 'headers', 'proxy', 'proxy_fcgi', 'proxy_http', 'proxy_wstunnel', 'remoteip'],
+                capture_output=True,
+                timeout=15,
+            )
+            subprocess.run(prefix + ['a2dissite', '000-default'], capture_output=True, timeout=10)
+        return {'success': True, 'webserver': 'apache'}
+
+    if eng == 'openlitespeed':
+        if prefix is not None:
+            subprocess.run(prefix + ['usermod', '-aG', 'www-data', 'nobody'], capture_output=True, timeout=5)
+        _sync_openlitespeed_httpd_config()
+        return {'success': True, 'webserver': 'openlitespeed'}
+
+    return {'success': True, 'webserver': 'nginx'}
+
+
+def switch_webserver(target_engine: str, websites=None) -> dict:
+    """
+    Switch the active web server cleanly between 'nginx', 'apache', and 'openlitespeed':
+    1. Stop/disable inactive web servers so ports 80/443 are free
+    2. Persist SystemSetting('webserver_choice', target_engine)
+    3. Configure target web server and regenerate all website + tool vhosts
+    4. Start & enable the target web server
+    """
+    from packages.core.models import SystemSetting
+
+    target = normalize_webserver_choice(target_engine)
+    if target not in SUPPORTED_WEBSERVERS:
+        return {'success': False, 'error': f'Unsupported web server: {target_engine}'}
+
+    unit_map = {
+        'nginx': 'nginx',
+        'apache': 'apache2',
+        'openlitespeed': 'lsws',
+    }
+    prefix = [] if os.geteuid() == 0 else (['sudo', '-n'] if _has_sudo() else None)
+
+    for eng, unit in unit_map.items():
+        if eng != target and prefix is not None:
+            subprocess.run(prefix + ['systemctl', 'disable', '--now', unit], capture_output=True, timeout=15)
+
+    SystemSetting.set('webserver_choice', target)
+    ensure_webserver_configured(target)
+
+    if websites is None:
+        from packages.core.models import Website
+        websites = Website.objects.filter(is_active=True).select_related('owner')
+
+    for site in websites:
+        create_vhost(site, webserver=target)
+
+    try:
+        from services.database import configure_db_admin_webserver
+        configure_db_admin_webserver()
+    except Exception:
+        pass
+    try:
+        from services.mail import configure_webmail_webserver
+        configure_webmail_webserver()
+    except Exception:
+        pass
+
+    if prefix is not None:
+        subprocess.run(prefix + ['systemctl', 'enable', '--now', unit_map[target]], capture_output=True, timeout=15)
+        reload_webserver(target)
+
+    return {'success': True, 'webserver': target}
+
+
+WEBSERVER_UI_META = {
+    'nginx': {
+        'id': 'nginx',
+        'label': 'Nginx',
+        'syntax_cmd': 'nginx -t',
+        'block_type': 'Nginx Server Block',
+    },
+    'apache': {
+        'id': 'apache',
+        'label': 'Apache HTTP',
+        'syntax_cmd': 'apache2ctl -t',
+        'block_type': 'Apache VirtualHost',
+    },
+    'openlitespeed': {
+        'id': 'openlitespeed',
+        'label': 'OpenLiteSpeed',
+        'syntax_cmd': 'openlitespeed -t',
+        'block_type': 'OpenLiteSpeed vhconf',
+    },
+}
+
+
+def get_webserver_ui_meta(webserver: str = '') -> dict:
+    """Return display label, syntax check command, and block name for the active web server."""
+    eng = normalize_webserver_choice(webserver) if webserver else get_active_webserver()
+    return dict(WEBSERVER_UI_META.get(eng, WEBSERVER_UI_META['nginx']))
+

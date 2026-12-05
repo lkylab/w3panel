@@ -84,7 +84,7 @@
                         <div>
                             <label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Internal Port</label>
                             <input type="number" name="port" value="{{ site.port|default:3000 }}" required class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-800 outline-none focus:border-blue-600">
-                            <span class="text-[11px] text-slate-400">Nginx proxies incoming traffic to this port</span>
+                            <span class="text-[11px] text-slate-400">{{ webserver_meta.label|default:"Web server" }} proxies incoming traffic to this port</span>
                         </div>
                         <div>
                             <label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Application Entrypoint</label>

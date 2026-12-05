@@ -46,10 +46,16 @@ def _user_sidebar_context(request, active_page=''):
         {'label': 'Terminal', 'url': '/terminal/', 'icon': 'ti ti-terminal-2', 'active': 'terminal'},
         {'label': 'Account Settings', 'url': '/profile/', 'icon': 'ti ti-user-cog', 'active': 'profile'},
     ])
+    from services.webserver import get_active_webserver, get_webserver_ui_meta, is_webserver_installed
+    active_ws = get_active_webserver()
+    webserver_meta = get_webserver_ui_meta(active_ws)
     return {
         'active_page': active_page,
         'unread_notifications_count': unread_count,
         'sidebar_user_items': items,
+        'active_webserver': active_ws,
+        'webserver_meta': webserver_meta,
+        'is_webserver_ready': is_webserver_installed(active_ws),
     }
 
 
@@ -210,11 +216,11 @@ def user_websites(request):
             s.alias_target_domain = canonical_by_root[s.doc_root]
         s.filemanager_path = _get_filemanager_path(user, s.doc_root, s.domain)
 
-    is_nginx_installed = bool(shutil.which('nginx'))
+    sidebar_ctx = _user_sidebar_context(request, 'websites')
     return render(request, 'user/websites.html', {
-        **_user_sidebar_context(request, 'websites'),
+        **sidebar_ctx,
         'websites': websites,
-        'is_nginx_installed': is_nginx_installed,
+        'is_nginx_installed': sidebar_ctx['is_webserver_ready'],
     })
 
 
@@ -224,7 +230,8 @@ _SUPPORTED_PHP_VERSIONS = {'7.4', '8.0', '8.1', '8.2', '8.3', '8.4'}
 
 def user_website_create(request):
     """User website create, supporting dedicated doc root or sharing another owned domain's doc root."""
-    is_nginx_installed = bool(shutil.which('nginx'))
+    sidebar_ctx = _user_sidebar_context(request, 'websites')
+    is_nginx_installed = sidebar_ctx['is_webserver_ready']
     default_php = SystemSetting.get('default_php', '8.3') or '8.3'
     if default_php not in _SUPPORTED_PHP_VERSIONS:
         default_php = '8.3'
@@ -339,7 +346,8 @@ def user_website_delete(request, website_id):
 def user_website_manage(request, website_id):
     """User website detail management page: Node.js process supervisor, atomic releases, and PHP config."""
     site = get_object_or_404(Website, id=website_id, owner=request.panel_user)
-    is_nginx_installed = bool(shutil.which('nginx'))
+    sidebar_ctx = _user_sidebar_context(request, 'websites')
+    is_nginx_installed = sidebar_ctx['is_webserver_ready']
 
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -445,18 +453,61 @@ def user_website_rollback_release(request, website_id):
 
 
 def _validate_tenant_vhost(user, site, content: str) -> str | None:
-    """Ensure tenant-edited Nginx vhost stays scoped to their own domain, paths, and PHP socket."""
+    """Ensure tenant-edited VirtualHost config stays scoped to their own domain, paths, and PHP socket."""
     username = user.username
     allowed_roots = {f'/home/{username}', str(Path(site.doc_root).resolve())}
-    from services.webserver.manager import _get_users_base_dir
+    from services.webserver.manager import _get_users_base_dir, get_active_webserver
     allowed_roots.add(str((_get_users_base_dir() / username).resolve()))
+
+    def _is_in_home(path_str: str) -> bool:
+        target = os.path.normpath(path_str.strip('\'"'))
+        return any(target == r or target.startswith(r + '/') for r in allowed_roots)
+
+    def _is_valid_host(host: str) -> bool:
+        return bool(host) and host not in ('*', '_') and (host == site.domain or host.endswith(f'.{site.domain}'))
+
+    eng = get_active_webserver()
+
+    if eng == 'apache':
+        if re.search(r'^\s*(LoadModule|SuexecUserGroup|AssignUserID)\b', content, re.IGNORECASE | re.MULTILINE):
+            return 'Restricted Apache directive is not allowed.'
+        for m in re.finditer(r'^\s*DocumentRoot\s+("[^"]+"|\S+)', content, re.IGNORECASE | re.MULTILINE):
+            if not _is_in_home(m.group(1)):
+                return f'Path "{m.group(1)}" must remain inside your account home directory.'
+        for m in re.finditer(r'^\s*Alias\s+\S+\s+("[^"]+"|\S+)', content, re.IGNORECASE | re.MULTILINE):
+            if not _is_in_home(m.group(1)):
+                return f'Alias path "{m.group(1)}" must remain inside your account home directory.'
+        for m in re.finditer(r'^\s*Include(?:Optional)?\s+("[^"]+"|\S+)', content, re.IGNORECASE | re.MULTILINE):
+            inc = os.path.normpath(m.group(1).strip('\'"'))
+            if not (inc.startswith('/etc/apache2/') or _is_in_home(inc)):
+                return f'Include path "{m.group(1)}" is not permitted.'
+        for m in re.finditer(r'unix:([^|\s"\']+)', content, re.IGNORECASE):
+            sock = m.group(1)
+            if f'-{username}.sock' not in sock and sock != f'/run/php/php{site.php_version}-fpm.sock':
+                return 'Cannot reference another account PHP-FPM socket.'
+        for m in re.finditer(r'^\s*(?:ServerName|ServerAlias)\s+(.+)$', content, re.IGNORECASE | re.MULTILINE):
+            for sn in m.group(1).split():
+                if not _is_valid_host(sn.strip()):
+                    return f'Invalid hostname "{sn}" for domain {site.domain}.'
+        return None
+
+    if eng == 'openlitespeed':
+        for m in re.finditer(r'^\s*docRoot\s+(\S+)', content, re.IGNORECASE | re.MULTILINE):
+            doc_val = m.group(1).strip('\'"')
+            if '$VH_ROOT' not in doc_val and not _is_in_home(doc_val):
+                return f'Path "{doc_val}" must remain inside your account home directory.'
+        for m in re.finditer(r'uds://([^\s;]+)', content, re.IGNORECASE):
+            sock = '/' + m.group(1).lstrip('/')
+            if f'-{username}.sock' not in sock and sock != f'/run/php/php{site.php_version}-fpm.sock':
+                return 'Cannot reference another account PHP-FPM socket.'
+        return None
 
     if re.search(r'\b(lua_[a-z0-9_]*|content_by_lua[a-z0-9_]*|access_by_lua[a-z0-9_]*|perl_[a-z0-9_]*|passenger_[a-z0-9_]*|load_module)\b', content, re.IGNORECASE):
         return 'Restricted Nginx module directive is not allowed.'
 
     for m in re.finditer(r'(?:^|[\s;{])(?:root|alias)\s+([^;\s]+)\s*;', content):
-        target = os.path.normpath(m.group(1).strip('\'"'))
-        if not any(target == r or target.startswith(r + '/') for r in allowed_roots):
+        if not _is_in_home(m.group(1)):
+            target = os.path.normpath(m.group(1).strip('\'"'))
             return f'Path "{target}" must remain inside your account home directory.'
 
     for m in re.finditer(r'(?:^|[\s;{])include\s+([^;\s]+)\s*;', content):
@@ -467,8 +518,7 @@ def _validate_tenant_vhost(user, site, content: str) -> str | None:
             or norm_inc.startswith('/etc/nginx/snippets/')
             or norm_inc.startswith('snippets/')
         )
-        in_home = any(norm_inc == r or norm_inc.startswith(r + '/') for r in allowed_roots)
-        if not safe_nginx_inc and not in_home:
+        if not safe_nginx_inc and not _is_in_home(inc):
             return f'Include path "{inc}" is not permitted.'
 
     for m in re.finditer(r'(?:^|[\s;{])fastcgi_pass\s+([^;\s]+)\s*;', content):
@@ -477,18 +527,17 @@ def _validate_tenant_vhost(user, site, content: str) -> str | None:
             return 'Cannot reference another account PHP-FPM socket.'
 
     for m in re.finditer(r'(?:^|[\s;{])server_name\s+([^;]+);', content):
-        names = m.group(1).split()
-        for sn in names:
-            if sn in ('*', '_') or (sn != site.domain and not sn.endswith(f'.{site.domain}')):
+        for sn in m.group(1).split():
+            if not _is_valid_host(sn):
                 return f'Invalid server_name "{sn}" for domain {site.domain}.'
 
     return None
 
 
 def user_website_vhost(request, website_id):
-    """VirtualHost (Nginx configuration) editor with safety check and rollback."""
+    """VirtualHost configuration editor with safety check and rollback."""
     site = get_object_or_404(Website, id=website_id, owner=request.panel_user)
-    from services.webserver import get_vhost_content, save_custom_vhost, reset_vhost_to_default
+    from services.webserver import get_vhost_content, get_vhost_path, save_custom_vhost, reset_vhost_to_default
 
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -509,12 +558,15 @@ def user_website_vhost(request, website_id):
             messages.success(request, f'VirtualHost configuration for {site.domain} reset to default template.')
             return redirect('user_website_vhost', website_id=site.id)
 
+    sidebar_ctx = _user_sidebar_context(request, 'websites')
     vhost_content = get_vhost_content(site)
+    vhost_path = str(get_vhost_path(site.domain, sidebar_ctx['active_webserver']))
     return render(request, 'user/website_vhost.html', {
-        **_user_sidebar_context(request, 'websites'),
+        **sidebar_ctx,
         'site': site,
         'vhost_content': vhost_content,
-        'is_nginx_installed': bool(shutil.which('nginx')),
+        'vhost_path': vhost_path,
+        'is_nginx_installed': sidebar_ctx['is_webserver_ready'],
     })
 
 
