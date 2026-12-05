@@ -679,7 +679,8 @@ def configure_db_admin_webserver() -> dict:
     nginx_content = "\n\n".join(nginx_body) + "\n"
 
     if sites_avail.exists() or os.environ.get('W3PANEL_NGINX_SITES_DIR'):
-        prev_content = nginx_conf.read_text(errors='ignore') if nginx_conf.exists() else None
+        from services.webserver.manager import _read_privileged_file
+        prev_content = _read_privileged_file(nginx_conf) or None if nginx_conf.exists() else None
         _write_privileged_file(nginx_conf, nginx_content)
         try:
             sites_enabled.mkdir(parents=True, exist_ok=True)
@@ -825,7 +826,13 @@ def configure_db_admin_webserver() -> dict:
 
 def ensure_db_admin_webserver_configured() -> dict:
     """Auto-configure Nginx/Apache/OpenLiteSpeed DB tool routes if an installed DB+tool is not yet wired."""
-    from services.webserver.manager import get_active_webserver, is_webserver_installed
+    from services.webserver.manager import (
+        _get_ols_conf_dir,
+        _path_exists_privileged,
+        _read_privileged_file,
+        get_active_webserver,
+        is_webserver_installed,
+    )
 
     status = get_db_admin_tools_status()
     if not status['phpmyadmin_available'] and not status['pgadmin4_available']:
@@ -834,22 +841,17 @@ def ensure_db_admin_webserver_configured() -> dict:
     active_ws = get_active_webserver()
     if active_ws == 'apache':
         apache_conf = Path(os.environ.get('W3PANEL_APACHE_CONF_DIR', '/etc/apache2/conf-available')) / 'w3panel-dbtools.conf'
-        if apache_conf.exists() and '127.0.0.1:8090' in apache_conf.read_text(errors='ignore'):
+        if _path_exists_privileged(apache_conf) and '127.0.0.1:8090' in _read_privileged_file(apache_conf):
             return {'success': True, 'configured': True}
     elif active_ws == 'openlitespeed':
-        from services.webserver.manager import _get_ols_conf_dir
         httpd_conf = _get_ols_conf_dir() / 'httpd_config.conf'
-        if httpd_conf.exists() and 'W3DBTools' in httpd_conf.read_text(errors='ignore'):
+        if _path_exists_privileged(httpd_conf) and 'W3DBTools' in _read_privileged_file(httpd_conf):
             return {'success': True, 'configured': True}
     else:
         sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
         conf_link = sites_enabled / 'w3panel-dbtools.conf'
-        if conf_link.exists():
-            try:
-                if '127.0.0.1:8090' in conf_link.read_text(errors='ignore'):
-                    return {'success': True, 'configured': True}
-            except Exception:
-                return {'success': True, 'configured': True}
+        if _path_exists_privileged(conf_link) and '127.0.0.1:8090' in _read_privileged_file(conf_link):
+            return {'success': True, 'configured': True}
 
     if not any(is_webserver_installed(w) for w in ('nginx', 'apache', 'openlitespeed')) and not (
         os.environ.get('W3PANEL_NGINX_SITES_DIR') or os.environ.get('W3PANEL_APACHE_CONF_DIR') or os.environ.get('W3PANEL_OLS_CONF_DIR')

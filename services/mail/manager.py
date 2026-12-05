@@ -1584,7 +1584,7 @@ def configure_webmail_webserver() -> dict:
 }}
 """
     if sites_avail.exists() or os.environ.get('W3PANEL_NGINX_SITES_DIR'):
-        prev = nginx_conf.read_text(errors='ignore') if nginx_conf.exists() else None
+        prev = _read_text_privileged(nginx_conf) or None if nginx_conf.exists() else None
         _write_privileged(nginx_conf, conf_body)
         try:
             sites_enabled.mkdir(parents=True, exist_ok=True)
@@ -1711,21 +1711,17 @@ def ensure_webmail_webserver_configured() -> dict:
     active_ws = get_active_webserver()
     if active_ws == 'apache':
         apache_conf = Path(os.environ.get('W3PANEL_APACHE_CONF_DIR', '/etc/apache2/conf-available')) / 'w3panel-webmail.conf'
-        if apache_conf.exists() and '127.0.0.1:8091' in apache_conf.read_text(errors='ignore'):
+        if _path_exists_privileged(apache_conf) and '127.0.0.1:8091' in _read_text_privileged(apache_conf):
             return {'success': True, 'configured': True}
     elif active_ws == 'openlitespeed':
         httpd_conf = _get_ols_conf_dir() / 'httpd_config.conf'
-        if httpd_conf.exists() and 'W3Webmail' in httpd_conf.read_text(errors='ignore'):
+        if _path_exists_privileged(httpd_conf) and 'W3Webmail' in _read_text_privileged(httpd_conf):
             return {'success': True, 'configured': True}
     else:
         sites_enabled = Path(os.environ.get('W3PANEL_NGINX_ENABLED_DIR', '/etc/nginx/sites-enabled'))
         conf_link = sites_enabled / 'w3panel-webmail.conf'
-        if conf_link.exists():
-            try:
-                if '127.0.0.1:8091' in conf_link.read_text(errors='ignore'):
-                    return {'success': True, 'configured': True}
-            except Exception:
-                return {'success': True, 'configured': True}
+        if _path_exists_privileged(conf_link) and '127.0.0.1:8091' in _read_text_privileged(conf_link):
+            return {'success': True, 'configured': True}
     if not any(is_webserver_installed(w) for w in ('nginx', 'apache', 'openlitespeed')) and not (
         os.environ.get('W3PANEL_NGINX_SITES_DIR') or os.environ.get('W3PANEL_APACHE_CONF_DIR') or os.environ.get('W3PANEL_OLS_CONF_DIR')
     ):

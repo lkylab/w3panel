@@ -253,6 +253,32 @@ class DbAndWebmailRoutingTests(IsolatedWebserverEnvMixin, TestCase):
             self.assertIn('W3PANEL DBTOOLS', httpd_conf)
             self.assertIn('127.0.0.1:8090', httpd_conf)
 
+    @patch('services.database.manager.is_phpmyadmin_installed', return_value=True)
+    @patch('services.database.manager.is_mariadb_installed', return_value=True)
+    @patch('services.database.manager.is_postgresql_installed', return_value=False)
+    def test_ensure_db_admin_webserver_configured_survives_unreadable_ols_httpd_config(self, mock_pg, mock_pma, mock_maria):
+        from services.database.manager import ensure_db_admin_webserver_configured
+
+        httpd_path = Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf'
+        httpd_path.write_text('serverName restricted-host\n')
+        orig_read_text = Path.read_text
+
+        def guarded_read(p, *args, **kwargs):
+            if p.name == 'httpd_config.conf':
+                raise PermissionError(13, 'Permission denied', str(p))
+            return orig_read_text(p, *args, **kwargs)
+
+        sudo_output = '# BEGIN W3PANEL DBTOOLS\nlistener W3DBTools {}\n# END W3PANEL DBTOOLS\n'
+        SystemSetting.set('webserver_choice', 'openlitespeed')
+        with patch.object(Path, 'read_text', guarded_read), \
+             patch('services.webserver.manager._has_sudo', return_value=True), \
+             patch('services.webserver.manager.os.geteuid', return_value=1000), \
+             patch('services.webserver.manager.subprocess.run',
+                   return_value=MagicMock(returncode=0, stdout=sudo_output, stderr='')):
+            res = ensure_db_admin_webserver_configured()
+        self.assertTrue(res['success'])
+        self.assertTrue(res['configured'])
+
     @patch('services.webserver.manager.reload_webserver', return_value=True)
     @patch('services.webserver.manager._test_webserver_config', return_value=(True, ''))
     @patch('services.mail.manager.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr=''))
@@ -288,6 +314,29 @@ class DbAndWebmailRoutingTests(IsolatedWebserverEnvMixin, TestCase):
             httpd_conf = (Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf').read_text()
             self.assertIn('W3PANEL WEBMAIL', httpd_conf)
             self.assertIn('127.0.0.1:8091', httpd_conf)
+
+    @patch('services.mail.manager.is_snappymail_installed', return_value=True)
+    def test_ensure_webmail_webserver_configured_survives_unreadable_ols_httpd_config(self, mock_snappy):
+        from services.mail.manager import ensure_webmail_webserver_configured
+
+        httpd_path = Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf'
+        httpd_path.write_text('serverName restricted-host\n')
+        orig_read_text = Path.read_text
+
+        def guarded_read(p, *args, **kwargs):
+            if p.name == 'httpd_config.conf':
+                raise PermissionError(13, 'Permission denied', str(p))
+            return orig_read_text(p, *args, **kwargs)
+
+        sudo_output = '# BEGIN W3PANEL WEBMAIL\nlistener W3Webmail {}\n# END W3PANEL WEBMAIL\n'
+        SystemSetting.set('webserver_choice', 'openlitespeed')
+        with patch.object(Path, 'read_text', guarded_read), \
+             patch('services.mail.manager._has_sudo', return_value=True), \
+             patch('services.mail.manager.subprocess.run',
+                   return_value=MagicMock(returncode=0, stdout=sudo_output, stderr='')):
+            res = ensure_webmail_webserver_configured()
+        self.assertTrue(res['success'])
+        self.assertTrue(res['configured'])
 
 
 class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
