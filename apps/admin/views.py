@@ -44,6 +44,7 @@ def _sidebar_context(active_page=''):
     """Build sidebar navigation data matching OpenPanel reference."""
     unread_count = Notification.objects.filter(is_read=False).count()
     from services.database import get_db_admin_tools_status
+    from services.mail import is_mail_stack_installed
     db_tools = get_db_admin_tools_status()
     sidebar_services = [
         {'label': 'Service Manager', 'url': '/services/', 'active': 'services'},
@@ -59,6 +60,7 @@ def _sidebar_context(active_page=''):
     return {
         'active_page': active_page,
         'unread_notifications_count': unread_count,
+        'is_mail_installed': is_mail_stack_installed(),
         'sidebar_accounts': [
             {'label': 'List Accounts', 'url': '/users/', 'active': 'users'},
             {'label': 'Create a New Account', 'url': '/users/create/', 'active': 'user_create'},

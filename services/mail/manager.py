@@ -1436,6 +1436,15 @@ def is_snappymail_installed() -> bool:
     return Path('/var/lib/w3panel/webmail/index.php').exists() or Path('/tmp/w3panel/webmail/index.php').exists()
 
 
+def is_mail_stack_installed() -> bool:
+    """Return True when Postfix, Dovecot or SnappyMail is present on this host."""
+    search_path = f"{os.environ.get('PATH', '')}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    for binary in ('postfix', 'dovecot'):
+        if shutil.which(binary) or shutil.which(binary, path=search_path):
+            return True
+    return is_snappymail_installed()
+
+
 def _get_webmail_signon_secret() -> str:
     try:
         from packages.core.models import SystemSetting

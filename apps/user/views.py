@@ -35,10 +35,14 @@ def _user_sidebar_context(request, active_page=''):
         items.append({'label': 'phpMyAdmin', 'url': '/databases/launch/phpmyadmin/', 'icon': 'ti ti-table', 'active': 'phpmyadmin', 'external': True})
     if db_tools['pgadmin4_available']:
         items.append({'label': 'pgAdmin 4', 'url': '/databases/launch/pgadmin4/', 'icon': 'ti ti-brand-databricks', 'active': 'pgadmin4', 'external': True})
+    from services.mail import is_mail_stack_installed
+    items.append({'label': 'File Manager', 'url': '/filemanager/', 'icon': 'ti ti-folder', 'active': 'files', 'external': True})
+    if is_mail_stack_installed():
+        items.extend([
+            {'label': 'Email Accounts', 'url': '/emails/', 'icon': 'ti ti-mail', 'active': 'emails'},
+            {'label': 'Webmail', 'url': '/webmail/', 'icon': 'ti ti-brand-chrome', 'active': 'webmail', 'external': True},
+        ])
     items.extend([
-        {'label': 'File Manager', 'url': '/filemanager/', 'icon': 'ti ti-folder', 'active': 'files', 'external': True},
-        {'label': 'Email Accounts', 'url': '/emails/', 'icon': 'ti ti-mail', 'active': 'emails'},
-        {'label': 'Webmail', 'url': '/webmail/', 'icon': 'ti ti-brand-chrome', 'active': 'webmail', 'external': True},
         {'label': 'SSL / TLS', 'url': '/ssl/', 'icon': 'ti ti-lock', 'active': 'ssl'},
         {'label': 'PHP Version', 'url': '/php/', 'icon': 'ti ti-brand-php', 'active': 'php'},
         {'label': 'Zone Editor', 'url': '/dns/', 'icon': 'ti ti-dns', 'active': 'dns'},

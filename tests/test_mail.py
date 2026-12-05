@@ -135,6 +135,36 @@ class MailStackTests(TestCase):
         return c, {'SERVER_PORT': port}
 
     # -----------------------------------------------------------------------
+    # 0. Sidebar visibility follows installed mail stack
+    # -----------------------------------------------------------------------
+
+    def test_admin_sidebar_hides_email_section_without_mail_stack(self):
+        c_adm, adm_extra = self._login_admin()
+        with patch('shutil.which', return_value=None), patch('services.mail.manager.is_snappymail_installed', return_value=False):
+            resp = c_adm.get('/dashboard/', **adm_extra)
+        self.assertNotContains(resp, 'data-section-id="email"')
+
+    def test_admin_sidebar_shows_email_section_with_mail_stack(self):
+        c_adm, adm_extra = self._login_admin()
+        with patch('shutil.which', side_effect=lambda name, path=None: '/usr/sbin/postfix' if name == 'postfix' else None), patch('services.mail.manager.is_snappymail_installed', return_value=False):
+            resp = c_adm.get('/dashboard/', **adm_extra)
+        self.assertContains(resp, 'data-section-id="email"')
+
+    def test_user_sidebar_hides_email_links_without_mail_stack(self):
+        c_usr, usr_extra = self._login_user()
+        with patch('shutil.which', return_value=None), patch('services.mail.manager.is_snappymail_installed', return_value=False):
+            resp = c_usr.get('/', **usr_extra)
+        self.assertNotContains(resp, 'ti ti-mail text-base')
+        self.assertNotContains(resp, 'ti ti-brand-chrome text-base')
+
+    def test_user_sidebar_shows_email_links_with_mail_stack(self):
+        c_usr, usr_extra = self._login_user()
+        with patch('shutil.which', side_effect=lambda name, path=None: '/usr/sbin/postfix' if name == 'postfix' else None), patch('services.mail.manager.is_snappymail_installed', return_value=False):
+            resp = c_usr.get('/', **usr_extra)
+        self.assertContains(resp, 'ti ti-mail text-base')
+        self.assertContains(resp, 'ti ti-brand-chrome text-base')
+
+    # -----------------------------------------------------------------------
     # 1. Mail Service Manager, Quotas, Catch-All, Sieve, OpenDKIM & Delivery Log
     # -----------------------------------------------------------------------
 
