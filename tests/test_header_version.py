@@ -102,3 +102,25 @@ class AdminHeaderTests(TestCase):
             self.assertEqual(resp.status_code, 200)
             header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
             self.assertIn('W3Panel v2.5.1+cafe123', header_html)
+
+    def test_header_shows_compact_system_info_icons(self):
+        with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
+             patch('services.webserver.manager.get_active_webserver', return_value='apache'):
+            resp = self.client.get('/dashboard/', SERVER_PORT='2087')
+        header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
+        self.assertIn('title="Server Hostname:', header_html)
+        self.assertIn('title="Operating System:', header_html)
+        self.assertIn('title="Kernel Version:', header_html)
+        self.assertIn('title="Web Server Engine:', header_html)
+        self.assertIn('Apache HTTP', header_html)
+        self.assertNotIn('Gunicorn', header_html)
+        self.assertNotIn('Ports 80', header_html)
+
+    def test_header_shows_only_installed_database_icons(self):
+        with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
+             patch('services.database.is_mariadb_installed', return_value=False), \
+             patch('services.database.is_postgresql_installed', return_value=True):
+            resp = self.client.get('/dashboard/', SERVER_PORT='2087')
+        header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
+        self.assertNotIn('Installed Database: MariaDB', header_html)
+        self.assertIn('Installed Database: PostgreSQL', header_html)

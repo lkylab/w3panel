@@ -3919,7 +3919,7 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
 
     enable_mariadb = post_data.get('enable_mariadb') in ('1', 'true', 'on')
     enable_postgresql = post_data.get('enable_postgresql') in ('1', 'true', 'on')
-    tune_mariadb = post_data.get('tune_mariadb') in ('1', 'true', 'on')
+    tune_mariadb = enable_mariadb and (post_data.get('tune_mariadb') in ('1', 'true', 'on'))
     enable_phpmyadmin = enable_mariadb and (post_data.get('enable_phpmyadmin') in ('1', 'true', 'on'))
     enable_pgadmin4 = enable_postgresql and (post_data.get('enable_pgadmin4') in ('1', 'true', 'on'))
     enable_mail = post_data.get('enable_mail') in ('1', 'true', 'on')

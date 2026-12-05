@@ -64,9 +64,7 @@ class AuthAndRoleTests(TestCase):
         self.assertNotContains(wiz_resp, 'href="/users/"')
         self.assertNotContains(wiz_resp, 'href="/dashboard"')
         wiz_html = wiz_resp.content.decode('utf-8')
-        aside_html = wiz_html.split('<aside', 1)[1].split('</aside>', 1)[0]
-        self.assertNotIn('Initial Setup Wizard', aside_html)
-        self.assertNotIn('/logout/', aside_html)
+        self.assertNotIn('<aside', wiz_html)
 
         # Failed SSE provisioning keeps wizard mandatory
         with patch('apps.admin.views.subprocess.run') as mock_run, \

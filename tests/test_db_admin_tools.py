@@ -334,6 +334,26 @@ class DbAdminToolsIntegrationTests(TestCase):
         self.assertTrue(opts_on['enable_phpmyadmin'])
         self.assertTrue(opts_on['enable_pgadmin4'])
 
+    def test_wizard_mariadb_tuning_follows_mariadb_selection(self):
+        """MariaDB tuning never runs when MariaDB was not selected in the wizard."""
+        from django.http import QueryDict
+        stack = {
+            'webserver_nginx': {'installed': True, 'active': True},
+            'webserver_apache': {'installed': False, 'active': False},
+            'webserver_openlitespeed': {'installed': False, 'active': False},
+            'db_mariadb': {'installed': True, 'active': True},
+            'db_postgresql': {'installed': False, 'active': False},
+            'mail_postfix': {'installed': False, 'active': False},
+            'ftp_pureftpd': {'installed': False, 'active': False},
+        }
+        q_off = QueryDict('webserver_choice=nginx&default_php=8.3&tune_mariadb=1')
+        _, _, opts_off = _prepare_wizard_setup(q_off, stack, mark_completed=False)
+        self.assertFalse(opts_off['tune_mariadb'])
+
+        q_on = QueryDict('webserver_choice=nginx&default_php=8.3&enable_mariadb=1&tune_mariadb=1')
+        _, _, opts_on = _prepare_wizard_setup(q_on, stack, mark_completed=False)
+        self.assertTrue(opts_on['tune_mariadb'])
+
     def test_wizard_db_tools_hidden_and_bound_to_db_selection(self):
         """Wizard binds phpMyAdmin/pgAdmin 4 as hidden inputs synced to MariaDB/PostgreSQL selection."""
         c_adm, adm_extra = self._login('dbadmin', '/login/', '2087')

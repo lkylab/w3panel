@@ -56,6 +56,9 @@ def system_metrics(request):
     except Exception:
         os_name = f"{platform.system()} {platform.release()}"
 
+    from services.webserver import get_webserver_ui_meta
+    from services.database import is_mariadb_installed, is_postgresql_installed
+
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage('/')
     load = psutil.getloadavg()
@@ -69,6 +72,11 @@ def system_metrics(request):
             'ip': server_ip,
             'kernel': platform.release(),
             'os': os_name,
+            'webserver_meta': get_webserver_ui_meta(),
+        },
+        'databases': {
+            'mariadb_installed': is_mariadb_installed(),
+            'postgresql_installed': is_postgresql_installed(),
         },
         'metrics': {
             'cpu': round(psutil.cpu_percent(interval=0.1), 1),

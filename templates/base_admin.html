@@ -16,6 +16,7 @@ tailwind.config = { darkMode: 'class' }
 {% block body %}
 <div x-data="{ sidebarOpen: true, searchFilter: '' }" class="flex min-h-screen bg-slate-100 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] transition-colors duration-200">
 
+    {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
     <!-- W3Host Sidebar -->
     <aside class="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-all duration-200" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'">
         <!-- Brand Header -->
@@ -32,7 +33,6 @@ tailwind.config = { darkMode: 'class' }
             <span class="inline-flex items-center rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium text-blue-400 border border-blue-500/20">v2.0</span>
         </div>
 
-        {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
         <!-- Search Features Input -->
         <div class="p-2.5 border-b border-slate-800/80 bg-slate-950/30">
             <div class="relative">
@@ -78,31 +78,59 @@ tailwind.config = { darkMode: 'class' }
             {% include "admin/_sidebar_section.html" with id="settings" icon="ti ti-adjustments" title="Server Configuration" active_page=active_page items=sidebar_settings active_section=active_section %}
             {% include "admin/_sidebar_section.html" with id="security" icon="ti ti-shield-lock" title="Security Center" active_page=active_page items=sidebar_security active_section=active_section %}
         </nav>
-        {% else %}
-        <nav class="flex-1 overflow-y-auto p-2.5 space-y-1 text-xs"></nav>
-        {% endif %}
     </aside>
+    {% endif %}
 
     <!-- Main Content Area -->
-    <div class="flex-1 ml-64 flex flex-col min-w-0">
+    <div class="flex-1 flex flex-col min-w-0{% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %} ml-64{% endif %}">
         <!-- Top Host Header -->
         <header class="sticky top-0 z-40 border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur transition-colors duration-200">
             <div class="flex h-14 items-center justify-between gap-4 px-6">
                 <div class="flex items-center gap-3 min-w-0">
+                    {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
                     <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] shrink-0">
                         <i class="ti ti-menu-2 text-base"></i>
                     </button>
+                    {% endif %}
                     <div class="flex items-center gap-2 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0">
-                        <div class="flex items-center gap-1.5 min-w-0" title="Server Hostname">
+                        <div class="flex items-center gap-1.5 min-w-0" title="Server Hostname: {{ system.hostname|default:'localhost' }}">
                             <i class="ti ti-server text-slate-400 dark:text-[#70789a] shrink-0"></i>
                             <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[160px] xl:max-w-[200px]">{{ system.hostname|default:"localhost" }}</span>
                         </div>
                         {% if system.ip %}
                         <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        <span class="hidden xl:inline font-mono text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Server IP">{{ system.ip }}</span>
+                        <span class="hidden xl:inline font-mono text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Server IP: {{ system.ip }}">{{ system.ip }}</span>
                         {% endif %}
                         <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        <span class="hidden xl:inline text-[11px] text-slate-500 dark:text-[#a5adc7] truncate max-w-[160px]" title="Operating System">{{ system.os|default:"Linux" }}</span>
+                        <span class="hidden xl:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7]" title="Operating System: {{ system.os|default:'Linux' }}">
+                            <i class="ti ti-building-community text-slate-400 dark:text-[#70789a] shrink-0"></i>
+                            <span class="truncate max-w-[160px]">{{ system.os|default:"Linux" }}</span>
+                        </span>
+                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
+                        <span class="hidden xl:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Kernel Version: {{ system.kernel|default:'-' }}">
+                            <i class="ti ti-cpu text-slate-400 dark:text-[#70789a] shrink-0"></i>
+                            <span class="font-mono truncate max-w-[150px]">{{ system.kernel|default:"-" }}</span>
+                        </span>
+                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
+                        <span class="hidden xl:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Web Server Engine: {{ system.webserver_meta.label|default:'Nginx' }}">
+                            <i class="ti ti-world-www text-slate-400 dark:text-[#70789a] shrink-0"></i>
+                            <span class="font-mono font-medium text-emerald-700 dark:text-emerald-400">{{ system.webserver_meta.label|default:"Nginx" }}</span>
+                        </span>
+                        {% if databases.mariadb_installed or databases.postgresql_installed %}
+                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
+                        {% if databases.mariadb_installed %}
+                        <span class="hidden xl:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Installed Database: MariaDB">
+                            <i class="ti ti-database text-slate-400 dark:text-[#70789a] shrink-0"></i>
+                            <span class="font-mono">MariaDB</span>
+                        </span>
+                        {% endif %}
+                        {% if databases.postgresql_installed %}
+                        <span class="hidden xl:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Installed Database: PostgreSQL">
+                            <i class="ti ti-brand-databricks text-slate-400 dark:text-[#70789a] shrink-0"></i>
+                            <span class="font-mono">PostgreSQL</span>
+                        </span>
+                        {% endif %}
+                        {% endif %}
                         <span class="hidden sm:inline text-slate-300 dark:text-[#262b42]">|</span>
                         <span class="hidden sm:inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">W3Panel v{{ panel_version }}</span>
                     </div>
