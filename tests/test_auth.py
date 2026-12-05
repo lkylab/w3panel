@@ -819,11 +819,15 @@ class AuthAndRoleTests(TestCase):
         self.assertIn('Current', admins_page)
         self.assertNotIn('rename_admin', admins_page)
 
-        # Verify install.sh admin block creates custom ADMIN_USER and rejects literal 'admin'
+        # Verify install.sh prompt/validation block + create admin block handle custom ADMIN_USER & reject 'admin'
         install_src = Path('/home/lky/Documents/Projects/w3panel/install.sh').read_text(encoding='utf-8')
-        start = install_src.index('# ── Create admin user ──')
-        end = install_src.index('# ── Self-signed SSL ──')
-        block = install_src[start:end]
+        p_start = install_src.index('# ── Host admin username ──')
+        p_end = install_src.index('# ── System packages ──')
+        c_start = install_src.index('# ── Create admin user ──')
+        c_end = install_src.index('# ── Self-signed SSL ──')
+        self.assertLess(p_start, p_end)
+        self.assertLess(p_end, c_start)
+        block = install_src[p_start:p_end] + '\n' + install_src[c_start:c_end]
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

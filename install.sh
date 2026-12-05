@@ -85,6 +85,33 @@ if [[ "$FORCE_INSTALL" != "true" ]] && [[ -f "$INSTALL_DIR/manage.py" || -f "$SE
     exit 0
 fi
 
+# ── Host admin username ──────────────────────────────────────────────────────
+if [[ -z "$ADMIN_USER" && "${NONINTERACTIVE:-0}" != "1" ]] && (: </dev/tty) 2>/dev/null; then
+    while true; do
+        _input_admin_user=""
+        _read_rc=0
+        read -r -t 15 -p "  Host Admin Username [w3host] (press Enter to skip or wait 15s): " _input_admin_user </dev/tty || _read_rc=$?
+        if [[ $_read_rc -gt 128 ]]; then
+            echo "" >/dev/tty
+            ADMIN_USER="w3host"
+            break
+        fi
+        ADMIN_USER="${_input_admin_user:-w3host}"
+        if [[ "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] && [[ "$ADMIN_USER" != "admin" ]]; then
+            break
+        fi
+        warn "Enter a valid username (3-32 chars: letters, digits, . _ -) other than 'admin'." >/dev/tty
+        ADMIN_USER=""
+    done
+    echo "" >/dev/tty
+fi
+ADMIN_USER="${ADMIN_USER:-w3host}"
+ADMIN_PASS="${ADMIN_PASS:-123}"
+if [[ ! "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] || [[ "$ADMIN_USER" == "admin" ]]; then
+    die "Invalid ADMIN_USER '$ADMIN_USER': use 3-32 safe characters and not 'admin'."
+fi
+info "Host administrator username set to: $ADMIN_USER"
+
 # ── System packages ───────────────────────────────────────────────────────────
 info "Installing core system packages..."
 
@@ -236,31 +263,6 @@ sudo -u "$PANEL_USER" "$VENV_DIR/bin/python" manage.py collectstatic --noinput
 success "Migrations and static files complete"
 
 # ── Create admin user ─────────────────────────────────────────────────────────
-if [[ -z "$ADMIN_USER" && "${NONINTERACTIVE:-0}" != "1" ]] && (: </dev/tty) 2>/dev/null; then
-    echo "" >/dev/tty
-    while true; do
-        _input_admin_user=""
-        _read_rc=0
-        read -r -t 15 -p "  Host Admin Username [w3host] (press Enter to skip or wait 15s): " _input_admin_user </dev/tty || _read_rc=$?
-        if [[ $_read_rc -gt 128 ]]; then
-            echo "" >/dev/tty
-            ADMIN_USER="w3host"
-            break
-        fi
-        ADMIN_USER="${_input_admin_user:-w3host}"
-        if [[ "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] && [[ "$ADMIN_USER" != "admin" ]]; then
-            break
-        fi
-        warn "Enter a valid username (3-32 chars: letters, digits, . _ -) other than 'admin'." >/dev/tty
-        ADMIN_USER=""
-    done
-fi
-ADMIN_USER="${ADMIN_USER:-w3host}"
-ADMIN_PASS="${ADMIN_PASS:-123}"
-if [[ ! "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]{3,32}$ ]] || [[ "$ADMIN_USER" == "admin" ]]; then
-    die "Invalid ADMIN_USER '$ADMIN_USER': use 3-32 safe characters and not 'admin'."
-fi
-
 info "Creating host administrator ($ADMIN_USER)..."
 _INIT_CREDS_FILE=$(mktemp)
 printf '%s\n%s\n%s\n' "$ADMIN_USER" "$ADMIN_PASS" "$PKG_MGR" > "$_INIT_CREDS_FILE"
