@@ -93,46 +93,7 @@ tailwind.config = { darkMode: 'class' }
                     </button>
                     {% endif %}
                     <div class="flex items-center gap-2 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0">
-                        <div class="flex items-center gap-1.5 min-w-0" title="Server Hostname: {{ system.hostname|default:'localhost' }}">
-                            <i class="ti ti-server text-slate-400 dark:text-[#70789a] shrink-0"></i>
-                            <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[160px] xl:max-w-[200px]">{{ system.hostname|default:"localhost" }}</span>
-                        </div>
-                        {% if system.ip %}
-                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        <span class="hidden xl:inline font-mono text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Server IP: {{ system.ip }}">{{ system.ip }}</span>
-                        {% endif %}
-                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        <span class="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7]" title="Operating System: {{ system.os|default:'Linux' }}">
-                            <i class="ti ti-building-community text-slate-400 dark:text-[#70789a] shrink-0"></i>
-                            <span class="hidden xl:inline truncate max-w-[160px]">{{ system.os|default:"Linux" }}</span>
-                        </span>
-                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        <span class="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Kernel Version: {{ system.kernel|default:'-' }}">
-                            <i class="ti ti-cpu text-slate-400 dark:text-[#70789a] shrink-0"></i>
-                            <span class="hidden xl:inline font-mono truncate max-w-[150px]">{{ system.kernel|default:"-" }}</span>
-                        </span>
-                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        <span class="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Web Server Engine: {{ system.webserver_meta.label|default:'Nginx' }}">
-                            <i class="ti ti-world-www text-slate-400 dark:text-[#70789a] shrink-0"></i>
-                            <span class="hidden xl:inline font-mono font-medium text-emerald-700 dark:text-emerald-400">{{ system.webserver_meta.label|default:"Nginx" }}</span>
-                        </span>
-                        {% if databases.mariadb_installed or databases.postgresql_installed %}
-                        <span class="hidden xl:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        {% if databases.mariadb_installed %}
-                        <span class="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Installed Database: MariaDB">
-                            <i class="ti ti-database text-slate-400 dark:text-[#70789a] shrink-0"></i>
-                            <span class="hidden xl:inline font-mono">MariaDB</span>
-                        </span>
-                        {% endif %}
-                        {% if databases.postgresql_installed %}
-                        <span class="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#a5adc7] shrink-0" title="Installed Database: PostgreSQL">
-                            <i class="ti ti-brand-databricks text-slate-400 dark:text-[#70789a] shrink-0"></i>
-                            <span class="hidden xl:inline font-mono">PostgreSQL</span>
-                        </span>
-                        {% endif %}
-                        {% endif %}
-                        <span class="hidden sm:inline text-slate-300 dark:text-[#262b42]">|</span>
-                        <span class="hidden sm:inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">W3Panel v{{ panel_version }}</span>
+                        <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">W3Panel v{{ panel_version }}</span>
                     </div>
                 </div>
 
@@ -182,6 +143,51 @@ tailwind.config = { darkMode: 'class' }
                         </a>
                     </div>
                 </div>
+            </div>
+
+            <!-- WHM-style server detail strip -->
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-slate-200 dark:border-[#262b42] bg-slate-50/70 dark:bg-[#151726]/60 px-6 py-1.5 text-[11px]">
+                <span class="inline-flex items-center gap-1.5" title="Server Hostname: {{ system.hostname|default:'localhost' }}">
+                    <i class="ti ti-server text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7]">Server Hostname</span>
+                    <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[200px]">{{ system.hostname|default:"localhost" }}</span>
+                </span>
+                {% if system.ip %}
+                <span class="inline-flex items-center gap-1.5" title="Server IP: {{ system.ip }}">
+                    <i class="ti ti-world text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7]">IP Address</span>
+                    <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">{{ system.ip }}</span>
+                </span>
+                {% endif %}
+                <span class="inline-flex items-center gap-1.5" title="Operating System: {{ system.os|default:'Linux' }}">
+                    <i class="ti ti-building-community text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7]">Operating System</span>
+                    <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[220px]">{{ system.os|default:"Linux" }}</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5" title="Kernel Version: {{ system.kernel|default:'-' }}">
+                    <i class="ti ti-cpu text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7]">Kernel Version</span>
+                    <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[200px]">{{ system.kernel|default:"-" }}</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5" title="Web Server Engine: {{ system.webserver_meta.label|default:'Nginx' }}">
+                    <i class="ti ti-world-www text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7]">Web Server Engine</span>
+                    <span class="font-mono font-semibold text-emerald-700 dark:text-emerald-400">{{ system.webserver_meta.label|default:"Nginx" }}</span>
+                </span>
+                {% if databases.mariadb_installed %}
+                <span class="inline-flex items-center gap-1.5" title="Installed Database: MariaDB">
+                    <i class="ti ti-database text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7]">Installed Database</span>
+                    <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">MariaDB</span>
+                </span>
+                {% endif %}
+                {% if databases.postgresql_installed %}
+                <span class="inline-flex items-center gap-1.5" title="Installed Database: PostgreSQL">
+                    <i class="ti ti-brand-databricks text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7]">Installed Database</span>
+                    <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">PostgreSQL</span>
+                </span>
+                {% endif %}
             </div>
         </header>
 
