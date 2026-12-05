@@ -90,29 +90,39 @@
 
             <i class="ti ti-chevron-right text-slate-300 text-xs shrink-0"></i>
 
-            <!-- 5. Additional Packages & CLI -->
-            <button @click="step = 'cli'"
-                    :class="step === 'cli' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+            <!-- 5. Server Services -->
+            <button @click="step = 'services'"
+                    :class="step === 'services' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
                     class="px-3.5 py-2 rounded-lg flex items-center gap-2 transition">
-                <i class="ti ti-terminal-2 text-sm"></i>
-                <span>5. CLI Tools &amp; Extra Runtimes</span>
+                <i class="ti ti-server-cog text-sm"></i>
+                <span>5. Server Services</span>
             </button>
 
             <i class="ti ti-chevron-right text-slate-300 text-xs shrink-0"></i>
 
-            <!-- 6. Review & Apply -->
+            <!-- 6. Additional Packages & CLI -->
+            <button @click="step = 'cli'"
+                    :class="step === 'cli' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                    class="px-3.5 py-2 rounded-lg flex items-center gap-2 transition">
+                <i class="ti ti-terminal-2 text-sm"></i>
+                <span>6. CLI Tools &amp; Extra Runtimes</span>
+            </button>
+
+            <i class="ti ti-chevron-right text-slate-300 text-xs shrink-0"></i>
+
+            <!-- 7. Review & Apply -->
             <button @click="provisionStatus !== 'running' && (step = 'review')"
                     :class="step === 'review' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
                     :disabled="provisionStatus === 'running'"
                     class="px-3.5 py-2 rounded-lg flex items-center gap-2 transition disabled:opacity-60 disabled:cursor-not-allowed">
                 <i class="ti ti-clipboard-check text-sm"></i>
-                <span>6. Review &amp; Apply</span>
+                <span>7. Review &amp; Apply</span>
                 <template x-if="changesCount > 0">
                     <span class="px-1.5 py-0.2 rounded text-[10px] bg-white text-emerald-700 font-mono" x-text="'+' + toInstallList.length + ' / -' + toUninstallList.length"></span>
                 </template>
             </button>
 
-            <!-- 7. Provisioning Execution (Active State) -->
+            <!-- 8. Provisioning Execution (Active State) -->
             <template x-if="step === 'provisioning'">
                 <div class="flex items-center gap-1.5 shrink-0">
                     <i class="ti ti-chevron-right text-slate-300 text-xs shrink-0"></i>
@@ -120,7 +130,7 @@
                         <i class="ti ti-loader-2 animate-spin text-sm" x-show="provisionStatus === 'running'"></i>
                         <i class="ti ti-circle-check text-sm" x-show="provisionStatus === 'complete'"></i>
                         <i class="ti ti-alert-triangle text-sm" x-show="provisionStatus === 'error'"></i>
-                        <span>7. Provisioning</span>
+                        <span>8. Provisioning</span>
                     </div>
                 </div>
             </template>
@@ -517,7 +527,72 @@
     </div>
 
     <!-- ===================================================================== -->
-    <!-- STEP 5: ADDITIONAL PACKAGES & CLI TOOLS                               -->
+    <!-- STEP 5: SERVER SERVICES (DATABASES, MAIL, TOOLS, FIREWALL)            -->
+    <!-- ===================================================================== -->
+    <div x-show="step === 'services'" class="space-y-4" x-cloak>
+        <div class="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+            <div class="pb-3 border-b border-slate-100">
+                <h3 class="font-bold text-sm text-slate-900">Server Services &amp; Management Tools</h3>
+                <p class="text-xs text-slate-500">Install or uninstall database engines, web admin tools, mail stack, and firewall packages.</p>
+            </div>
+
+            <div class="grid grid-cols-1 gap-3.5">
+                {% for s in service_components %}
+                <div class="p-4 rounded-xl border transition flex flex-col md:flex-row md:items-center justify-between gap-4"
+                     :class="services['{{ s.key }}'] ? 'border-blue-300 bg-blue-50/20' : 'border-slate-200 bg-slate-50/40'">
+
+                    <div class="flex items-start sm:items-center gap-3.5">
+                        <div class="flex items-center h-full pt-1 sm:pt-0">
+                            <input type="checkbox"
+                                   id="svc_check_{{ s.key }}"
+                                   :checked="services['{{ s.key }}']"
+                                   @change="toggleService('{{ s.key }}', $event.target.checked)"
+                                   class="size-5 rounded text-blue-600 focus:ring-blue-500 border-slate-300 cursor-pointer">
+                        </div>
+
+                        <div class="size-11 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center text-xl shrink-0">
+                            <i class="{{ s.icon }}"></i>
+                        </div>
+
+                        <div class="space-y-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label for="svc_check_{{ s.key }}" class="font-bold text-sm text-slate-900 cursor-pointer">
+                                    {{ s.name }}
+                                </label>
+                                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">{{ s.category }}</span>
+
+                                {% if s.installed %}
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">Installed</span>
+                                {% else %}
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-200/60 text-slate-500">Available</span>
+                                {% endif %}
+
+                                <template x-if="services['{{ s.key }}'] && !installedServices.includes('{{ s.key }}')">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        <i class="ti ti-plus"></i> Will Install
+                                    </span>
+                                </template>
+                                <template x-if="!services['{{ s.key }}'] && installedServices.includes('{{ s.key }}')">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                        <i class="ti ti-minus"></i> Will Remove
+                                    </span>
+                                </template>
+                            </div>
+                            <p class="text-xs text-slate-500">{{ s.description }}</p>
+                        </div>
+                    </div>
+
+                    <div class="shrink-0 text-xs text-slate-400 font-mono">
+                        {{ s.pkg_name }}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- STEP 6: ADDITIONAL PACKAGES & CLI TOOLS                               -->
     <!-- ===================================================================== -->
     <div x-show="step === 'cli'" class="space-y-4" x-cloak>
         <div class="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs space-y-4">
@@ -926,6 +1001,12 @@ function w3packagerApp() {
         cliState[c.key] = initData.installed_cli.includes(c.key);
     });
 
+    // Initial server services map
+    const servicesState = {};
+    (initData.service_components || []).forEach(s => {
+        servicesState[s.key] = (initData.installed_services || []).includes(s.key);
+    });
+
     return {
         step: '{{ active_tab|default:"profiles" }}',
         defaultPhp: initData.default_php,
@@ -935,6 +1016,8 @@ function w3packagerApp() {
         installedExtensions: initData.installed_extensions,
         installedWeb: initData.installed_web,
         installedCli: initData.installed_cli,
+        serviceComponents: initData.service_components || [],
+        installedServices: initData.installed_services || [],
         profiles: initData.profiles,
 
         activeExtPhp: initData.default_php,
@@ -947,8 +1030,9 @@ function w3packagerApp() {
         extensions: extensionsState,
         web: webState,
         cli: cliState,
+        services: servicesState,
 
-        // Step 6 review & Step 7 provisioning states
+        // Review & Provisioning states
         reviewFilter: 'all',
         provisionStatus: 'idle',
         provisionProgress: 0,
@@ -963,9 +1047,10 @@ function w3packagerApp() {
                 case 'runtimes': return '2. PHP Runtimes';
                 case 'extensions': return '3. PHP Extensions';
                 case 'webserver': return '4. Web & Proxy Modules';
-                case 'cli': return '5. CLI Tools & Extra Runtimes';
-                case 'review': return '6. Review & Apply';
-                case 'provisioning': return '7. Provisioning Execution';
+                case 'services': return '5. Server Services';
+                case 'cli': return '6. CLI Tools & Extra Runtimes';
+                case 'review': return '7. Review & Apply';
+                case 'provisioning': return '8. Provisioning Execution';
                 default: return '';
             }
         },
@@ -976,7 +1061,7 @@ function w3packagerApp() {
 
         // Navigation
         nextStep() {
-            const steps = ['profiles', 'runtimes', 'extensions', 'webserver', 'cli', 'review'];
+            const steps = ['profiles', 'runtimes', 'extensions', 'webserver', 'services', 'cli', 'review'];
             const idx = steps.indexOf(this.step);
             if (idx >= 0 && idx < steps.length - 1) {
                 this.step = steps[idx + 1];
@@ -984,7 +1069,7 @@ function w3packagerApp() {
         },
 
         previousStep() {
-            const steps = ['profiles', 'runtimes', 'extensions', 'webserver', 'cli', 'review'];
+            const steps = ['profiles', 'runtimes', 'extensions', 'webserver', 'services', 'cli', 'review'];
             const idx = steps.indexOf(this.step);
             if (idx > 0) {
                 this.step = steps[idx - 1];
@@ -1024,8 +1109,28 @@ function w3packagerApp() {
                 this.cli[k] = prof.cli.includes(k);
             });
 
+            // 5. Server Services (only overwrite if profile explicitly defines services)
+            if (Array.isArray(prof.services)) {
+                Object.keys(this.services).forEach(k => {
+                    this.services[k] = prof.services.includes(k);
+                });
+            }
+
             // Advance to runtimes
             this.step = 'runtimes';
+        },
+
+        toggleService(key, isChecked) {
+            this.services[key] = isChecked;
+            if (key === 'phpmyadmin' && isChecked) {
+                this.services['mariadb'] = true;
+            } else if (key === 'pgadmin4' && isChecked) {
+                this.services['postgresql'] = true;
+            } else if (key === 'mariadb' && !isChecked) {
+                this.services['phpmyadmin'] = false;
+            } else if (key === 'postgresql' && !isChecked) {
+                this.services['pgadmin4'] = false;
+            }
         },
 
         toggleRuntime(v, isChecked) {
@@ -1098,6 +1203,12 @@ function w3packagerApp() {
                     list.push({ name: k, key: `cli_${k}` });
                 }
             });
+            // Services
+            this.serviceComponents.forEach(s => {
+                if (this.services[s.key] && !this.installedServices.includes(s.key)) {
+                    list.push({ name: s.pkg_name, key: `svc_${s.key}` });
+                }
+            });
             return list;
         },
 
@@ -1128,6 +1239,12 @@ function w3packagerApp() {
                     list.push({ name: k, key: `cli_rm_${k}` });
                 }
             });
+            // Services
+            this.serviceComponents.forEach(s => {
+                if (!this.services[s.key] && this.installedServices.includes(s.key)) {
+                    list.push({ name: s.pkg_name, key: `svc_rm_${s.key}` });
+                }
+            });
             return list;
         },
 
@@ -1147,6 +1264,11 @@ function w3packagerApp() {
             });
             this.installedCli.forEach(k => {
                 if (this.cli[k]) list.push({ name: k, key: `k_cli_${k}` });
+            });
+            this.serviceComponents.forEach(s => {
+                if (this.services[s.key] && this.installedServices.includes(s.key)) {
+                    list.push({ name: s.pkg_name, key: `k_svc_${s.key}` });
+                }
             });
             return list;
         },
@@ -1177,6 +1299,7 @@ function w3packagerApp() {
                 selected_extensions: Object.keys(this.extensions).filter(k => this.extensions[k]),
                 selected_web: Object.keys(this.web).filter(k => this.web[k]),
                 selected_cli: Object.keys(this.cli).filter(k => this.cli[k]),
+                selected_services: Object.keys(this.services).filter(k => this.services[k]),
                 save_profile_name: this.customProfileName.trim()
             };
 
@@ -1241,6 +1364,7 @@ function w3packagerApp() {
                                     if (evt.installed_extensions) this.installedExtensions = evt.installed_extensions;
                                     if (evt.installed_web) this.installedWeb = evt.installed_web;
                                     if (evt.installed_cli) this.installedCli = evt.installed_cli;
+                                    if (evt.installed_services) this.installedServices = evt.installed_services;
                                     if (evt.profiles) this.profiles = evt.profiles;
                                 }
                             } catch(e) {

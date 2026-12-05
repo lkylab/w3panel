@@ -455,16 +455,33 @@ class MailStackTests(TestCase):
         self.assertEqual(SystemSetting.get('email_spam_threshold'), '5.0')
         self.assertIn('add_header = 5.0;', (Path(os.environ['W3PANEL_RSPAMD_DIR']) / 'actions.conf').read_text())
 
-        # Service Manager streaming install supports snappymail and postfix/dovecot
+        # W3Packager streaming provision supports snappymail and postfix/dovecot
+        import json as _json
         with patch.dict(os.environ, {'W3PANEL_WEBMAIL_SKIP_DOWNLOAD': '1'}), \
-             patch('services.mail.manager.shutil.which', return_value=None):
-            sm_stream = c_adm.post('/services/install-stream/', {'service': 'snappymail'}, **adm_extra)
+             patch('services.mail.manager.shutil.which', return_value=None), \
+             patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
+             patch('apps.admin.views.get_installed_dpkg_packages', return_value={'nginx', 'php8.3-fpm'}), \
+             patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')):
+            sm_stream = c_adm.post(
+                '/software/w3packager/provision/',
+                data=_json.dumps({'selected_services': ['snappymail']}),
+                content_type='application/json',
+                **adm_extra,
+            )
             self.assertEqual(sm_stream.status_code, 200)
             self.assertIn('"status": "complete"', b''.join(sm_stream.streaming_content).decode())
 
         with patch('apps.admin.views._stream_cmd', return_value=iter(['>> installed postfix'])), \
-             patch('apps.admin.views._run_privileged', return_value=MagicMock(returncode=0)):
-            pf_stream = c_adm.post('/services/install-stream/', {'service': 'postfix'}, **adm_extra)
+             patch('apps.admin.views._run_privileged', return_value=MagicMock(returncode=0)), \
+             patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
+             patch('apps.admin.views.get_installed_dpkg_packages', return_value={'nginx', 'php8.3-fpm'}), \
+             patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')):
+            pf_stream = c_adm.post(
+                '/software/w3packager/provision/',
+                data=_json.dumps({'selected_services': ['postfix']}),
+                content_type='application/json',
+                **adm_extra,
+            )
             self.assertEqual(pf_stream.status_code, 200)
             self.assertIn('"status": "complete"', b''.join(pf_stream.streaming_content).decode())
 

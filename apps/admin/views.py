@@ -853,137 +853,18 @@ def admin_plugins(request):
 
 
 def admin_services_status(request):
-    """Services status and individual 1-click management/installation."""
+    """Installed services status and daemon controls (start/stop/restart/optimize)."""
     from services.database import (
-        configure_db_admin_webserver,
         configure_pgadmin4_runtime,
-        ensure_pgadmin4_service_ready,
         get_database_tuning_status,
         get_db_admin_tools_status,
-        install_pgadmin4,
-        install_phpmyadmin,
-        uninstall_pgadmin4,
-        uninstall_phpmyadmin,
     )
-    from services.database.manager import _run_apt_safe
 
     if request.method == 'POST':
         service_name = request.POST.get('service')
         action = request.POST.get('action')
 
-        if action == 'install_service' and service_name:
-            if service_name == 'phpmyadmin':
-                res = install_phpmyadmin()
-                if res.get('success'):
-                    messages.success(request, 'phpMyAdmin installed and configured successfully!')
-                else:
-                    messages.error(request, res.get('error', 'phpMyAdmin installation failed.'))
-                return redirect('admin_services_status')
-
-            if service_name == 'pgadmin4':
-                actor_email = getattr(getattr(request, 'panel_user', None), 'email', '') or ''
-                res = install_pgadmin4(admin_email=actor_email)
-                if res.get('success'):
-                    messages.success(
-                        request,
-                        f"pgAdmin 4 installed and started! Login Email: {res.get('email')} | Password: {res.get('password')}",
-                    )
-                else:
-                    messages.error(request, res.get('error', 'pgAdmin 4 installation failed.'))
-                return redirect('admin_services_status')
-
-            if service_name == 'snappymail':
-                from services.mail import install_snappymail
-                res = install_snappymail()
-                if res.get('success'):
-                    messages.success(request, 'SnappyMail Webmail Suite configured successfully!')
-                else:
-                    messages.error(request, res.get('error', 'SnappyMail installation failed.'))
-                return redirect('admin_services_status')
-
-            # Package mapping for individual services
-            pkg_map = {
-                'nginx': ['nginx'],
-                'mariadb': ['mariadb-server', 'mariadb-client'],
-                'postgresql': ['postgresql', 'postgresql-contrib'],
-                'redis': ['redis-server'],
-                'ufw': ['ufw'],
-                'php': ['php-fpm', 'php-mysql', 'php-pgsql', 'php-curl', 'php-zip', 'php-gd', 'php-mbstring', 'php-xml'],
-                'certbot': ['certbot', 'python3-certbot-nginx'],
-                'postfix': ['postfix', 'opendkim', 'opendkim-tools'],
-                'dovecot': ['dovecot-core', 'dovecot-imapd', 'dovecot-pop3d', 'dovecot-lmtpd', 'dovecot-sieve', 'dovecot-managesieved'],
-            }
-            if service_name not in pkg_map:
-                messages.error(request, f'Unknown service: {service_name}')
-                return redirect('admin_services_status')
-            pkgs = pkg_map[service_name]
-            try:
-                _run_apt_safe(['update', '-y'], timeout=120)
-                res = _run_apt_safe(['install', '-y'] + pkgs, timeout=300)
-                if res.returncode == 0:
-                    daemon_name = 'mariadb' if service_name == 'mariadb' else service_name
-                    _run_privileged(['systemctl', 'enable', '--now', daemon_name], timeout=10)
-                    if service_name in ('postfix', 'dovecot'):
-                        from services.mail import configure_mail_stack
-                        configure_mail_stack()
-                    else:
-                        configure_db_admin_webserver()
-                    messages.success(request, f'{service_name.capitalize()} installed and started successfully!')
-                else:
-                    messages.error(request, f'Installation failed: {res.stderr or res.stdout}')
-            except Exception as e:
-                messages.error(request, f'Error installing {service_name}: {e}')
-            return redirect('admin_services_status')
-
-        elif action == 'uninstall_service' and service_name:
-            if service_name == 'phpmyadmin':
-                res = uninstall_phpmyadmin()
-                if res.get('success'):
-                    messages.success(request, 'phpMyAdmin uninstalled successfully.')
-                else:
-                    messages.error(request, res.get('error', 'Uninstall failed.'))
-                return redirect('admin_services_status')
-
-            if service_name == 'pgadmin4':
-                res = uninstall_pgadmin4()
-                if res.get('success'):
-                    messages.success(request, 'pgAdmin 4 uninstalled successfully.')
-                else:
-                    messages.error(request, res.get('error', 'Uninstall failed.'))
-                return redirect('admin_services_status')
-
-            if service_name == 'snappymail':
-                from services.mail import uninstall_snappymail
-                uninstall_snappymail()
-                messages.success(request, 'SnappyMail Webmail uninstalled successfully.')
-                return redirect('admin_services_status')
-
-            pkg_map = {
-                'nginx': ['nginx', 'nginx-common'],
-                'mariadb': ['mariadb-server', 'mariadb-client'],
-                'postgresql': ['postgresql', 'postgresql-contrib'],
-                'redis': ['redis-server'],
-                'ufw': ['ufw'],
-                'postfix': ['postfix', 'opendkim', 'opendkim-tools'],
-                'dovecot': ['dovecot-core', 'dovecot-imapd', 'dovecot-pop3d', 'dovecot-lmtpd', 'dovecot-sieve', 'dovecot-managesieved'],
-            }
-            if service_name not in pkg_map:
-                messages.error(request, f'Cannot uninstall service: {service_name}')
-                return redirect('admin_services_status')
-            pkgs = pkg_map[service_name]
-            try:
-                _run_privileged(['systemctl', 'stop', service_name], timeout=10)
-                res = _run_apt_safe(['remove', '-y'] + pkgs, timeout=180)
-                if res.returncode == 0:
-                    configure_db_admin_webserver()
-                    messages.success(request, f'{service_name.capitalize()} uninstalled successfully.')
-                else:
-                    messages.error(request, f'Uninstall failed: {res.stderr or res.stdout}')
-            except Exception as e:
-                messages.error(request, f'Error uninstalling {service_name}: {e}')
-            return redirect('admin_services_status')
-
-        elif action == 'optimize_database':
+        if action == 'optimize_database':
             from services.database import apply_database_tuning
             res = apply_database_tuning()
             if res.get('success'):
@@ -993,7 +874,10 @@ def admin_services_status(request):
             return redirect('admin_services_status')
 
         elif action in ('start', 'stop', 'restart') and service_name:
-            allowed_services = {'nginx', 'mariadb', 'mysql', 'postgresql', 'php8.3-fpm', 'ufw', 'ssh', 'pgadmin4', 'postfix', 'postfix@-', 'dovecot'}
+            allowed_services = {
+                'nginx', 'mariadb', 'mysql', 'postgresql', 'redis-server', 'redis',
+                'ufw', 'ssh', 'pgadmin4', 'postfix', 'postfix@-', 'dovecot',
+            } | {f"php{r['version']}-fpm" for r in PHP_RUNTIME_DEFS}
             if service_name not in allowed_services:
                 messages.error(request, f'Invalid service: {service_name}')
                 return redirect('admin_services_status')
@@ -1026,72 +910,82 @@ def admin_services_status(request):
     db_tuning = get_database_tuning_status()
     db_tools = get_db_admin_tools_status()
 
-    services_list = [
+    candidate_daemons = [
         {'name': 'nginx', 'display': 'Nginx Web Server', 'icon': 'ti ti-world', 'cmds': ('nginx',), 'units': ('nginx',), 'desc': 'High-Performance Web Server for User Websites (Ports 80 & 443)'},
         {'name': 'mariadb', 'display': 'MariaDB Database Server', 'icon': 'ti ti-database', 'cmds': ('mariadbd', 'mysqld', 'mariadb', 'mysql'), 'units': ('mariadb', 'mysql'), 'desc': 'Relational MySQL Database Engine'},
         {'name': 'postgresql', 'display': 'PostgreSQL Database Server', 'icon': 'ti ti-database-import', 'cmds': ('psql', 'postgres'), 'units': ('postgresql',), 'desc': 'Advanced Object-Relational SQL Database Engine'},
-        {'name': 'php8.3-fpm', 'display': 'PHP-FPM 8.3 Daemon', 'icon': 'ti ti-brand-php', 'cmds': ('php-fpm8.3',), 'units': ('php8.3-fpm',), 'desc': 'PHP FastCGI Process Manager for VirtualHosts'},
+        {'name': 'redis-server', 'display': 'Redis Cache Server', 'icon': 'ti ti-bolt', 'cmds': ('redis-server',), 'units': ('redis-server', 'redis'), 'desc': 'In-Memory Key-Value Cache & Message Daemon'},
+    ]
+    for r in PHP_RUNTIME_DEFS:
+        ver = r['version']
+        candidate_daemons.append({
+            'name': f'php{ver}-fpm',
+            'display': f'PHP-FPM {ver} Daemon',
+            'icon': 'ti ti-brand-php',
+            'cmds': (f'php-fpm{ver}',),
+            'units': (f'php{ver}-fpm',),
+            'desc': f'PHP {ver} FastCGI Process Manager for VirtualHosts',
+        })
+    candidate_daemons.extend([
         {'name': 'ufw', 'display': 'UFW Host Firewall', 'icon': 'ti ti-shield', 'cmds': ('ufw',), 'units': ('ufw',), 'desc': 'Host Inbound Access Firewall'},
         {'name': 'ssh', 'display': 'SSH Remote Access', 'icon': 'ti ti-terminal-2', 'cmds': ('sshd',), 'units': ('ssh', 'sshd'), 'desc': 'Secure Shell Remote Administration'},
         {'name': 'postfix', 'display': 'Postfix Mail Server', 'icon': 'ti ti-mail', 'cmds': ('postfix',), 'units': ('postfix@-', 'postfix'), 'desc': 'Mail Transport Agent for Outbound & Inbound Email (Ports 25 & 587)'},
         {'name': 'dovecot', 'display': 'Dovecot IMAP Server', 'icon': 'ti ti-inbox', 'cmds': ('dovecot',), 'units': ('dovecot',), 'desc': 'Secure IMAP/POP3 Mail Storage Server (Ports 993 & 995)'},
-    ]
+    ])
 
-    for s in services_list:
+    services_list = []
+    for s in candidate_daemons:
         is_installed = bool(_find_bin(*s['cmds']))
         if not is_installed and s['name'] == 'postgresql':
             pg_lib = Path('/usr/lib/postgresql')
             is_installed = pg_lib.exists() and any(pg_lib.glob('*/bin/postgres'))
         if not is_installed:
-            s['status'] = 'not_installed'
-        else:
-            s['status'] = 'stopped'
-            for unit in s['units']:
-                try:
-                    res = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=2)
-                    if res.stdout.strip() == 'active':
-                        s['status'] = 'running'
-                        if unit != 'postfix@-':
-                            s['name'] = unit
-                        break
-                except Exception:
-                    pass
+            continue
+        s['status'] = 'stopped'
+        for unit in s['units']:
+            try:
+                res = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=2)
+                if res.stdout.strip() == 'active':
+                    s['status'] = 'running'
+                    if unit != 'postfix@-':
+                        s['name'] = unit
+                    break
+            except Exception:
+                pass
+        services_list.append(s)
 
-    if db_tools['mariadb_installed']:
+    if db_tools['mariadb_installed'] and db_tools['phpmyadmin_installed']:
         services_list.append({
             'name': 'phpmyadmin',
             'display': 'phpMyAdmin',
             'icon': 'ti ti-table',
             'desc': 'Web administration tool for MariaDB / MySQL',
-            'status': 'running' if db_tools['phpmyadmin_installed'] else 'not_installed',
+            'status': 'running',
             'is_web_tool': True,
-            'launch_url': '/services/db-tool/phpmyadmin/' if db_tools['phpmyadmin_installed'] else '',
+            'launch_url': '/services/db-tool/phpmyadmin/',
         })
 
-    if db_tools['postgresql_installed']:
-        pg4_status = 'not_installed'
-        if db_tools['pgadmin4_installed']:
-            pg4_status = 'running' if db_tools['pgadmin4_running'] else 'stopped'
+    if db_tools['postgresql_installed'] and db_tools['pgadmin4_installed']:
         services_list.append({
             'name': 'pgadmin4',
             'display': 'pgAdmin 4',
             'icon': 'ti ti-brand-databricks',
             'desc': 'Web administration tool for PostgreSQL',
-            'status': pg4_status,
-            'launch_url': '/services/db-tool/pgadmin4/' if db_tools['pgadmin4_installed'] else '',
+            'status': 'running' if db_tools['pgadmin4_running'] else 'stopped',
+            'launch_url': '/services/db-tool/pgadmin4/',
         })
 
     from services.mail import is_snappymail_installed
-    snappymail_installed = is_snappymail_installed()
-    services_list.append({
-        'name': 'snappymail',
-        'display': 'SnappyMail Webmail',
-        'icon': 'ti ti-brand-chrome',
-        'desc': 'Modern lightweight webmail client for virtual mailboxes',
-        'status': 'running' if snappymail_installed else 'not_installed',
-        'is_web_tool': True,
-        'launch_url': '/snappymail/' if snappymail_installed else '',
-    })
+    if is_snappymail_installed():
+        services_list.append({
+            'name': 'snappymail',
+            'display': 'SnappyMail Webmail',
+            'icon': 'ti ti-brand-chrome',
+            'desc': 'Modern lightweight webmail client for virtual mailboxes',
+            'status': 'running',
+            'is_web_tool': True,
+            'launch_url': '/snappymail/',
+        })
 
     return render(request, 'admin/services.html', {
         **_sidebar_context('services'),
@@ -1109,140 +1003,6 @@ def admin_db_tool_launch(request, tool):
         return launch_db_tool(request, tool, actor)
     messages.error(request, 'Requested database admin tool is not available.')
     return redirect('admin_services_status')
-
-
-def admin_service_install_stream(request):
-    """Streaming SSE endpoint for service installation (prevents Gunicorn timeouts and apt lock aborts)."""
-    if request.method != 'POST':
-        return JsonResponse({'error': 'POST required'}, status=405)
-
-    service_name = (request.POST.get('service') or '').strip()
-    actor_email = getattr(getattr(request, 'panel_user', None), 'email', '') or ''
-    admin_email_setting = SystemSetting.get('admin_email', '').strip() or actor_email
-
-    from services.database import (
-        configure_db_admin_webserver,
-        configure_pgadmin4_runtime,
-        is_mariadb_installed,
-        is_postgresql_installed,
-    )
-    from services.database.manager import _priv_prefix
-
-    pkg_map = {
-        'nginx': ['nginx'],
-        'mariadb': ['mariadb-server', 'mariadb-client'],
-        'postgresql': ['postgresql', 'postgresql-contrib'],
-        'php8.3-fpm': ['php8.3-fpm', 'php8.3-mysql', 'php8.3-pgsql', 'php8.3-curl', 'php8.3-zip', 'php8.3-gd', 'php8.3-mbstring', 'php8.3-xml'],
-        'ufw': ['ufw'],
-        'phpmyadmin': ['phpmyadmin', 'php-mysql', 'php-mbstring', 'php-xml'],
-        'pgadmin4': ['pgadmin4-web'],
-        'postfix': ['postfix', 'opendkim', 'opendkim-tools'],
-        'dovecot': ['dovecot-core', 'dovecot-imapd', 'dovecot-pop3d', 'dovecot-lmtpd', 'dovecot-sieve', 'dovecot-managesieved'],
-        'snappymail': [],
-    }
-    if service_name not in pkg_map:
-        return JsonResponse({'error': f'Unsupported service: {service_name}'}, status=400)
-
-    if service_name == 'phpmyadmin' and not is_mariadb_installed():
-        return JsonResponse({'error': 'MariaDB / MySQL must be installed before phpMyAdmin.'}, status=400)
-    if service_name == 'pgadmin4' and not is_postgresql_installed():
-        return JsonResponse({'error': 'PostgreSQL must be installed before pgAdmin 4.'}, status=400)
-
-    def event_stream():
-        def sse(payload):
-            return f"data: {json.dumps(payload)}\n\n"
-
-        if service_name == 'snappymail':
-            from services.mail import install_snappymail
-            yield sse({'status': 'running', 'percent': 30, 'step': 'Downloading SnappyMail...', 'line': '>> Fetching SnappyMail release & configuring Dovecot SSO...'})
-            sm_res = install_snappymail()
-            if not sm_res.get('success'):
-                yield sse({'status': 'error', 'percent': 100, 'error': sm_res.get('error', 'SnappyMail installation failed.')})
-                return
-            yield sse({'status': 'complete', 'percent': 100, 'step': 'SnappyMail Webmail ready', 'line': f">> SnappyMail installed at {sm_res.get('path')} and wired at /snappymail/"})
-            return
-
-        has_error = False
-        pkgs = pkg_map[service_name]
-
-        yield sse({'status': 'running', 'percent': 10, 'step': f'Preparing {service_name}...', 'line': f'>> Recovering any interrupted dpkg state and waiting for APT lock...'})
-        for line in _stream_cmd(['dpkg', '--configure', '-a']):
-            yield sse({'status': 'running', 'percent': 14, 'step': 'Checking package state...', 'line': line})
-
-        if service_name == 'pgadmin4':
-            yield sse({'status': 'running', 'percent': 20, 'step': 'Adding pgAdmin 4 repository...', 'line': '>> Configuring official pgAdmin 4 APT repository...'})
-            codename = get_os_info().get('codename') or 'noble'
-            keyring_path = '/etc/apt/keyrings/packages-pgadmin-org.gpg'
-            prefix = _priv_prefix()
-            if not Path(keyring_path).exists():
-                subprocess.run(prefix + ['mkdir', '-p', '/etc/apt/keyrings'], capture_output=True, timeout=5)
-                key_dl = subprocess.run(['curl', '-fsSL', 'https://www.pgadmin.org/static/packages_pgadmin_org.pub'], capture_output=True, timeout=30)
-                if key_dl.returncode == 0 and key_dl.stdout:
-                    subprocess.run(prefix + ['gpg', '--dearmor', '--yes', '-o', keyring_path], input=key_dl.stdout, capture_output=True, timeout=15)
-                else:
-                    yield sse({'status': 'error', 'percent': 100, 'error': 'Failed to download pgAdmin GPG signing key.'})
-                    return
-            from services.webserver.manager import _write_privileged_file as _wpf
-            _wpf(Path('/etc/apt/sources.list.d/pgadmin4.list'), f"deb [signed-by={keyring_path}] https://ftp.postgresql.org/pub/pgadmin/pgadmin4/apt/{codename} pgadmin4 main\n")
-
-        yield sse({'status': 'running', 'percent': 28, 'step': 'Updating APT index...', 'line': '>> Running apt-get update...'})
-        for line in _stream_cmd(['apt-get', '-o', 'DPkg::Lock::Timeout=120', 'update', '-y']):
-            yield sse({'status': 'running', 'percent': 35, 'step': 'Updating APT index...', 'line': line})
-
-        if service_name == 'phpmyadmin' and shutil.which('debconf-set-selections'):
-            subprocess.run(
-                _priv_prefix() + ['debconf-set-selections'],
-                input="phpmyadmin phpmyadmin/dbconfig-install boolean false\nphpmyadmin phpmyadmin/reconfigure-webserver multiselect\n",
-                text=True,
-                capture_output=True,
-                timeout=10,
-            )
-
-        yield sse({'status': 'running', 'percent': 45, 'step': f'Installing {service_name}...', 'line': f'>> Installing packages: {" ".join(pkgs)}'})
-        for line in _stream_cmd(['apt-get', '-o', 'DPkg::Lock::Timeout=120', 'install', '-y'] + pkgs):
-            if line.startswith('>> [ERROR]'):
-                has_error = True
-            yield sse({'status': 'running', 'percent': 72, 'step': f'Installing {service_name}...', 'line': line})
-
-        if has_error:
-            yield sse({'status': 'error', 'percent': 100, 'error': f'Failed to install {service_name}. Check output above.'})
-            return
-
-        if service_name == 'pgadmin4':
-            yield sse({'status': 'running', 'percent': 86, 'step': 'Configuring pgAdmin 4 service & Nginx...', 'line': '>> Initializing pgAdmin 4 database, systemd service, and web proxy...'})
-            cfg_res = configure_pgadmin4_runtime(admin_email=admin_email_setting)
-            if not cfg_res.get('success'):
-                yield sse({'status': 'error', 'percent': 100, 'error': cfg_res.get('error', 'pgAdmin 4 configuration failed')})
-                return
-            yield sse({
-                'status': 'complete',
-                'percent': 100,
-                'step': 'pgAdmin 4 installed and running',
-                'line': f">> pgAdmin 4 ready! Login Email: {cfg_res.get('email')} | Password: {cfg_res.get('password')}",
-            })
-            return
-
-        if service_name == 'phpmyadmin':
-            from services.database import ensure_phpmyadmin_signon_configured
-            ensure_phpmyadmin_signon_configured()
-            configure_db_admin_webserver()
-            yield sse({'status': 'complete', 'percent': 100, 'step': 'phpMyAdmin ready', 'line': '>> phpMyAdmin configured successfully.'})
-            return
-
-        daemon_name = 'mariadb' if service_name == 'mariadb' else service_name
-        _run_privileged(['systemctl', 'enable', '--now', daemon_name], timeout=15)
-        if service_name in ('postfix', 'dovecot'):
-            from services.mail import configure_mail_stack
-            _run_privileged(['systemctl', 'enable', '--now', 'opendkim'], timeout=10)
-            configure_mail_stack()
-        else:
-            configure_db_admin_webserver()
-        yield sse({'status': 'complete', 'percent': 100, 'step': f'{service_name} installed', 'line': f'>> {service_name} enabled and configured.'})
-
-    resp = StreamingHttpResponse(event_stream(), content_type='text/event-stream')
-    resp['Cache-Control'] = 'no-cache'
-    resp['X-Accel-Buffering'] = 'no'
-    return resp
 
 
 def admin_ftp_service(request):
@@ -2436,6 +2196,321 @@ PHP_RUNTIME_DEFS = [
 ]
 
 
+W3PACKAGER_SERVICE_DEFS = [
+    {
+        'key': 'mariadb',
+        'name': 'MariaDB Database Server',
+        'pkg_name': 'mariadb-server',
+        'pkgs': ['mariadb-server', 'mariadb-client'],
+        'category': 'Database',
+        'icon': 'ti ti-database',
+        'requires': '',
+        'description': 'Relational MySQL-compatible SQL database engine.',
+    },
+    {
+        'key': 'postgresql',
+        'name': 'PostgreSQL Database Server',
+        'pkg_name': 'postgresql',
+        'pkgs': ['postgresql', 'postgresql-contrib'],
+        'category': 'Database',
+        'icon': 'ti ti-database-import',
+        'requires': '',
+        'description': 'Advanced object-relational SQL database engine.',
+    },
+    {
+        'key': 'phpmyadmin',
+        'name': 'phpMyAdmin',
+        'pkg_name': 'phpmyadmin',
+        'pkgs': ['phpmyadmin', 'php-mysql', 'php-mbstring', 'php-xml'],
+        'category': 'Database Tools',
+        'icon': 'ti ti-table',
+        'requires': 'mariadb',
+        'description': 'Web administration tool for MariaDB / MySQL (requires MariaDB).',
+    },
+    {
+        'key': 'pgadmin4',
+        'name': 'pgAdmin 4',
+        'pkg_name': 'pgadmin4-web',
+        'pkgs': ['pgadmin4-web'],
+        'category': 'Database Tools',
+        'icon': 'ti ti-brand-databricks',
+        'requires': 'postgresql',
+        'description': 'Web administration tool for PostgreSQL (requires PostgreSQL).',
+    },
+    {
+        'key': 'postfix',
+        'name': 'Postfix Mail Server',
+        'pkg_name': 'postfix',
+        'pkgs': ['postfix', 'opendkim', 'opendkim-tools'],
+        'category': 'Mail',
+        'icon': 'ti ti-mail',
+        'requires': '',
+        'description': 'Mail Transport Agent with OpenDKIM for outbound and inbound email.',
+    },
+    {
+        'key': 'dovecot',
+        'name': 'Dovecot IMAP Server',
+        'pkg_name': 'dovecot-core',
+        'pkgs': ['dovecot-core', 'dovecot-imapd', 'dovecot-pop3d', 'dovecot-lmtpd', 'dovecot-sieve', 'dovecot-managesieved'],
+        'category': 'Mail',
+        'icon': 'ti ti-inbox',
+        'requires': '',
+        'description': 'Secure IMAP/POP3 mail storage server with Sieve filtering.',
+    },
+    {
+        'key': 'snappymail',
+        'name': 'SnappyMail Webmail',
+        'pkg_name': 'snappymail',
+        'pkgs': [],
+        'category': 'Mail',
+        'icon': 'ti ti-brand-chrome',
+        'requires': '',
+        'description': 'Modern lightweight webmail client for virtual mailboxes.',
+    },
+    {
+        'key': 'ufw',
+        'name': 'UFW Host Firewall',
+        'pkg_name': 'ufw',
+        'pkgs': ['ufw'],
+        'category': 'Security',
+        'icon': 'ti ti-shield',
+        'requires': '',
+        'description': 'Host inbound access firewall (Uncomplicated Firewall).',
+    },
+]
+_W3PACKAGER_SERVICE_MAP = {s['key']: s for s in W3PACKAGER_SERVICE_DEFS}
+
+
+def _get_w3packager_service_components(installed_pkgs: set) -> list[dict]:
+    """Build W3Packager server service catalog entries with live install state."""
+    from services.database import get_db_admin_tools_status
+    from services.mail import is_snappymail_installed
+
+    db_tools = get_db_admin_tools_status()
+    installed_map = {
+        'mariadb': db_tools['mariadb_installed'],
+        'postgresql': db_tools['postgresql_installed'],
+        'phpmyadmin': db_tools['phpmyadmin_installed'],
+        'pgadmin4': db_tools['pgadmin4_installed'],
+        'postfix': ('postfix' in installed_pkgs) or bool(_find_bin('postfix')),
+        'dovecot': ('dovecot-core' in installed_pkgs) or bool(_find_bin('dovecot')),
+        'snappymail': is_snappymail_installed(),
+        'ufw': ('ufw' in installed_pkgs) or bool(_find_bin('ufw')),
+    }
+    return [
+        {**s, 'installed': bool(installed_map.get(s['key'], False))}
+        for s in W3PACKAGER_SERVICE_DEFS
+    ]
+
+
+def _w3packager_payload_list(payload, key: str) -> list[str]:
+    if hasattr(payload, 'getlist'):
+        vals = payload.getlist(key)
+    else:
+        vals = payload.get(key, [])
+        if isinstance(vals, str):
+            vals = [vals]
+        elif not isinstance(vals, list):
+            vals = list(vals or [])
+    return [str(v).strip() for v in vals if str(v).strip()]
+
+
+def _configure_pgadmin4_apt_repo() -> tuple[bool, str]:
+    """Configure official pgAdmin 4 APT repository and GPG key."""
+    from services.database.manager import _priv_prefix
+    from services.webserver.manager import _write_privileged_file as _wpf
+
+    codename = get_os_info().get('codename') or 'noble'
+    keyring_path = '/etc/apt/keyrings/packages-pgadmin-org.gpg'
+    prefix = _priv_prefix()
+    if not Path(keyring_path).exists():
+        subprocess.run(prefix + ['mkdir', '-p', '/etc/apt/keyrings'], capture_output=True, timeout=5)
+        key_dl = subprocess.run(
+            ['curl', '-fsSL', 'https://www.pgadmin.org/static/packages_pgadmin_org.pub'],
+            capture_output=True,
+            timeout=30,
+        )
+        if key_dl.returncode == 0 and key_dl.stdout:
+            subprocess.run(
+                prefix + ['gpg', '--dearmor', '--yes', '-o', keyring_path],
+                input=key_dl.stdout,
+                capture_output=True,
+                timeout=15,
+            )
+        else:
+            return False, 'Failed to download pgAdmin GPG signing key.'
+    _wpf(
+        Path('/etc/apt/sources.list.d/pgadmin4.list'),
+        f"deb [signed-by={keyring_path}] https://ftp.postgresql.org/pub/pgadmin/pgadmin4/apt/{codename} pgadmin4 main\n",
+    )
+    return True, ''
+
+
+def _save_w3packager_custom_profile(
+    save_profile_name: str,
+    selected_runtimes: list[str],
+    selected_extensions: list[str],
+    selected_web: list[str],
+    selected_cli: list[str],
+    selected_services: list[str],
+) -> None:
+    saved_raw = SystemSetting.get('w3packager_saved_profiles', '[]')
+    try:
+        saved = json.loads(saved_raw)
+    except Exception:
+        saved = []
+    profile_obj = {
+        'id': f"custom_{re.sub(r'[^a-zA-Z0-9_]', '', save_profile_name.lower().replace(' ', '_'))}",
+        'name': save_profile_name,
+        'badge': 'Custom',
+        'badge_class': 'text-purple-700 bg-purple-50 border-purple-200',
+        'description': f"User profile: PHP {', '.join(selected_runtimes)} + {len(selected_extensions)} extensions",
+        'tags': [f'PHP {v}' for v in selected_runtimes] + [f'{len(selected_extensions)} Extensions'],
+        'runtimes': selected_runtimes,
+        'extensions': [p.split('-', 1)[1] if '-' in p else p for p in selected_extensions],
+        'web': selected_web,
+        'cli': selected_cli,
+        'services': selected_services,
+        'is_custom': True,
+    }
+    saved = [p for p in saved if p.get('id') != profile_obj['id']]
+    saved.append(profile_obj)
+    SystemSetting.set('w3packager_saved_profiles', json.dumps(saved))
+
+
+def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list[str], installed_pkgs: set, catalog: dict) -> tuple[dict | None, str]:
+    """Compute validated install/remove transaction plan from a W3Packager payload."""
+    runtimes_provided = 'selected_runtimes' in payload
+    extensions_provided = 'selected_extensions' in payload
+    web_provided = 'selected_web' in payload
+    cli_provided = 'selected_cli' in payload
+    services_provided = 'selected_services' in payload
+
+    if runtimes_provided:
+        selected_runtimes = _w3packager_payload_list(payload, 'selected_runtimes')
+        if default_php not in selected_runtimes:
+            selected_runtimes.append(default_php)
+    else:
+        selected_runtimes = list(installed_runtimes)
+
+    if extensions_provided:
+        selected_extensions = _w3packager_payload_list(payload, 'selected_extensions')
+    else:
+        selected_extensions = [e['pkg_name'] for e in catalog['all_extensions'] if e['installed']]
+
+    if web_provided:
+        selected_web = _w3packager_payload_list(payload, 'selected_web')
+        if 'nginx' not in selected_web:
+            selected_web.append('nginx')
+    else:
+        selected_web = [w['key'] for w in catalog['web_components'] if w['installed']]
+
+    if cli_provided:
+        selected_cli = _w3packager_payload_list(payload, 'selected_cli')
+    else:
+        selected_cli = [c['key'] for c in catalog['cli_runtimes'] if c['installed']]
+
+    installed_services = [s['key'] for s in catalog['service_components'] if s['installed']]
+    if services_provided:
+        selected_services = _w3packager_payload_list(payload, 'selected_services')
+    else:
+        selected_services = list(installed_services)
+
+    # Check domain locks for removed PHP runtimes
+    runtimes_to_remove = [v for v in installed_runtimes if v not in selected_runtimes and v != default_php] if runtimes_provided else []
+    for v in runtimes_to_remove:
+        domain_count = Website.objects.filter(php_version=v).count()
+        if domain_count > 0:
+            return None, f'Cannot remove PHP {v}: Currently used by {domain_count} domain(s). Change domain PHP version in MultiPHP Manager first.'
+
+    # Check service parent dependencies
+    if services_provided:
+        if 'phpmyadmin' in selected_services and 'mariadb' not in selected_services:
+            return None, 'MariaDB Database Server must be installed/selected before phpMyAdmin.'
+        if 'pgadmin4' in selected_services and 'postgresql' not in selected_services:
+            return None, 'PostgreSQL Database Server must be installed/selected before pgAdmin 4.'
+
+    apt_install_pkgs = []
+    apt_remove_pkgs = []
+
+    avail_brotli = get_available_apt_packages(['libnginx-mod-http-brotli-filter', 'libnginx-mod-brotli'])
+    brotli_pkg_name = 'libnginx-mod-http-brotli-filter' if 'libnginx-mod-http-brotli-filter' in avail_brotli else 'libnginx-mod-brotli'
+    web_pkg_map = {
+        'nginx': 'nginx',
+        'brotli': brotli_pkg_name,
+        'certbot': 'python3-certbot-nginx',
+    }
+    cli_pkg_map = {
+        'nodejs': ['nodejs', 'npm'],
+        'composer': ['composer'],
+        'redis-server': ['redis-server'],
+    }
+
+    if runtimes_provided:
+        for v in selected_runtimes:
+            if v not in installed_runtimes:
+                apt_install_pkgs.extend(get_php_runtime_packages(v))
+
+    if extensions_provided or runtimes_provided:
+        for ext_pkg in selected_extensions:
+            if ext_pkg not in installed_pkgs:
+                apt_install_pkgs.append(ext_pkg)
+        for ext_pkg in (e['pkg_name'] for e in catalog['all_extensions']):
+            if ext_pkg in installed_pkgs and ext_pkg not in selected_extensions:
+                apt_remove_pkgs.append(ext_pkg)
+
+    if web_provided:
+        for k, pkg in web_pkg_map.items():
+            if k in selected_web and pkg not in installed_pkgs:
+                apt_install_pkgs.append(pkg)
+            elif k not in selected_web and pkg in installed_pkgs and k != 'nginx':
+                apt_remove_pkgs.append(pkg)
+
+    wp_cli_action = ''
+    if cli_provided:
+        for k, pkgs in cli_pkg_map.items():
+            if k in selected_cli:
+                for p in pkgs:
+                    if p not in installed_pkgs:
+                        apt_install_pkgs.append(p)
+            else:
+                for p in pkgs:
+                    if p in installed_pkgs:
+                        apt_remove_pkgs.append(p)
+        if 'wp-cli' in selected_cli and not shutil.which('wp'):
+            wp_cli_action = 'install'
+        elif 'wp-cli' not in selected_cli and shutil.which('wp'):
+            wp_cli_action = 'remove'
+
+    services_to_install = []
+    services_to_remove = []
+    if services_provided:
+        services_to_install = [s for s in selected_services if s in _W3PACKAGER_SERVICE_MAP and s not in installed_services]
+        services_to_remove = [s for s in installed_services if s not in selected_services]
+        for s in services_to_install:
+            apt_install_pkgs.extend(_W3PACKAGER_SERVICE_MAP[s]['pkgs'])
+        for s in services_to_remove:
+            if s not in ('phpmyadmin', 'pgadmin4', 'snappymail'):
+                apt_remove_pkgs.extend(_W3PACKAGER_SERVICE_MAP[s]['pkgs'])
+
+    for v in runtimes_to_remove:
+        apt_remove_pkgs.append(f'php{v}-*')
+
+    return {
+        'selected_runtimes': selected_runtimes,
+        'selected_extensions': selected_extensions,
+        'selected_web': selected_web,
+        'selected_cli': selected_cli,
+        'selected_services': selected_services,
+        'runtimes_to_remove': runtimes_to_remove,
+        'services_to_install': services_to_install,
+        'services_to_remove': services_to_remove,
+        'apt_install_pkgs': list(dict.fromkeys(apt_install_pkgs)),
+        'apt_remove_pkgs': list(dict.fromkeys(apt_remove_pkgs)),
+        'wp_cli_action': wp_cli_action,
+    }, ''
+
+
 def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
     """Builds the software component catalog filtered strictly to OS-supported components."""
     os_info = get_os_info()
@@ -2628,7 +2703,10 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
             'description': 'In-memory persistent key-value database used for WordPress Object Cache and Laravel queues.',
         })
 
-    # 5. Stack Profiles
+    # 5. Server Services (Databases, DB Admin Tools, Mail, Firewall)
+    service_components = _get_w3packager_service_components(installed_pkgs)
+
+    # 6. Stack Profiles
     wp_php = default_php if default_php in supported_versions else (supported_versions[0] if supported_versions else '8.3')
     profiles = [
         {
@@ -2642,6 +2720,7 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
             'extensions': [e['name'] for e in all_extensions if e['installed']],
             'web': [w['key'] for w in web_components if w['installed']],
             'cli': [c['key'] for c in cli_runtimes if c['installed']],
+            'services': [s['key'] for s in service_components if s['installed']],
             'is_custom': False,
         },
         {
@@ -2719,6 +2798,8 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
         'installed_web': [w['key'] for w in web_components if w['installed']],
         'cli_components': [{'key': c['key'], 'name': c['name'], 'pkg_name': c['pkg_name'], 'installed': c['installed']} for c in cli_runtimes],
         'installed_cli': [c['key'] for c in cli_runtimes if c['installed']],
+        'service_components': [{'key': s['key'], 'name': s['name'], 'pkg_name': s['pkg_name'], 'category': s['category'], 'requires': s['requires'], 'installed': s['installed']} for s in service_components],
+        'installed_services': [s['key'] for s in service_components if s['installed']],
         'profiles': profiles,
     }
 
@@ -2734,6 +2815,7 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
         'all_extensions': all_extensions,
         'web_components': web_components,
         'cli_runtimes': cli_runtimes,
+        'service_components': service_components,
         'profiles': profiles,
         'recommended_profiles': profiles,
         'packager_init_json': json.dumps(packager_init),
@@ -2756,26 +2838,10 @@ def admin_w3packager_provision(request):
     except Exception as e:
         return JsonResponse({'error': f'Invalid request payload: {e}'}, status=400)
 
-    selected_runtimes = payload.get('selected_runtimes', [])
-    selected_extensions = payload.get('selected_extensions', [])
-    selected_web = payload.get('selected_web', [])
-    selected_cli = payload.get('selected_cli', [])
-    save_profile_name = payload.get('save_profile_name', '').strip()
-
-    if isinstance(selected_runtimes, str):
-        selected_runtimes = [selected_runtimes]
-    if isinstance(selected_extensions, str):
-        selected_extensions = [selected_extensions]
-    if isinstance(selected_web, str):
-        selected_web = [selected_web]
-    if isinstance(selected_cli, str):
-        selected_cli = [selected_cli]
-
+    save_profile_name = (payload.get('save_profile_name') or '').strip()
     default_php = SystemSetting.get('default_php', '8.3')
-    if default_php not in selected_runtimes:
-        selected_runtimes.append(default_php)
-    if 'nginx' not in selected_web:
-        selected_web.append('nginx')
+    actor_email = getattr(getattr(request, 'panel_user', None), 'email', '') or ''
+    admin_email_setting = SystemSetting.get('admin_email', '').strip() or actor_email
 
     def event_stream():
         def sse(data_dict):
@@ -2800,31 +2866,39 @@ def admin_w3packager_provision(request):
         yield sse({
             'status': 'running',
             'percent': 12,
-            'step': 'Validating runtime selections and domain bindings...',
-            'line': '>> [1/5] Validating runtime selections and virtual host bindings...'
+            'step': 'Validating selections and dependencies...',
+            'line': '>> [1/5] Validating runtime selections, services, and domain bindings...'
         })
 
         installed_runtimes = get_installed_php_versions()
         installed_pkgs = get_installed_dpkg_packages()
+        catalog = get_w3packager_catalog()
+        plan, plan_err = _resolve_w3packager_plan(payload, default_php, installed_runtimes, installed_pkgs, catalog)
+        if plan_err:
+            yield sse({
+                'status': 'error',
+                'percent': 15,
+                'step': 'Validation failed',
+                'line': f'>> [FATAL] {plan_err}',
+                'error': plan_err,
+            })
+            return
 
-        # Check domain locks
-        runtimes_to_remove = [v for v in installed_runtimes if v not in selected_runtimes and v != default_php]
-        for v in runtimes_to_remove:
-            domain_count = Website.objects.filter(php_version=v).count()
-            if domain_count > 0:
-                yield sse({
-                    'status': 'error',
-                    'percent': 15,
-                    'step': 'Validation failed: Domain lock active',
-                    'line': f'>> [FATAL] Cannot remove PHP {v}: Currently used by {domain_count} domain(s). Change domain PHP version in MultiPHP Manager first.',
-                    'error': f'PHP {v} in use by {domain_count} domain(s)'
-                })
-                return
+        selected_runtimes = plan['selected_runtimes']
+        selected_extensions = plan['selected_extensions']
+        selected_web = plan['selected_web']
+        selected_cli = plan['selected_cli']
+        selected_services = plan['selected_services']
+        runtimes_to_remove = plan['runtimes_to_remove']
+        services_to_install = plan['services_to_install']
+        services_to_remove = plan['services_to_remove']
+        apt_install_pkgs = plan['apt_install_pkgs']
+        apt_remove_pkgs = plan['apt_remove_pkgs']
 
         yield sse({
             'status': 'running',
             'percent': 18,
-            'step': 'Domain dependency validation passed',
+            'step': 'Dependency validation passed',
             'line': f'>> [1/5] Validation passed. Active websites: {Website.objects.count()}. Default PHP: {default_php}.'
         })
 
@@ -2836,59 +2910,6 @@ def admin_w3packager_provision(request):
             'line': '>> [2/5] Resolving package dependency graph...'
         })
 
-        apt_install_pkgs = []
-        apt_remove_pkgs = []
-
-        avail_brotli = get_available_apt_packages(['libnginx-mod-http-brotli-filter', 'libnginx-mod-brotli'])
-        brotli_pkg_name = 'libnginx-mod-http-brotli-filter' if 'libnginx-mod-http-brotli-filter' in avail_brotli else 'libnginx-mod-brotli'
-        certbot_pkg_name = 'python3-certbot-nginx'
-
-        web_pkg_map = {
-            'nginx': 'nginx',
-            'brotli': brotli_pkg_name,
-            'certbot': certbot_pkg_name,
-        }
-        cli_pkg_map = {
-            'nodejs': ['nodejs', 'npm'],
-            'composer': ['composer'],
-            'redis-server': ['redis-server'],
-        }
-
-        # Runtimes to install
-        runtimes_to_install = [v for v in selected_runtimes if v not in installed_runtimes]
-        for v in runtimes_to_install:
-            apt_install_pkgs.extend(get_php_runtime_packages(v))
-
-        # Extensions to install & remove
-        for ext_pkg in selected_extensions:
-            if ext_pkg not in installed_pkgs:
-                apt_install_pkgs.append(ext_pkg)
-
-        catalog = get_w3packager_catalog()
-        all_known_ext_pkgs = [e['pkg_name'] for e in catalog['all_extensions']]
-        for ext_pkg in all_known_ext_pkgs:
-            if ext_pkg in installed_pkgs and ext_pkg not in selected_extensions:
-                apt_remove_pkgs.append(ext_pkg)
-
-        # Web components
-        for k, pkg in web_pkg_map.items():
-            if k in selected_web and pkg not in installed_pkgs:
-                apt_install_pkgs.append(pkg)
-            elif k not in selected_web and pkg in installed_pkgs and k != 'nginx':
-                apt_remove_pkgs.append(pkg)
-
-        # CLI components
-        for k, pkgs in cli_pkg_map.items():
-            if k in selected_cli:
-                for p in pkgs:
-                    if p not in installed_pkgs:
-                        apt_install_pkgs.append(p)
-            else:
-                for p in pkgs:
-                    if p in installed_pkgs:
-                        apt_remove_pkgs.append(p)
-
-        # Runtimes to remove
         for v in runtimes_to_remove:
             yield sse({
                 'status': 'running',
@@ -2898,10 +2919,16 @@ def admin_w3packager_provision(request):
             })
             subprocess.run(['systemctl', 'stop', f'php{v}-fpm'], capture_output=True)
             subprocess.run(['systemctl', 'disable', f'php{v}-fpm'], capture_output=True)
-            apt_remove_pkgs.append(f'php{v}-*')
 
-        apt_install_pkgs = list(dict.fromkeys(apt_install_pkgs))
-        apt_remove_pkgs = list(dict.fromkeys(apt_remove_pkgs))
+        for svc in services_to_remove:
+            if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
+                yield sse({
+                    'status': 'running',
+                    'percent': 26,
+                    'step': f'Stopping service {svc}...',
+                    'line': f'>> Stopping service {svc} before removal...'
+                })
+                _run_privileged(['systemctl', 'stop', svc], timeout=10)
 
         yield sse({
             'status': 'running',
@@ -2916,16 +2943,32 @@ def admin_w3packager_provision(request):
             'line': f'>> Target install list ({len(apt_install_pkgs)}): {", ".join(apt_install_pkgs) or "None"}'
         })
 
-        # 3. APT Removal Transaction
-        if apt_remove_pkgs:
-            yield sse({
-                'status': 'running',
-                'percent': 35,
-                'step': 'Executing APT removal transaction...',
-                'line': f'>> [3/5] Executing APT removal transaction ({len(apt_remove_pkgs)} packages)...'
-            })
-            for line in _stream_cmd(['apt-get', 'remove', '-y', '--purge'] + apt_remove_pkgs):
-                yield sse({'status': 'running', 'percent': 42, 'step': 'Removing obsolete packages...', 'line': line})
+        # 3. Removals
+        if apt_remove_pkgs or services_to_remove:
+            if apt_remove_pkgs:
+                yield sse({
+                    'status': 'running',
+                    'percent': 35,
+                    'step': 'Executing APT removal transaction...',
+                    'line': f'>> [3/5] Executing APT removal transaction ({len(apt_remove_pkgs)} packages)...'
+                })
+                for line in _stream_cmd(['apt-get', 'remove', '-y', '--purge'] + apt_remove_pkgs):
+                    yield sse({'status': 'running', 'percent': 40, 'step': 'Removing obsolete packages...', 'line': line})
+
+            from services.database import configure_db_admin_webserver, uninstall_pgadmin4, uninstall_phpmyadmin
+            from services.mail import uninstall_snappymail
+            for svc in services_to_remove:
+                if svc == 'phpmyadmin':
+                    yield sse({'status': 'running', 'percent': 42, 'step': 'Removing phpMyAdmin...', 'line': '>> Uninstalling phpMyAdmin...'})
+                    uninstall_phpmyadmin()
+                elif svc == 'pgadmin4':
+                    yield sse({'status': 'running', 'percent': 43, 'step': 'Removing pgAdmin 4...', 'line': '>> Uninstalling pgAdmin 4...'})
+                    uninstall_pgadmin4()
+                elif svc == 'snappymail':
+                    yield sse({'status': 'running', 'percent': 44, 'step': 'Removing SnappyMail...', 'line': '>> Uninstalling SnappyMail Webmail...'})
+                    uninstall_snappymail()
+            if any(s in services_to_remove for s in ('mariadb', 'postgresql')):
+                configure_db_admin_webserver()
         else:
             yield sse({
                 'status': 'running',
@@ -2934,33 +2977,70 @@ def admin_w3packager_provision(request):
                 'line': '>> [3/5] No packages marked for removal. Skipping step.'
             })
 
-        # 4. APT Installation Transaction
+        # 4. Installations
         if apt_install_pkgs:
+            if 'pgadmin4' in services_to_install:
+                yield sse({'status': 'running', 'percent': 47, 'step': 'Adding pgAdmin 4 repository...', 'line': '>> Configuring official pgAdmin 4 APT repository...'})
+                repo_ok, repo_err = _configure_pgadmin4_apt_repo()
+                if not repo_ok:
+                    yield sse({'status': 'error', 'percent': 100, 'error': repo_err})
+                    return
+
+            if 'phpmyadmin' in services_to_install and shutil.which('debconf-set-selections'):
+                from services.database.manager import _priv_prefix
+                subprocess.run(
+                    _priv_prefix() + ['debconf-set-selections'],
+                    input="phpmyadmin phpmyadmin/dbconfig-install boolean false\nphpmyadmin phpmyadmin/reconfigure-webserver multiselect\n",
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+
+            yield sse({'status': 'running', 'percent': 50, 'step': 'Updating APT index...', 'line': '>> [4/5] Refreshing APT package index...'})
+            for line in _stream_cmd(['apt-get', '-o', 'DPkg::Lock::Timeout=120', 'update', '-y']):
+                yield sse({'status': 'running', 'percent': 54, 'step': 'Updating APT index...', 'line': line})
+
             yield sse({
                 'status': 'running',
-                'percent': 50,
+                'percent': 58,
                 'step': 'Executing APT installation transaction...',
                 'line': f'>> [4/5] Executing APT installation transaction ({len(apt_install_pkgs)} packages)...'
             })
-            for line in _stream_cmd(['apt-get', 'install', '-y'] + apt_install_pkgs):
-                yield sse({'status': 'running', 'percent': 70, 'step': 'Installing packages via APT...', 'line': line})
+            has_install_err = False
+            for line in _stream_cmd(['apt-get', '-o', 'DPkg::Lock::Timeout=120', 'install', '-y'] + apt_install_pkgs):
+                if line.startswith('>> [ERROR]'):
+                    has_install_err = True
+                yield sse({'status': 'running', 'percent': 72, 'step': 'Installing packages via APT...', 'line': line})
+            if has_install_err:
+                yield sse({'status': 'error', 'percent': 100, 'error': 'APT installation failed. Check output above.'})
+                return
         else:
             yield sse({
                 'status': 'running',
                 'percent': 75,
-                'step': 'No new packages to install',
-                'line': '>> [4/5] No new packages to install. Skipping step.'
+                'step': 'No new APT packages to install',
+                'line': '>> [4/5] No new APT packages to install. Skipping APT install.'
             })
 
         # WP-CLI handling
-        if 'wp-cli' in selected_cli and not shutil.which('wp'):
+        if plan['wp_cli_action'] == 'install':
             yield sse({'status': 'running', 'percent': 78, 'step': 'Installing WP-CLI...', 'line': '>> Installing WP-CLI binary...'})
             _install_wp_cli()
             yield sse({'status': 'running', 'percent': 80, 'step': 'WP-CLI installed', 'line': '>> WP-CLI installed to /usr/local/bin/wp'})
-        elif 'wp-cli' not in selected_cli and shutil.which('wp'):
+        elif plan['wp_cli_action'] == 'remove':
             yield sse({'status': 'running', 'percent': 78, 'step': 'Removing WP-CLI...', 'line': '>> Removing WP-CLI binary...'})
             _remove_wp_cli()
             yield sse({'status': 'running', 'percent': 80, 'step': 'WP-CLI removed', 'line': '>> WP-CLI binary removed.'})
+
+        # SnappyMail install (release archive + SSO config)
+        if 'snappymail' in services_to_install:
+            from services.mail import install_snappymail
+            yield sse({'status': 'running', 'percent': 82, 'step': 'Installing SnappyMail Webmail...', 'line': '>> Fetching SnappyMail release & configuring Dovecot SSO...'})
+            sm_res = install_snappymail()
+            if not sm_res.get('success'):
+                yield sse({'status': 'error', 'percent': 100, 'error': sm_res.get('error', 'SnappyMail installation failed.')})
+                return
+            yield sse({'status': 'running', 'percent': 84, 'step': 'SnappyMail Webmail ready', 'line': f">> SnappyMail installed at {sm_res.get('path')} and wired at /snappymail/"})
 
         # 5. Services configuration & health checks
         yield sse({
@@ -2969,6 +3049,34 @@ def admin_w3packager_provision(request):
             'step': 'Configuring and restarting daemons...',
             'line': '>> [5/5] Configuring and restarting system daemons...'
         })
+
+        for svc in services_to_install:
+            if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
+                _run_privileged(['systemctl', 'enable', '--now', svc], timeout=15)
+
+        if any(s in services_to_install for s in ('postfix', 'dovecot')):
+            from services.mail import configure_mail_stack
+            _run_privileged(['systemctl', 'enable', '--now', 'opendkim'], timeout=10)
+            configure_mail_stack()
+
+        if 'phpmyadmin' in services_to_install:
+            from services.database import configure_db_admin_webserver, ensure_phpmyadmin_signon_configured
+            ensure_phpmyadmin_signon_configured()
+            configure_db_admin_webserver()
+            yield sse({'status': 'running', 'percent': 87, 'step': 'phpMyAdmin configured', 'line': '>> phpMyAdmin configured successfully.'})
+
+        if 'pgadmin4' in services_to_install:
+            from services.database import configure_pgadmin4_runtime
+            yield sse({'status': 'running', 'percent': 88, 'step': 'Configuring pgAdmin 4 service & Nginx...', 'line': '>> Initializing pgAdmin 4 database, systemd service, and web proxy...'})
+            cfg_res = configure_pgadmin4_runtime(admin_email=admin_email_setting)
+            if not cfg_res.get('success'):
+                yield sse({'status': 'error', 'percent': 100, 'error': cfg_res.get('error', 'pgAdmin 4 configuration failed')})
+                return
+            yield sse({'status': 'running', 'percent': 89, 'step': 'pgAdmin 4 ready', 'line': f">> pgAdmin 4 ready! Login Email: {cfg_res.get('email')} | Password: {cfg_res.get('password')}"})
+
+        if any(s in services_to_install for s in ('mariadb', 'postgresql')):
+            from services.database import configure_db_admin_webserver
+            configure_db_admin_webserver()
 
         newly_installed_runtimes = get_installed_php_versions()
         for v in newly_installed_runtimes:
@@ -2979,7 +3087,7 @@ def admin_w3packager_provision(request):
             status_text = check.stdout.strip()
             yield sse({
                 'status': 'running',
-                'percent': 90,
+                'percent': 91,
                 'step': f'Service {fpm_svc} {status_text}',
                 'line': f'>> Daemon {fpm_svc}: {status_text.upper()}'
             })
@@ -3004,27 +3112,14 @@ def admin_w3packager_provision(request):
 
         # Profile Saving if requested
         if save_profile_name:
-            saved_raw = SystemSetting.get('w3packager_saved_profiles', '[]')
-            try:
-                saved = json.loads(saved_raw)
-            except Exception:
-                saved = []
-            profile_obj = {
-                'id': f"custom_{re.sub(r'[^a-zA-Z0-9_]', '', save_profile_name.lower().replace(' ', '_'))}",
-                'name': save_profile_name,
-                'badge': 'Custom',
-                'badge_class': 'text-purple-700 bg-purple-50 border-purple-200',
-                'description': f"User profile: PHP {', '.join(selected_runtimes)} + {len(selected_extensions)} extensions",
-                'tags': [f'PHP {v}' for v in selected_runtimes] + [f'{len(selected_extensions)} Extensions'],
-                'runtimes': selected_runtimes,
-                'extensions': [p.split('-', 1)[1] if '-' in p else p for p in selected_extensions],
-                'web': selected_web,
-                'cli': selected_cli,
-                'is_custom': True,
-            }
-            saved = [p for p in saved if p.get('id') != profile_obj['id']]
-            saved.append(profile_obj)
-            SystemSetting.set('w3packager_saved_profiles', json.dumps(saved))
+            _save_w3packager_custom_profile(
+                save_profile_name,
+                selected_runtimes,
+                selected_extensions,
+                selected_web,
+                selected_cli,
+                selected_services,
+            )
             yield sse({
                 'status': 'running',
                 'percent': 98,
@@ -3034,11 +3129,6 @@ def admin_w3packager_provision(request):
 
         catalog_new = get_w3packager_catalog()
         packager_init_dict = json.loads(catalog_new['packager_init_json'])
-        final_installed_runtimes = packager_init_dict.get('installed_runtimes', [])
-        final_installed_exts = packager_init_dict.get('installed_extensions', [])
-        final_installed_web = packager_init_dict.get('installed_web', [])
-        final_installed_cli = packager_init_dict.get('installed_cli', [])
-        final_profiles = packager_init_dict.get('profiles', [])
 
         yield sse({
             'status': 'running',
@@ -3056,7 +3146,7 @@ def admin_w3packager_provision(request):
             'status': 'running',
             'percent': 100,
             'step': 'Complete',
-            'line': '>> All requested PHP runtimes, modules, and proxy services are active.'
+            'line': '>> All requested runtimes, services, modules, and tools are active.'
         })
         yield sse({
             'status': 'running',
@@ -3070,13 +3160,14 @@ def admin_w3packager_provision(request):
             'percent': 100,
             'step': 'Stack provisioned successfully',
             'line': 'PROVISION_COMPLETE',
-            'installed_count': len(apt_install_pkgs),
-            'removed_count': len(apt_remove_pkgs),
-            'installed_runtimes': final_installed_runtimes,
-            'installed_extensions': final_installed_exts,
-            'installed_web': final_installed_web,
-            'installed_cli': final_installed_cli,
-            'profiles': final_profiles,
+            'installed_count': len(apt_install_pkgs) + len([s for s in services_to_install if s == 'snappymail']),
+            'removed_count': len(apt_remove_pkgs) + len([s for s in services_to_remove if s in ('phpmyadmin', 'pgadmin4', 'snappymail')]),
+            'installed_runtimes': packager_init_dict.get('installed_runtimes', []),
+            'installed_extensions': packager_init_dict.get('installed_extensions', []),
+            'installed_web': packager_init_dict.get('installed_web', []),
+            'installed_cli': packager_init_dict.get('installed_cli', []),
+            'installed_services': packager_init_dict.get('installed_services', []),
+            'profiles': packager_init_dict.get('profiles', []),
         })
 
     response = StreamingHttpResponse(event_stream(), content_type='text/event-stream')
@@ -3117,147 +3208,124 @@ def admin_w3packager(request):
             if request.headers.get('accept') == 'text/event-stream' or request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
                 return admin_w3packager_provision(request)
 
-            selected_runtimes = request.POST.getlist('selected_runtimes')
-            selected_extensions = request.POST.getlist('selected_extensions')
-            selected_web = request.POST.getlist('selected_web')
-            selected_cli = request.POST.getlist('selected_cli')
             save_profile_name = request.POST.get('save_profile_name', '').strip()
-
-            # Always ensure default_php and nginx are kept
-            if default_php not in selected_runtimes:
-                selected_runtimes.append(default_php)
-            if 'nginx' not in selected_web:
-                selected_web.append('nginx')
-
             installed_runtimes = get_installed_php_versions()
             installed_pkgs = get_installed_dpkg_packages()
-
-            # Check for domain locks on runtimes to be removed
-            runtimes_to_remove = [v for v in installed_runtimes if v not in selected_runtimes and v != default_php]
-            for v in runtimes_to_remove:
-                domain_count = Website.objects.filter(php_version=v).count()
-                if domain_count > 0:
-                    messages.error(request, f"Cannot remove PHP {v}: Currently used by {domain_count} domain(s). Change domain versions in MultiPHP Manager first.")
-                    return redirect('/software/w3packager/?tab=review')
-
-            apt_install_pkgs = []
-            apt_remove_pkgs = []
-
-            avail_brotli = get_available_apt_packages(['libnginx-mod-http-brotli-filter', 'libnginx-mod-brotli'])
-            brotli_pkg_name = 'libnginx-mod-http-brotli-filter' if 'libnginx-mod-http-brotli-filter' in avail_brotli else 'libnginx-mod-brotli'
-            certbot_pkg_name = 'python3-certbot-nginx'
-
-            web_pkg_map = {
-                'nginx': 'nginx',
-                'brotli': brotli_pkg_name,
-                'certbot': certbot_pkg_name,
-            }
-            cli_pkg_map = {
-                'nodejs': ['nodejs', 'npm'],
-                'composer': ['composer'],
-                'redis-server': ['redis-server'],
-            }
-
-            # 1. Runtimes to install
-            runtimes_to_install = [v for v in selected_runtimes if v not in installed_runtimes]
-            for v in runtimes_to_install:
-                apt_install_pkgs.extend(get_php_runtime_packages(v))
-
-            # 2. Extensions to install & remove
-            for ext_pkg in selected_extensions:
-                if ext_pkg not in installed_pkgs:
-                    apt_install_pkgs.append(ext_pkg)
-
             catalog = get_w3packager_catalog()
-            all_known_ext_pkgs = [e['pkg_name'] for e in catalog['all_extensions']]
-            for ext_pkg in all_known_ext_pkgs:
-                if ext_pkg in installed_pkgs and ext_pkg not in selected_extensions:
-                    apt_remove_pkgs.append(ext_pkg)
+            plan, plan_err = _resolve_w3packager_plan(request.POST, default_php, installed_runtimes, installed_pkgs, catalog)
+            if plan_err:
+                messages.error(request, plan_err)
+                return redirect('/software/w3packager/?tab=review')
 
-            # 3. Web components
-            for k, pkg in web_pkg_map.items():
-                if k in selected_web and pkg not in installed_pkgs:
-                    apt_install_pkgs.append(pkg)
-                elif k not in selected_web and pkg in installed_pkgs and k != 'nginx':
-                    apt_remove_pkgs.append(pkg)
+            apt_install_pkgs = plan['apt_install_pkgs']
+            apt_remove_pkgs = plan['apt_remove_pkgs']
+            services_to_install = plan['services_to_install']
+            services_to_remove = plan['services_to_remove']
 
-            # 4. CLI components
-            for k, pkgs in cli_pkg_map.items():
-                if k in selected_cli:
-                    for p in pkgs:
-                        if p not in installed_pkgs:
-                            apt_install_pkgs.append(p)
-                else:
-                    for p in pkgs:
-                        if p in installed_pkgs:
-                            apt_remove_pkgs.append(p)
-
-            # 5. Runtimes to remove
-            for v in runtimes_to_remove:
+            for v in plan['runtimes_to_remove']:
                 subprocess.run(['systemctl', 'stop', f'php{v}-fpm'], capture_output=True)
                 subprocess.run(['systemctl', 'disable', f'php{v}-fpm'], capture_output=True)
-                apt_remove_pkgs.append(f'php{v}-*')
-
-            # Deduplicate package lists
-            apt_install_pkgs = list(dict.fromkeys(apt_install_pkgs))
-            apt_remove_pkgs = list(dict.fromkeys(apt_remove_pkgs))
+            for svc in services_to_remove:
+                if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
+                    _run_privileged(['systemctl', 'stop', svc], timeout=10)
 
             installed_count = len(apt_install_pkgs)
             removed_count = len(apt_remove_pkgs)
             err_msg = ""
 
-            # Execute removals first
             if apt_remove_pkgs:
                 ok, out = _run_apt_transaction(['apt-get', 'remove', '-y', '--purge'] + apt_remove_pkgs)
                 if not ok:
                     err_msg += f" Removal notice: {out[:150]}"
 
-            # Execute installations
+            from services.database import (
+                configure_db_admin_webserver,
+                configure_pgadmin4_runtime,
+                ensure_phpmyadmin_signon_configured,
+                uninstall_pgadmin4,
+                uninstall_phpmyadmin,
+            )
+            from services.mail import configure_mail_stack, install_snappymail, uninstall_snappymail
+
+            for svc in services_to_remove:
+                if svc == 'phpmyadmin':
+                    uninstall_phpmyadmin()
+                    removed_count += 1
+                elif svc == 'pgadmin4':
+                    uninstall_pgadmin4()
+                    removed_count += 1
+                elif svc == 'snappymail':
+                    uninstall_snappymail()
+                    removed_count += 1
+            if any(s in services_to_remove for s in ('mariadb', 'postgresql')):
+                configure_db_admin_webserver()
+
             if apt_install_pkgs:
+                if 'pgadmin4' in services_to_install:
+                    repo_ok, repo_err = _configure_pgadmin4_apt_repo()
+                    if not repo_ok:
+                        err_msg += f" {repo_err}"
+                if 'phpmyadmin' in services_to_install and shutil.which('debconf-set-selections'):
+                    from services.database.manager import _priv_prefix
+                    subprocess.run(
+                        _priv_prefix() + ['debconf-set-selections'],
+                        input="phpmyadmin phpmyadmin/dbconfig-install boolean false\nphpmyadmin phpmyadmin/reconfigure-webserver multiselect\n",
+                        text=True,
+                        capture_output=True,
+                        timeout=10,
+                    )
                 ok, out = _run_apt_transaction(['apt-get', 'install', '-y'] + apt_install_pkgs)
                 if not ok:
                     err_msg += f" Install error: {out[:200]}"
 
-            # Handle WP-CLI (PHAR)
-            if 'wp-cli' in selected_cli and not shutil.which('wp'):
+            if plan['wp_cli_action'] == 'install':
                 _install_wp_cli()
                 installed_count += 1
-            elif 'wp-cli' not in selected_cli and shutil.which('wp'):
+            elif plan['wp_cli_action'] == 'remove':
                 _remove_wp_cli()
                 removed_count += 1
 
-            # Ensure runtimes have active daemons started
-            newly_installed = get_installed_php_versions()
-            for v in newly_installed:
+            if 'snappymail' in services_to_install:
+                sm_res = install_snappymail()
+                if sm_res.get('success'):
+                    installed_count += 1
+                else:
+                    err_msg += f" SnappyMail error: {sm_res.get('error', '')}"
+
+            for svc in services_to_install:
+                if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
+                    _run_privileged(['systemctl', 'enable', '--now', svc], timeout=15)
+            if any(s in services_to_install for s in ('postfix', 'dovecot')):
+                _run_privileged(['systemctl', 'enable', '--now', 'opendkim'], timeout=10)
+                configure_mail_stack()
+            if 'phpmyadmin' in services_to_install:
+                ensure_phpmyadmin_signon_configured()
+                configure_db_admin_webserver()
+            if 'pgadmin4' in services_to_install:
+                actor_email = getattr(getattr(request, 'panel_user', None), 'email', '') or ''
+                admin_email_setting = SystemSetting.get('admin_email', '').strip() or actor_email
+                cfg_res = configure_pgadmin4_runtime(admin_email=admin_email_setting)
+                if not cfg_res.get('success'):
+                    err_msg += f" pgAdmin 4 error: {cfg_res.get('error', '')}"
+            if any(s in services_to_install for s in ('mariadb', 'postgresql')):
+                configure_db_admin_webserver()
+
+            for v in get_installed_php_versions():
                 fpm_svc = f'php{v}-fpm'
                 subprocess.run(['systemctl', 'enable', fpm_svc], capture_output=True)
                 subprocess.run(['systemctl', 'restart', fpm_svc], capture_output=True)
 
             subprocess.run(['systemctl', 'reload', 'nginx'], capture_output=True)
 
-            # Save Profile if requested
             if save_profile_name:
-                saved_raw = SystemSetting.get('w3packager_saved_profiles', '[]')
-                try:
-                    saved = json.loads(saved_raw)
-                except Exception:
-                    saved = []
-                profile_obj = {
-                    'id': f"custom_{re.sub(r'[^a-zA-Z0-9_]', '', save_profile_name.lower().replace(' ', '_'))}",
-                    'name': save_profile_name,
-                    'badge': 'Custom',
-                    'badge_class': 'text-purple-700 bg-purple-50 border-purple-200',
-                    'description': f"User profile: PHP {', '.join(selected_runtimes)} + {len(selected_extensions)} extensions",
-                    'tags': [f'PHP {v}' for v in selected_runtimes] + [f'{len(selected_extensions)} Extensions'],
-                    'runtimes': selected_runtimes,
-                    'extensions': [p.split('-', 1)[1] if '-' in p else p for p in selected_extensions],
-                    'web': selected_web,
-                    'cli': selected_cli,
-                    'is_custom': True,
-                }
-                saved = [p for p in saved if p.get('id') != profile_obj['id']]
-                saved.append(profile_obj)
-                SystemSetting.set('w3packager_saved_profiles', json.dumps(saved))
+                _save_w3packager_custom_profile(
+                    save_profile_name,
+                    plan['selected_runtimes'],
+                    plan['selected_extensions'],
+                    plan['selected_web'],
+                    plan['selected_cli'],
+                    plan['selected_services'],
+                )
 
             if err_msg:
                 messages.warning(request, f"Stack provisioned with warnings: {err_msg}")

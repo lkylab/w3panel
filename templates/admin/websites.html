@@ -32,8 +32,8 @@
                 <p class="text-xs text-amber-700 mt-0.5">Sites can be registered in the panel, but won't serve HTTP/HTTPS requests until Nginx is installed.</p>
             </div>
         </div>
-        <a href="{% url 'admin_services_status' %}" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold shrink-0 transition">
-            Install Nginx from Services Page
+        <a href="{% url 'admin_w3packager' %}?tab=webserver" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold shrink-0 transition">
+            Install Nginx in W3Packager
         </a>
     </div>
     {% endif %}

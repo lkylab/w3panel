@@ -230,14 +230,24 @@ class DbAdminToolsIntegrationTests(TestCase):
 
                 self.assertTrue(is_pgadmin4_installed())
 
-                # Verify streaming install endpoint handles pgadmin4 cleanly
+                # Verify W3Packager streaming provision endpoint handles pgadmin4 cleanly
+                import json as _json
                 with patch('services.database.is_postgresql_installed', return_value=True), \
+                     patch('services.database.manager.is_postgresql_installed', return_value=True), \
+                     patch('services.database.manager.is_mariadb_installed', return_value=False), \
                      patch('services.database.manager._priv_prefix', return_value=[]), \
+                     patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
+                     patch('apps.admin.views.get_installed_dpkg_packages', return_value={'nginx', 'php8.3-fpm', 'postgresql'}), \
                      patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout=b'FAKE', stderr='')), \
                      patch('apps.admin.views._stream_cmd', return_value=iter(['>> ok'])), \
                      patch('services.webserver.manager._write_privileged_file', return_value=True), \
                      patch('services.database.configure_pgadmin4_runtime', return_value={'success': True, 'email': 'dbadmin@local.test', 'password': 'pw'}):
-                    stream_resp = c_adm.post('/services/install-stream/', {'service': 'pgadmin4'}, **adm_extra)
+                    stream_resp = c_adm.post(
+                        '/software/w3packager/provision/',
+                        data=_json.dumps({'selected_services': ['postgresql', 'pgadmin4']}),
+                        content_type='application/json',
+                        **adm_extra,
+                    )
                     self.assertEqual(stream_resp.status_code, 200)
                     body = b''.join(stream_resp.streaming_content).decode()
                     self.assertIn('"status": "complete"', body)

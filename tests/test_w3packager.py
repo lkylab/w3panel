@@ -95,3 +95,71 @@ class W3PackagerTests(TestCase):
         self.assertIn('FATAL', stream_content)
         self.assertIn('Cannot remove PHP 8.1: Currently used by 1 domain(s)', stream_content)
         self.assertNotIn('PROVISION_COMPLETE', stream_content)
+
+    def test_services_page_only_shows_installed_services_without_install_or_uninstall(self):
+        """Ensure /services/ shows only installed services with status and moves install/uninstall to W3Packager."""
+        from unittest.mock import MagicMock
+
+        with patch('apps.admin.views._find_bin', side_effect=lambda *cmds: '/usr/sbin/nginx' if 'nginx' in cmds else None), \
+             patch('services.database.manager.is_mariadb_installed', return_value=False), \
+             patch('services.database.manager.is_postgresql_installed', return_value=False), \
+             patch('services.mail.is_snappymail_installed', return_value=False), \
+             patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='active\n', stderr='')):
+            resp = self.client.get('/services/')
+            self.assertEqual(resp.status_code, 200)
+            html = resp.content.decode('utf-8')
+            self.assertIn('Nginx Web Server', html)
+            self.assertIn('Running (Active)', html)
+            # Uninstalled services must not be listed
+            self.assertNotIn('MariaDB Database Server', html)
+            self.assertNotIn('PostgreSQL Database Server', html)
+            self.assertNotIn('Postfix Mail Server', html)
+            self.assertNotIn('SnappyMail Webmail', html)
+            # Install / Uninstall controls must not exist on /services/
+            self.assertNotIn('Not Installed', html)
+            self.assertNotIn('install_service', html)
+            self.assertNotIn('uninstall_service', html)
+            self.assertNotIn('startServiceInstall', html)
+
+        # /services/install-stream/ endpoint removed
+        self.assertEqual(self.client.post('/services/install-stream/', {'service': 'nginx'}).status_code, 404)
+
+    def test_w3packager_includes_server_services_install_and_uninstall(self):
+        """Verify W3Packager renders server services and supports installing/uninstalling them."""
+        from unittest.mock import MagicMock
+
+        resp = self.client.get('/software/w3packager/')
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertIn('5. Server Services', html)
+        for svc_label in ('MariaDB Database Server', 'PostgreSQL Database Server', 'phpMyAdmin', 'pgAdmin 4', 'Postfix Mail Server', 'Dovecot IMAP Server', 'SnappyMail Webmail', 'UFW Host Firewall'):
+            self.assertIn(svc_label, html)
+
+        # Dependency guard: phpMyAdmin requires MariaDB
+        with patch('services.database.manager.is_mariadb_installed', return_value=False), \
+             patch('services.database.manager.is_postgresql_installed', return_value=False), \
+             patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
+             patch('apps.admin.views.get_installed_dpkg_packages', return_value=set()):
+            dep_resp = self.client.post(
+                '/software/w3packager/provision/',
+                data=json.dumps({'selected_services': ['phpmyadmin']}),
+                content_type='application/json',
+            )
+            dep_stream = "".join([c.decode('utf-8') for c in dep_resp.streaming_content])
+            self.assertIn('MariaDB Database Server must be installed/selected before phpMyAdmin', dep_stream)
+            self.assertNotIn('PROVISION_COMPLETE', dep_stream)
+
+        # Uninstall service (snappymail) via W3Packager provision stream
+        with patch('services.mail.is_snappymail_installed', return_value=True), \
+             patch('services.mail.uninstall_snappymail', return_value={'success': True}) as mock_uninst, \
+             patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
+             patch('apps.admin.views.get_installed_dpkg_packages', return_value={'nginx', 'php8.3-fpm'}), \
+             patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')):
+            rm_resp = self.client.post(
+                '/software/w3packager/provision/',
+                data=json.dumps({'selected_services': []}),
+                content_type='application/json',
+            )
+            rm_stream = "".join([c.decode('utf-8') for c in rm_resp.streaming_content])
+            self.assertIn('PROVISION_COMPLETE', rm_stream)
+            mock_uninst.assert_called_once()
