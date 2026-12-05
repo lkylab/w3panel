@@ -332,22 +332,143 @@ systemctl enable --now w3panel-user
 success "Systemd services installed and started"
 
 # ── Firewall ──────────────────────────────────────────────────────────────────
+_detect_logged_in_ip() {
+    python3 - <<'PYEOF'
+import ipaddress
+import os
+import subprocess
+
+def valid_ip(raw: str) -> str:
+    raw = (raw or '').strip()
+    if not raw:
+        return ''
+    try:
+        if '/' in raw:
+            net = ipaddress.ip_network(raw, strict=False)
+            if not net.network_address.is_unspecified:
+                return str(net)
+        else:
+            ip = ipaddress.ip_address(raw)
+            if not ip.is_unspecified:
+                return str(ip)
+    except ValueError:
+        pass
+    return ''
+
+for env_key in ('W3PANEL_ALLOW_IP', 'ADMIN_ALLOW_IP'):
+    hit = valid_ip(os.environ.get(env_key, ''))
+    if hit:
+        print(hit)
+        raise SystemExit(0)
+
+for env_key in ('SSH_CONNECTION', 'SSH_CLIENT'):
+    val = os.environ.get(env_key, '').strip().split()
+    if val:
+        hit = valid_ip(val[0])
+        if hit:
+            print(hit)
+            raise SystemExit(0)
+
+# Walk ancestor /proc/<pid>/environ so sudo env_reset or piped scripts still resolve SSH IP
+pid = os.getpid()
+seen = set()
+while pid > 1 and pid not in seen:
+    seen.add(pid)
+    try:
+        with open(f'/proc/{pid}/environ', 'rb') as fh:
+            for item in fh.read().split(b'\x00'):
+                if item.startswith((b'SSH_CONNECTION=', b'SSH_CLIENT=')):
+                    val = item.split(b'=', 1)[1].decode('utf-8', 'ignore').strip().split()
+                    if val:
+                        hit = valid_ip(val[0])
+                        if hit:
+                            print(hit)
+                            raise SystemExit(0)
+        with open(f'/proc/{pid}/stat', 'r', encoding='utf-8', errors='ignore') as st:
+            rest = st.read().rsplit(')', 1)[1].strip().split()
+            pid = int(rest[1])
+    except Exception:
+        break
+
+# Fallback to `who -m` or matching SUDO_USER / logname in `who`
+target_user = os.environ.get('SUDO_USER', '').strip()
+if not target_user:
+    try:
+        target_user = subprocess.check_output(['logname'], text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        target_user = ''
+
+for cmd in (['who', '-m'], ['who']):
+    try:
+        out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL)
+    except Exception:
+        continue
+    for line in out.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        if cmd == ['who'] and target_user and parts[0] != target_user:
+            continue
+        last = parts[-1]
+        if last.startswith('(') and last.endswith(')'):
+            hit = valid_ip(last[1:-1])
+            if hit:
+                print(hit)
+                raise SystemExit(0)
+PYEOF
+}
+
 info "Configuring firewall..."
+LOGGED_IN_IP=$(_detect_logged_in_ip 2>/dev/null || true)
+
+if [[ -n "$LOGGED_IN_IP" ]]; then
+    sudo -u "$PANEL_USER" "$VENV_DIR/bin/python" - <<PYEOF
+import os, django
+os.environ['DJANGO_SETTINGS_MODULE'] = 'panel.settings'
+django.setup()
+from packages.core.models import SystemSetting
+SystemSetting.set('admin_allowed_ip', '${LOGGED_IN_IP}')
+PYEOF
+fi
+
 if command -v ufw &>/dev/null; then
-    ufw allow 22/tcp   comment "SSH" 2>/dev/null || true
-    ufw allow 80/tcp   comment "HTTP" 2>/dev/null || true
-    ufw allow 443/tcp  comment "HTTPS" 2>/dev/null || true
-    ufw allow $ADMIN_PORT/tcp comment "W3Panel Admin" 2>/dev/null || true
-    ufw allow $USER_PORT/tcp comment "W3Panel User" 2>/dev/null || true
-    ufw --force enable 2>/dev/null || true
-    success "UFW configured"
+    ufw default deny incoming 2>/dev/null || true
+    ufw default allow outgoing 2>/dev/null || true
+    # Remove any open/0.0.0.0/0 rules on SSH and panel ports
+    for _open_rule in "OpenSSH" "22" "22/tcp" "$ADMIN_PORT" "$ADMIN_PORT/tcp" "$USER_PORT" "$USER_PORT/tcp"; do
+        ufw --force delete allow "$_open_rule" 2>/dev/null || true
+    done
+    ufw allow 80/tcp  comment "HTTP" 2>/dev/null || true
+    ufw allow 443/tcp comment "HTTPS" 2>/dev/null || true
+    if [[ -n "$LOGGED_IN_IP" ]]; then
+        ufw allow from "$LOGGED_IN_IP" to any port 22 proto tcp comment "SSH" 2>/dev/null || true
+        ufw allow from "$LOGGED_IN_IP" to any port "$ADMIN_PORT" proto tcp comment "W3Panel Admin" 2>/dev/null || true
+        ufw allow from "$LOGGED_IN_IP" to any port "$USER_PORT" proto tcp comment "W3Panel User" 2>/dev/null || true
+        ufw --force enable 2>/dev/null || true
+        success "UFW configured (ports 22, $ADMIN_PORT, $USER_PORT allowed only from $LOGGED_IN_IP)"
+    else
+        ufw --force enable 2>/dev/null || true
+        warn "Could not detect logged-in IP; ports 22, $ADMIN_PORT, $USER_PORT NOT opened to 0.0.0.0/0. Allow your IP via: sudo ufw allow from <IP> to any port 22,${USER_PORT},${ADMIN_PORT} proto tcp"
+    fi
 elif command -v firewall-cmd &>/dev/null; then
-    firewall-cmd --permanent --add-port=$ADMIN_PORT/tcp 2>/dev/null || true
-    firewall-cmd --permanent --add-port=$USER_PORT/tcp 2>/dev/null || true
+    firewall-cmd --permanent --remove-service=ssh 2>/dev/null || true
+    firewall-cmd --permanent --remove-port=22/tcp 2>/dev/null || true
+    firewall-cmd --permanent --remove-port=$ADMIN_PORT/tcp 2>/dev/null || true
+    firewall-cmd --permanent --remove-port=$USER_PORT/tcp 2>/dev/null || true
     firewall-cmd --permanent --add-service=http 2>/dev/null || true
     firewall-cmd --permanent --add-service=https 2>/dev/null || true
-    firewall-cmd --reload 2>/dev/null || true
-    success "firewalld configured"
+    if [[ -n "$LOGGED_IN_IP" ]]; then
+        _FW_FAM="ipv4"
+        [[ "$LOGGED_IN_IP" == *:* ]] && _FW_FAM="ipv6"
+        firewall-cmd --permanent --add-rich-rule="rule family=\"$_FW_FAM\" source address=\"$LOGGED_IN_IP\" port protocol=\"tcp\" port=\"22\" accept" 2>/dev/null || true
+        firewall-cmd --permanent --add-rich-rule="rule family=\"$_FW_FAM\" source address=\"$LOGGED_IN_IP\" port protocol=\"tcp\" port=\"$ADMIN_PORT\" accept" 2>/dev/null || true
+        firewall-cmd --permanent --add-rich-rule="rule family=\"$_FW_FAM\" source address=\"$LOGGED_IN_IP\" port protocol=\"tcp\" port=\"$USER_PORT\" accept" 2>/dev/null || true
+        firewall-cmd --reload 2>/dev/null || true
+        success "firewalld configured (ports 22, $ADMIN_PORT, $USER_PORT allowed only from $LOGGED_IN_IP)"
+    else
+        firewall-cmd --reload 2>/dev/null || true
+        warn "Could not detect logged-in IP; ports 22, $ADMIN_PORT, $USER_PORT NOT opened to 0.0.0.0/0."
+    fi
 fi
 
 # ── Sudoers ───────────────────────────────────────────────────────────────────

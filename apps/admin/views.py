@@ -3565,6 +3565,48 @@ def admin_notifications_settings(request):
 # 8. Security (Firewall & 2FA)
 # ===========================================================================
 
+def _validate_firewall_ip(raw_ip: str) -> str:
+    """Validate and normalize an IPv4/IPv6 address or CIDR, rejecting unspecified 0.0.0.0/::."""
+    import ipaddress
+    val = (raw_ip or '').strip()
+    if not val:
+        return ''
+    try:
+        if '/' in val:
+            net = ipaddress.ip_network(val, strict=False)
+            if not net.network_address.is_unspecified:
+                return str(net)
+        else:
+            ip = ipaddress.ip_address(val)
+            if not ip.is_unspecified:
+                return str(ip)
+    except ValueError:
+        pass
+    return ''
+
+
+def _get_request_client_ip(request) -> str:
+    """Return validated client IP from HTTP request."""
+    xff = request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip()
+    for cand in (xff, request.META.get('REMOTE_ADDR', '')):
+        ip = _validate_firewall_ip(cand)
+        if ip:
+            return ip
+    return ''
+
+
+def _ufw_rule_args(action_verb: str, port: str, protocol: str, source_ip: str) -> list[str]:
+    """Build UFW rule argument list honoring source_ip scoping."""
+    src = _validate_firewall_ip(source_ip)
+    if src and source_ip.strip() not in ('0.0.0.0/0', '::/0', 'any', 'Anywhere'):
+        if protocol in ('tcp', 'udp'):
+            return [action_verb, 'from', src, 'to', 'any', 'port', str(port), 'proto', protocol]
+        return [action_verb, 'from', src, 'to', 'any', 'port', str(port)]
+    if protocol in ('tcp', 'udp'):
+        return [action_verb, f'{port}/{protocol}']
+    return [action_verb, str(port)]
+
+
 def admin_firewall(request):
     """Firewall management."""
     if request.method == 'POST':
@@ -3585,7 +3627,7 @@ def admin_firewall(request):
                     comment=comment
                 )
                 try:
-                    _run_privileged(['ufw', f_action.lower(), f'{port}/{protocol}'], timeout=5)
+                    _run_privileged(['ufw'] + _ufw_rule_args(f_action.lower(), port, protocol, source_ip), timeout=5)
                 except Exception:
                     pass
                 messages.success(request, f'Firewall rule for port {port}/{protocol} added.')
@@ -3595,7 +3637,7 @@ def admin_firewall(request):
             rule_id = request.POST.get('rule_id')
             rule = get_object_or_404(FirewallRule, id=rule_id)
             try:
-                _run_privileged(['ufw', 'delete', rule.action.lower(), f'{rule.port}/{rule.protocol}'], timeout=5)
+                _run_privileged(['ufw', 'delete'] + _ufw_rule_args(rule.action.lower(), rule.port, rule.protocol, rule.source_ip), timeout=5)
             except Exception:
                 pass
             rule.delete()
@@ -3837,10 +3879,22 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
 
 
 def _apply_wizard_ufw(opts):
-    """Apply baseline UFW rules for selected server services."""
+    """Apply baseline UFW rules without opening 22/2087/2083 globally."""
     _run_privileged(['ufw', 'default', 'deny', 'incoming'], timeout=5)
     _run_privileged(['ufw', 'default', 'allow', 'outgoing'], timeout=5)
-    for port_proto in ['22/tcp', '80/tcp', '443/tcp', '2087/tcp', '2083/tcp']:
+    for open_rule in ('OpenSSH', '22', '22/tcp', '2087', '2087/tcp', '2083', '2083/tcp'):
+        _run_privileged(['ufw', '--force', 'delete', 'allow', open_rule], timeout=5)
+
+    allowed_ips = []
+    for cand in (SystemSetting.get('admin_allowed_ip', ''), opts.get('client_ip', '')):
+        ip = _validate_firewall_ip(cand)
+        if ip and ip not in allowed_ips:
+            allowed_ips.append(ip)
+    for src_ip in allowed_ips:
+        for port in ('22', '2087', '2083'):
+            _run_privileged(['ufw', 'allow', 'from', src_ip, 'to', 'any', 'port', port, 'proto', 'tcp'], timeout=5)
+
+    for port_proto in ('80/tcp', '443/tcp'):
         _run_privileged(['ufw', 'allow', port_proto], timeout=5)
     if opts['enable_mail']:
         for mp in ['25/tcp', '587/tcp', '465/tcp', '993/tcp', '995/tcp']:
@@ -3860,6 +3914,9 @@ def admin_wizard_provision(request):
 
     stack_status = get_server_stack_status()
     install_pkgs, services_to_start, opts = _prepare_wizard_setup(request.POST, stack_status, mark_completed=False)
+    opts['client_ip'] = _get_request_client_ip(request)
+    if opts['client_ip'] and not SystemSetting.get('admin_allowed_ip', '').strip():
+        SystemSetting.set('admin_allowed_ip', opts['client_ip'])
 
     def event_stream():
         def sse(payload):
@@ -4055,6 +4112,9 @@ def wizard_dashboard(request):
 
     if request.method == 'POST':
         install_pkgs, services_to_start, opts = _prepare_wizard_setup(request.POST, stack_status)
+        opts['client_ip'] = _get_request_client_ip(request)
+        if opts['client_ip'] and not SystemSetting.get('admin_allowed_ip', '').strip():
+            SystemSetting.set('admin_allowed_ip', opts['client_ip'])
         installed_count = len(install_pkgs)
         if install_pkgs:
             try:
