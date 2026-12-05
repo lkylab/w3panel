@@ -116,6 +116,17 @@ class AdminHeaderTests(TestCase):
         self.assertNotIn('Gunicorn', header_html)
         self.assertNotIn('Ports 80', header_html)
 
+    def test_header_system_icons_are_visible_without_xl_breakpoint(self):
+        with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
+             patch('services.database.is_mariadb_installed', return_value=True), \
+             patch('services.database.is_postgresql_installed', return_value=False):
+            resp = self.client.get('/dashboard/', SERVER_PORT='2087')
+        header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
+        for label in ('Operating System:', 'Kernel Version:', 'Web Server Engine:', 'Installed Database:'):
+            match = re.search(rf'<span[^>]*title="{label}[^"]*"[^>]*>', header_html)
+            self.assertIsNotNone(match, f'No icon chip found for {label}')
+            self.assertNotIn('hidden', match.group(0), f'{label} icon is hidden below xl')
+
     def test_header_shows_only_installed_database_icons(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
              patch('services.database.is_mariadb_installed', return_value=False), \
