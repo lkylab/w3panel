@@ -507,12 +507,19 @@ admin_user_impersonate = admin_user_autologin
 def admin_terminal(request):
     """Admin Web Terminal Console."""
     from services.webserver.manager import _has_sudo
+    from packages.core.quick_commands import get_admin_quick_command_groups
     default_cwd = '/root' if (_has_sudo() or os.geteuid() == 0) else str(Path.home())
     request.session['admin_terminal_cwd'] = default_cwd
+    primary_site = (
+        Website.objects.filter(is_active=True, ssl_enabled=True).first()
+        or Website.objects.filter(is_active=True).first()
+    )
+    primary_domain = primary_site.domain if primary_site else ''
     return render(request, 'admin/terminal.html', {
         **_sidebar_context('terminal'),
         'active_section': 'services',
         'initial_cwd': default_cwd,
+        'quick_command_groups': get_admin_quick_command_groups(primary_domain),
     })
 
 

@@ -60,7 +60,7 @@
   * Real Linux OS enforcement: sets login shell to `/bin/bash` when enabled, `/bin/false` (jailed) when disabled.
   * Account suspension actively locks POSIX user (`usermod -L`) and unlocks on activation (`usermod -U`).
 * **Interactive Web Terminals:**
-  * **Admin Terminal (`/terminal/`):** Root-level diagnostic console with quick system shortcuts (`uptime`, `free -m`, `df -h`, `nginx status`, `w3panel status`, `listening ports`, `nginx error log`).
+  * **Admin Terminal (`/terminal/`):** Root-level diagnostic console with grouped quick commands for system slowness, network, web/PHP, databases, mail, FTP, firewall/security, and Docker. Domain-aware diagnostics use the first active site for HTTP timing, SSL expiry, and MX/SPF checks.
   * **User Terminal (`/user/terminal/`):** Strictly sandboxed web console running commands as the isolated Linux tenant user (`sudo -n -u {username}`) jailed in `/var/lib/w3panel/users/{username}`.
   * Alpine.js xterm-style UI with history traversal, command shortcuts, safety filters, and execution output scrolling.
 

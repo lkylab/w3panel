@@ -39,24 +39,34 @@
         </div>
 
         <!-- Quick Admin Diagnostics Bar -->
-        <div class="px-4 py-2.5 bg-gray-900/60 border-b border-gray-800/80 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span class="text-gray-500 uppercase tracking-wider text-[10px] font-bold shrink-0 mr-1">Quick:</span>
-            <button type="button" @click="runQuick('df -h')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Disk space usage">disk (df -h)</button>
-            <button type="button" @click="runQuick('free -h')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Memory usage">free ram</button>
-            <button type="button" @click="runQuick('uptime')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="System uptime and load">uptime</button>
-            <button type="button" @click="runQuick('ps aux --sort=-%mem | head -n 15')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Top memory processes">top processes</button>
-            <button type="button" @click="runQuick('ss -tulpn | head -n 30')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Open listening ports">listening ports</button>
-            <button type="button" @click="runQuick('ss -tlnp | grep -E &quot;:(80|443|3306|6379)\\b&quot; || echo &quot;No standard web/db ports listening&quot;')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Check ports 80, 443, 3306, 6379">check web/db ports</button>
-            <button type="button" @click="runQuick('ss -tan state established | head -n 30')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Active established connections">connections</button>
-            <button type="button" @click="runQuick('ss -s')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Socket connection summary">conn summary</button>
-            <button type="button" @click="runQuick('curl -I -s --max-time 5 http://127.0.0.1 | head -n 10')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Test local HTTP response">http check</button>
-            <button type="button" @click="runQuick('curl -s --max-time 5 ifconfig.me || hostname -I')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Server IP address">server ip</button>
-            <button type="button" @click="runQuick('nginx -t')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap" title="Test Nginx configuration">nginx -t</button>
-            <button type="button" @click="runQuick('systemctl status nginx --no-pager')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap">nginx status</button>
-            <button type="button" @click="runQuick('systemctl list-units &quot;php*-fpm*&quot; --no-pager')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap">php-fpm status</button>
-            <button type="button" @click="runQuick('systemctl status mariadb mysql --no-pager 2>/dev/null | head -n 20')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap">db status</button>
-            <button type="button" @click="runQuick('systemctl status w3panel-admin --no-pager')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap">w3panel status</button>
-            <button type="button" @click="runQuick('tail -n 20 /var/log/nginx/error.log')" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap">nginx error log</button>
+        <div class="px-4 py-2.5 bg-gray-900/60 border-b border-gray-800/80 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-gray-500 uppercase tracking-wider text-[10px] font-bold shrink-0 mr-1">Quick:</span>
+                {% for group in quick_command_groups %}
+                <button type="button"
+                        @click="activeQuick = activeQuick === '{{ group.id }}' ? '' : '{{ group.id }}'"
+                        class="px-2 py-0.5 rounded border transition whitespace-nowrap"
+                        :class="activeQuick === '{{ group.id }}' ? 'bg-blue-600 border-blue-500 text-white' : 'bg-gray-800 border-gray-700/60 hover:bg-gray-700 text-gray-300'"
+                        title="{{ group.title }}">
+                    {{ group.label }}
+                </button>
+                {% endfor %}
+            </div>
+            {% for group in quick_command_groups %}
+            <div x-show="activeQuick === '{{ group.id }}'" x-cloak
+                 class="mt-2 max-h-44 overflow-y-auto rounded-lg border border-gray-800 bg-gray-950/50 p-2">
+                <div class="flex flex-wrap gap-1.5">
+                    {% for item in group.commands %}
+                    <button type="button"
+                            @click="runQuick('{{ item.command|escapejs }}'{% if item.confirm %}, '{{ item.confirm|escapejs }}'{% endif %})"
+                            class="px-2 py-1 rounded bg-gray-800/80 hover:bg-gray-700 text-gray-300 transition whitespace-nowrap"
+                            title="{{ item.title }}">
+                        {{ item.label }}
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
         </div>
 
         <!-- Terminal Output Screen -->
@@ -92,6 +102,7 @@ function adminTerminal() {
         currentCommand: '',
         loading: false,
         cwd: '{{ initial_cwd|default:"/root"|escapejs }}',
+        activeQuick: 'system',
         history: [],
         cmdList: [],
         cmdIndex: -1,
@@ -148,7 +159,8 @@ function adminTerminal() {
             }
         },
 
-        runQuick(cmd) {
+        runQuick(cmd, confirmMsg) {
+            if (confirmMsg && !window.confirm(confirmMsg)) return;
             this.currentCommand = cmd;
             this.executeCommand();
         },

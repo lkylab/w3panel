@@ -302,9 +302,16 @@ class AuthAndRoleTests(TestCase):
 
     def test_terminal_admin_and_user_access(self):
         # 1. Admin terminal
+        from packages.core.models import Website
+        Website.objects.create(owner=self.user, domain='example.com', ssl_enabled=True)
         self.client.post('/login/', {'username': 'admin_test', 'password': 'Pass123!'})
         resp_admin_term = self.client.get('/terminal/')
         self.assertEqual(resp_admin_term.status_code, 200)
+        for label in ('System', 'Network', 'Web', 'Database', 'Mail', 'FTP', 'Security', 'Docker'):
+            self.assertContains(resp_admin_term, label)
+        self.assertContains(resp_admin_term, 'disk inodes')
+        self.assertContains(resp_admin_term, 'flush queue (action)')
+        self.assertContains(resp_admin_term, 'https://example.com')
 
         # Admin terminal exec safe command & cwd persistence
         resp_admin_exec = self.client.post('/terminal/exec/', {'command': 'echo admin_ok'})
