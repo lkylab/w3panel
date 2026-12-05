@@ -23,7 +23,6 @@ urlpatterns = [
     path('users/<int:user_id>/toggle-status/', views.admin_user_toggle_status, name='admin_user_toggle_status'),
     path('users/<int:user_id>/toggle-shell/', views.admin_user_toggle_shell, name='admin_user_toggle_shell'),
     path('users/<int:user_id>/delete/', views.admin_user_delete, name='admin_user_delete'),
-    path('resellers/', views.admin_resellers, name='admin_resellers'),
     path('administrators/', views.admin_administrators, name='admin_administrators'),
     
     # Plans & Features

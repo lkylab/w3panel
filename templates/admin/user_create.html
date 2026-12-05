@@ -9,7 +9,7 @@
     <div class="flex items-center justify-between">
         <div>
             <h2 class="text-lg font-bold text-gray-900">Create Hosting Account</h2>
-            <p class="text-xs text-gray-500">Provision a new client hosting account or reseller tenant</p>
+            <p class="text-xs text-gray-500">Provision a new client hosting account</p>
         </div>
         <a href="{% url 'admin_users' %}" class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-gray-300 text-gray-700 bg-white hover:bg-gray-50 rounded-lg text-sm font-medium transition">
             <i class="ti ti-arrow-left"></i> Back
@@ -109,9 +109,6 @@
                     <div class="mt-1.5">
                         <select id="role" name="role" class="w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-gray-900 text-sm bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 outline-none">
                             <option value="user" selected>Standard User (Client)</option>
-                            {% if request.panel_user.role == 'admin' %}
-                            <option value="reseller">Reseller Account</option>
-                            {% endif %}
                         </select>
                     </div>
                 </div>

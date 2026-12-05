@@ -192,10 +192,11 @@ class CpanelMigrationTests(TestCase):
     def setUp(self):
         self.client = Client()
         self.admin = User.objects.create_user('mig_admin', 'mig@local.test', 'Pass123!', role='admin')
-        self.reseller = User.objects.create_user('mig_reseller', 'res@local.test', 'Pass123!', role='reseller')
+        self.user_acct = User.objects.create_user('mig_user', 'user@local.test', 'Pass123!', role='user')
         SystemSetting.set('initial_setup_completed', 'true')
         SystemSetting.set('server_ip', '203.0.113.10')
         SystemSetting.set('default_php', '8.3')
+        SystemSetting.set('webserver_choice', 'nginx')
         self.client.post('/login/', {'username': 'mig_admin', 'password': 'Pass123!'})
 
     def test_migrator_catalog_install_uninstall_and_role_check(self):
@@ -227,10 +228,10 @@ class CpanelMigrationTests(TestCase):
         self.assertEqual(resp_uninst.status_code, 302)
         self.assertFalse(is_migrator_installed('cpanel'))
 
-        r_client = Client()
-        r_client.post('/login/', {'username': 'mig_reseller', 'password': 'Pass123!'})
-        r_resp = r_client.get('/migration/')
-        self.assertRedirects(r_resp, '/dashboard/', fetch_redirect_response=False)
+        u_client = Client()
+        u_client.post('/user/login/', {'username': 'mig_user', 'password': 'Pass123!'})
+        u_resp = u_client.get('/migration/')
+        self.assertRedirects(u_resp, '/user/dashboard/', fetch_redirect_response=False)
 
     def test_cpanel_inspect_and_full_migration(self):
         with patch('services.migrators._ensure_apt_packages', return_value=[]):
@@ -451,3 +452,57 @@ class CpanelMigrationTests(TestCase):
             self.assertTrue(User.objects.filter(username='remuser').exists())
             self.assertTrue(Website.objects.filter(domain='example.com').exists())
             self.assertFalse((staging_dir / 'remote_cpmove-remuser.tar.gz').exists())
+
+    def test_cpanel_migration_uses_apache_and_openlitespeed_without_nginx_rules(self):
+        from services.migrators.cpanel import migrate_cpanel_archive
+
+        for idx, (engine, ext) in enumerate([('apache', '.apache.conf'), ('openlitespeed', '.ols.conf')]):
+            SystemSetting.set('webserver_choice', engine)
+            Website.objects.all().delete()
+            DNSRecord.objects.all().delete()
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp = Path(tmpdir)
+                tar_path = _build_cpanel_tarball(tmp / 'site.tar.gz', username=f'wsmig{idx}')
+                vhosts_dir = tmp / 'vhosts'
+                ols_conf = tmp / 'ols_conf'
+                ols_vhosts = ols_conf / 'vhosts'
+                ols_conf.mkdir(parents=True, exist_ok=True)
+                (ols_conf / 'httpd_config.conf').write_text('serverName w3test\n')
+                env_patch = {
+                    'W3PANEL_USERS_DIR': str(tmp / 'users'),
+                    'W3PANEL_VHOST_DIR': str(vhosts_dir),
+                    'W3PANEL_PHP_POOL_DIR': str(tmp / 'pools'),
+                    'W3PANEL_SSL_DIR': str(tmp / 'ssl'),
+                    'W3PANEL_DNS_DIR': str(tmp / 'dns'),
+                    'W3PANEL_OLS_CONF_DIR': str(ols_conf),
+                    'W3PANEL_OLS_VHOSTS_DIR': str(ols_vhosts),
+                    'W3PANEL_APACHE_SITES_DIR': str(tmp / 'apache_avail'),
+                    'W3PANEL_APACHE_ENABLED_DIR': str(tmp / 'apache_enabled'),
+                }
+                sub_mock = MagicMock()
+                sub_mock.return_value.returncode = 0
+                sub_mock.return_value.stdout = ''
+                sub_mock.return_value.stderr = ''
+                with patch.dict(os.environ, env_patch), \
+                     patch('services.webserver.manager._has_sudo', return_value=False), \
+                     patch('subprocess.run', sub_mock):
+                    result = migrate_cpanel_archive(tar_path, options={
+                        'import_websites': True,
+                        'import_databases': False,
+                        'import_mailboxes': False,
+                        'import_dns': False,
+                        'import_ftp': False,
+                        'import_cron': False,
+                        'import_ssl': True,
+                    })
+
+                vhost_text = (vhosts_dir / f'example.com{ext}').read_text()
+                self.assertNotIn('location = /legacy', vhost_text)
+                self.assertNotIn('return 301', vhost_text)
+                if engine == 'apache':
+                    self.assertIn('AllowOverride All', vhost_text)
+                else:
+                    self.assertIn('autoLoadHtaccess        1', vhost_text)
+                doc_root = Path(Website.objects.get(domain='example.com').doc_root)
+                self.assertIn('memory_limit = 512M', (doc_root / '.user.ini').read_text())
+                self.assertFalse(any('Nginx vhost' in w for w in result['warnings']))

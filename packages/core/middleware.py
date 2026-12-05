@@ -290,38 +290,24 @@ class RoleEnforcementMiddleware:
 
             if port in (ADMIN_PORT, 12087):
                 # Non-admin can only access /user/ routes on port 2087
-                if role not in ('admin', 'reseller') and not path.startswith(USER_PREFIX):
+                if role != 'admin' and not path.startswith(USER_PREFIX):
                     _log_unauthorized(user, request)
                     from django.shortcuts import redirect
                     return redirect('admin_login')
 
             elif port in (USER_PORT, 12083):
                 # Only regular users on port 2083, unless impersonated by admin
-                if role in ('admin', 'reseller') and not request.session.get('impersonated_by'):
+                if role == 'admin' and not request.session.get('impersonated_by'):
                     _log_unauthorized(user, request)
                     from django.shortcuts import redirect
                     return redirect('user_login')
             else:
                 # Enforce role isolation even behind reverse proxy / non-standard port
                 is_web_tool = path.startswith('/phpmyadmin') or path.startswith('/pgadmin4') or path.startswith('/snappymail')
-                if role not in ('admin', 'reseller') and not is_web_tool and not path.startswith(USER_PREFIX) and not path.startswith(API_PREFIX):
+                if role != 'admin' and not is_web_tool and not path.startswith(USER_PREFIX) and not path.startswith(API_PREFIX):
                     _log_unauthorized(user, request)
                     from django.shortcuts import redirect
                     return redirect('user_dashboard')
-
-            if role == 'reseller' and port not in (USER_PORT, 12083) and not path.startswith(USER_PREFIX) and not path.startswith(API_PREFIX):
-                reseller_allowed = (
-                    path in ('/', '/dashboard/', '/dashboard', '/plans/', '/plans', '/notifications/', '/notifications', '/api/metrics/', '/api/metrics')
-                    or path.startswith('/users/')
-                    or path.startswith('/phpmyadmin')
-                    or path.startswith('/pgadmin4')
-                    or path.startswith('/snappymail')
-                )
-                if not reseller_allowed:
-                    if path.startswith('/terminal/exec/') or '/inspect/' in path or '/execute/' in path:
-                        return JsonResponse({'error': 'Administrator access required.'}, status=403)
-                    from django.shortcuts import redirect
-                    return redirect('admin_dashboard')
 
             if role == 'admin' and port not in (USER_PORT, 12083):
                 from .models import SystemSetting

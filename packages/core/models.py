@@ -33,7 +33,6 @@ class UserManager(BaseUserManager):
 class User(AbstractBaseUser):
     ROLE_CHOICES = [
         ('admin', 'Admin'),
-        ('reseller', 'Reseller'),
         ('user', 'User'),
     ]
 
@@ -41,7 +40,6 @@ class User(AbstractBaseUser):
     email = models.EmailField(blank=True, default='')
     role = models.CharField(max_length=16, choices=ROLE_CHOICES, default='user')
     package = models.ForeignKey('Package', on_delete=models.SET_NULL, null=True, blank=True)
-    parent_reseller = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -1353,6 +1353,7 @@ def iter_migrate_cpanel_archive(source_path: str | Path, options: dict | None = 
     from services.webserver import (
         create_user_php_pool,
         create_vhost,
+        get_active_webserver,
         get_doc_root,
         sync_system_user_password,
         sync_system_user_shell,
@@ -1367,6 +1368,7 @@ def iter_migrate_cpanel_archive(source_path: str | Path, options: dict | None = 
     from services.ssl.manager import _get_ssl_dir
 
     opts = options or {}
+    active_ws = get_active_webserver()
 
     def _evt(percent, step, line):
         return {'percent': percent, 'step': step, 'line': line}
@@ -1426,13 +1428,6 @@ def iter_migrate_cpanel_archive(source_path: str | Path, options: dict | None = 
                         'ftp_limit': manifest['limits']['ftp'],
                     },
                 )
-            parent_reseller = None
-            owner_res = manifest.get('owner_reseller', '')
-            if owner_res and owner_res != 'root':
-                parent_reseller = User.objects.filter(username=owner_res, role='reseller').first()
-                if not parent_reseller:
-                    summary['warnings'].append(f'Source reseller "{owner_res}" not found in W3Panel; assigned directly under root admin.')
-
             account_pass = generate_secure_password(16)
             user = User.objects.create_user(
                 username=target_username,
@@ -1440,7 +1435,6 @@ def iter_migrate_cpanel_archive(source_path: str | Path, options: dict | None = 
                 password=account_pass,
                 role='user',
                 package=pkg,
-                parent_reseller=parent_reseller,
                 shell_enabled=manifest['shell_enabled'],
             )
             summary['account_password'] = account_pass
@@ -1526,13 +1520,14 @@ def iter_migrate_cpanel_archive(source_path: str | Path, options: dict | None = 
                             ssl_enabled = True
                             summary['ssl_certs'].append(dom)
 
-                # .htaccess -> Nginx rules & .user.ini
+                # .htaccess -> Nginx rules (Nginx only; Apache/OLS load .htaccess natively) & .user.ini
                 extra_nginx_rules = ''
                 if dinfo['has_htaccess']:
                     ht_text = src.read_text(f'homedir/{src_rel}/.htaccess') or ''
                     nginx_rules, ini_lines, ht_warnings = _translate_htaccess(ht_text, ssl_enabled=ssl_enabled)
-                    extra_nginx_rules = nginx_rules
-                    summary['warnings'].extend(f'{dom}: {w}' for w in ht_warnings)
+                    if active_ws == 'nginx':
+                        extra_nginx_rules = nginx_rules
+                        summary['warnings'].extend(f'{dom}: {w}' for w in ht_warnings)
                     if ini_lines and doc_root.is_dir():
                         ini_file = doc_root / '.user.ini'
                         existing_ini = ini_file.read_text(errors='replace') if ini_file.is_file() else ''

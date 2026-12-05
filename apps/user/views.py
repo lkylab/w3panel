@@ -70,7 +70,7 @@ def user_login(request):
         pending_exp = request.session.get('pending_user_2fa_exp', 0)
 
         if pending_uid and otp_code and time.time() <= pending_exp:
-            user = User.objects.filter(pk=pending_uid, is_active=True).exclude(role__in=('admin', 'reseller')).first()
+            user = User.objects.filter(pk=pending_uid, is_active=True).exclude(role='admin').first()
             if user and verify_2fa(user, otp_code):
                 request.session.pop('pending_user_2fa_uid', None)
                 request.session.pop('pending_user_2fa_exp', None)
@@ -88,7 +88,7 @@ def user_login(request):
 
         try:
             user, is_2fa_required = authenticate_user(username, password, request.META.get('REMOTE_ADDR', ''))
-            if user.role in ('admin', 'reseller'):
+            if user.role == 'admin':
                 return render(request, 'login.html', {
                     'error': 'Client account access only on W3Client Portal (port 2083). Use W3Host Manager (port 2087) for administrator login.',
                     'username': username,

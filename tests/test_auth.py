@@ -290,23 +290,17 @@ class AuthAndRoleTests(TestCase):
         self.assertEqual(resp_reuse.status_code, 302)
         self.assertEqual(resp_reuse.url, '/login/')
 
-    def test_reseller_autologin_scoping(self):
-        reseller = User.objects.create_user('reseller_1', 'reseller@local.test', 'Pass123!', role='reseller')
-        sub_user = User.objects.create_user('sub_user_1', 'sub@local.test', 'Pass123!', role='user', parent_reseller=reseller)
+    def test_non_admin_autologin_blocked(self):
+        user_1 = User.objects.create_user('non_admin_1', 'u1@local.test', 'Pass123!', role='user')
         other_user = User.objects.create_user('other_user', 'other@local.test', 'Pass123!', role='user')
 
-        reseller_client = Client()
-        reseller_client.post('/login/', {'username': 'reseller_1', 'password': 'Pass123!'})
+        u_client = Client()
+        u_client.post('/user/login/', {'username': 'non_admin_1', 'password': 'Pass123!'})
 
-        # Reseller can autologin to owned sub-user
-        resp_allowed = reseller_client.get(f'/users/{sub_user.id}/autologin/')
-        self.assertEqual(resp_allowed.status_code, 302)
-        self.assertIn('/sso/?token=', resp_allowed.url)
-
-        # Reseller blocked from autologin to unowned user
-        resp_blocked = reseller_client.get(f'/users/{other_user.id}/autologin/')
+        resp_blocked = u_client.get(f'/users/{other_user.id}/autologin/')
         self.assertEqual(resp_blocked.status_code, 302)
-        self.assertEqual(resp_blocked.url, '/users/')
+        self.assertEqual(resp_blocked.url, '/user/dashboard/')
+        self.assertEqual(user_1.role, 'user')
 
     def test_terminal_admin_and_user_access(self):
         # 1. Admin terminal
@@ -373,15 +367,15 @@ class AuthAndRoleTests(TestCase):
         created = User.objects.get(username='attempted_admin')
         self.assertEqual(created.role, 'user')
 
-        # Creating a reseller works
+        # Attempting to select role='reseller' on /users/create/ is ignored and forced to 'user'
         resp_reseller = self.client.post('/users/create/', {
-            'username': 'legit_reseller',
+            'username': 'attempted_reseller',
             'password': 'Pass123!',
             'role': 'reseller'
         })
         self.assertEqual(resp_reseller.status_code, 302)
-        reseller_created = User.objects.get(username='legit_reseller')
-        self.assertEqual(reseller_created.role, 'reseller')
+        reseller_created = User.objects.get(username='attempted_reseller')
+        self.assertEqual(reseller_created.role, 'user')
 
     def test_administrator_dedicated_create(self):
         self.client.post('/login/', {'username': 'admin_test', 'password': 'Pass123!'})
@@ -394,15 +388,14 @@ class AuthAndRoleTests(TestCase):
         new_admin = User.objects.get(username='new_sysadmin')
         self.assertEqual(new_admin.role, 'admin')
 
-        # Reseller cannot create or view administrators
-        reseller = User.objects.create_user('reseller_test', 'r@local.test', 'Pass123!', role='reseller')
-        r_client = Client()
-        r_client.post('/login/', {'username': 'reseller_test', 'password': 'Pass123!'})
-        resp_r = r_client.post('/administrators/', {
+        # Standard user cannot create or view administrators
+        u_client = Client()
+        u_client.post('/user/login/', {'username': 'client_test', 'password': 'Pass123!'})
+        resp_u = u_client.post('/administrators/', {
             'username': 'hacked_admin',
             'password': 'Pass123!'
         })
-        self.assertEqual(resp_r.status_code, 302)
+        self.assertEqual(resp_u.status_code, 302)
         self.assertFalse(User.objects.filter(username='hacked_admin').exists())
 
     def test_vhosts_redirects_to_accounts(self):

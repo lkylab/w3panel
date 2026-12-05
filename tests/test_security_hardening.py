@@ -34,14 +34,12 @@ class HostAndUserPanelHardeningTests(TestCase):
             ftp_limit=1,
         )
         self.admin = User.objects.create_user('secadmin', 'secadmin@local.test', 'Pass123!', role='admin')
-        self.reseller = User.objects.create_user('secreseller', 'secreseller@local.test', 'Pass123!', role='reseller')
         self.tenant = User.objects.create_user(
             'sectenant',
             'sectenant@local.test',
             'Pass123!',
             role='user',
             package=self.pkg,
-            parent_reseller=self.reseller,
         )
         self.other_tenant = User.objects.create_user(
             'otheruser',
@@ -51,6 +49,7 @@ class HostAndUserPanelHardeningTests(TestCase):
             package=self.pkg,
         )
         SystemSetting.set('initial_setup_completed', 'true')
+        SystemSetting.set('webserver_choice', 'nginx')
         self.client = Client()
 
     def _login(self, username, password='Pass123!', url='/login/', port='2087'):
@@ -81,37 +80,22 @@ class HostAndUserPanelHardeningTests(TestCase):
             self.assertEqual(resp.status_code, 302)
             self.assertIn('/user/', resp.url)
 
-    def test_reseller_blocked_from_server_admin_routes_and_unowned_users(self):
-        """Resellers are blocked from server-admin routes and cannot mutate unowned users."""
-        c, extra = self._login('secreseller', url='/login/', port='2087')
+    def test_reseller_route_and_non_admin_mutation_blocked(self):
+        """Removed /resellers/ route is unavailable and non-admins cannot mutate users on Host Panel."""
+        c, extra = self._login('sectenant', url='/user/login/', port='80')
 
-        for restricted in ('/administrators/', '/settings/', '/security/firewall/', '/migration/', '/terminal/'):
+        for restricted in ('/administrators/', '/settings/', '/security/firewall/', '/migration/', '/terminal/', '/resellers/'):
             resp = c.get(restricted, **extra)
-            self.assertEqual(resp.status_code, 302, f'{restricted} should redirect reseller')
-            self.assertIn('/dashboard/', resp.url)
+            self.assertEqual(resp.status_code, 302, f'{restricted} should redirect non-admin')
+            self.assertIn('/user/', resp.url)
 
-        term_exec = c.post('/terminal/exec/', {'cmd': 'id'}, **extra)
-        self.assertEqual(term_exec.status_code, 403)
-
-        # Cannot edit, toggle, or delete admin or other_tenant
         for forbidden_target in (self.admin.id, self.other_tenant.id):
             resp = c.post(f'/users/{forbidden_target}/edit/', {'email': 'pwn@evil.test'}, **extra)
-            self.assertEqual(resp.status_code, 403)
+            self.assertEqual(resp.status_code, 302)
             resp_toggle = c.post(f'/users/{forbidden_target}/toggle-status/', **extra)
-            self.assertEqual(resp_toggle.status_code, 403)
+            self.assertEqual(resp_toggle.status_code, 302)
             resp_del = c.post(f'/users/{forbidden_target}/delete/', **extra)
-            self.assertEqual(resp_del.status_code, 403)
-
-        # Reseller cannot escalate owned tenant role to admin
-        resp_owned = c.post(
-            f'/users/{self.tenant.id}/edit/',
-            {'email': 'updated@local.test', 'role': 'admin'},
-            **extra,
-        )
-        self.assertEqual(resp_owned.status_code, 302)
-        self.tenant.refresh_from_db()
-        self.assertEqual(self.tenant.email, 'updated@local.test')
-        self.assertEqual(self.tenant.role, 'user')
+            self.assertEqual(resp_del.status_code, 302)
 
     # ------------------------------------------------------------------
     # 2. 2FA Setup & Login Enforcement (Host Panel + User Panel)

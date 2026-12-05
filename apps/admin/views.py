@@ -62,7 +62,6 @@ def _sidebar_context(active_page=''):
         'sidebar_accounts': [
             {'label': 'List Accounts', 'url': '/users/', 'active': 'users'},
             {'label': 'Create a New Account', 'url': '/users/create/', 'active': 'user_create'},
-            {'label': 'Resellers', 'url': '/resellers/', 'active': 'resellers'},
             {'label': 'Administrators', 'url': '/administrators/', 'active': 'administrators'},
         ],
         'sidebar_plans': [
@@ -107,7 +106,7 @@ def admin_login(request):
         pending_exp = request.session.get('pending_2fa_exp', 0)
 
         if pending_uid and otp_code and time.time() <= pending_exp:
-            user = User.objects.filter(pk=pending_uid, is_active=True, role__in=('admin', 'reseller')).first()
+            user = User.objects.filter(pk=pending_uid, is_active=True, role='admin').first()
             if user and verify_2fa(user, otp_code):
                 request.session.pop('pending_2fa_uid', None)
                 request.session.pop('pending_2fa_exp', None)
@@ -127,8 +126,8 @@ def admin_login(request):
 
         try:
             user, is_2fa_required = authenticate_user(username, password, request.META.get('REMOTE_ADDR', ''))
-            if user.role not in ('admin', 'reseller'):
-                return render(request, 'login.html', {'error': 'Administrator / Reseller access only on W3Host Manager (port 2087).', 'username': username, 'panel_type': 'host'})
+            if user.role != 'admin':
+                return render(request, 'login.html', {'error': 'Administrator access only on W3Host Manager (port 2087).', 'username': username, 'panel_type': 'host'})
 
             if is_2fa_required:
                 if not otp_code or not verify_2fa(user, otp_code):
@@ -240,15 +239,12 @@ def admin_dashboard(request):
 
 
 # ===========================================================================
-# 2. Accounts (Users, Resellers, Administrators)
+# 2. Accounts (Users, Administrators)
 # ===========================================================================
 
 def admin_users(request):
-    """List standard users (scoped for resellers)."""
-    actor = getattr(request, 'panel_user', None)
+    """List standard user accounts."""
     users = User.objects.filter(role='user').select_related('package')
-    if actor and actor.role == 'reseller':
-        users = users.filter(parent_reseller=actor)
     return render(request, 'admin/users.html', {
         **_sidebar_context('users'),
         'users': users,
@@ -286,16 +282,8 @@ def admin_user_create(request):
         role = request.POST.get('role', 'user')
         shell_enabled = request.POST.get('shell_enabled') in ('1', 'true', 'on')
 
-        # Restrict allowed roles for hosting account creation (admins are created via /administrators/)
-        current_admin = getattr(request, 'panel_user', None)
-        if current_admin and current_admin.role == 'admin':
-            allowed_roles = ('user', 'reseller')
-        else:
-            allowed_roles = ('user',)
-        if role not in allowed_roles:
-            role = 'user'
-
-        parent_reseller = current_admin if current_admin and current_admin.role == 'reseller' else None
+        # Restrict hosting account creation strictly to standard user role (admins via /administrators/)
+        role = 'user'
 
         if username and password:
             from services.webserver import check_hosting_username_conflict
@@ -316,7 +304,6 @@ def admin_user_create(request):
                     password=password,
                     role=role,
                     package=pkg,
-                    parent_reseller=parent_reseller,
                     shell_enabled=shell_enabled
                 )
 
@@ -354,9 +341,7 @@ def admin_user_create(request):
                         logger.warning(f"Could not provision PHP pool for {user.username}: {e}")
                     messages.success(request, f'{role.capitalize()} "{username}" created successfully.')
 
-                if role == 'reseller':
-                    return redirect('admin_resellers')
-                elif role == 'admin':
+                if role == 'admin':
                     return redirect('admin_administrators')
                 return redirect('admin_users')
         else:
@@ -372,12 +357,11 @@ def admin_user_create(request):
 
 
 def _get_scoped_target_user(request, user_id):
-    """Fetch target user enforcing reseller ownership boundaries."""
+    """Fetch target user enforcing administrator permission boundaries."""
     target_user = get_object_or_404(User, id=user_id)
     actor = getattr(request, 'panel_user', None)
-    if actor and actor.role == 'reseller':
-        if target_user.role != 'user' or target_user.parent_reseller_id != actor.id:
-            return None
+    if not actor or actor.role != 'admin':
+        return None
     return target_user
 
 
@@ -386,16 +370,13 @@ def admin_user_edit(request, user_id):
     target_user = _get_scoped_target_user(request, user_id)
     if not target_user:
         return HttpResponseForbidden('Permission denied.')
-    actor = getattr(request, 'panel_user', None)
     packages = Package.objects.all()
 
     if request.method == 'POST':
         email = request.POST.get('email', '').strip()
         package_id = request.POST.get('package')
         role = request.POST.get('role', 'user')
-        if actor and actor.role == 'reseller':
-            role = 'user'
-        elif role not in ('user', 'reseller', 'admin'):
+        if role not in ('user', 'admin'):
             role = target_user.role
         new_password = request.POST.get('password', '').strip()
         is_active = request.POST.get('is_active') in ('1', 'true', 'on')
@@ -431,9 +412,7 @@ def admin_user_edit(request, user_id):
             ip_address=request.META.get('REMOTE_ADDR')
         )
         messages.success(request, f'User "{target_user.username}" updated successfully.')
-        if target_user.role == 'reseller':
-            return redirect('admin_resellers')
-        elif target_user.role == 'admin':
+        if target_user.role == 'admin':
             return redirect('admin_administrators')
         return redirect('admin_users')
 
@@ -489,16 +468,11 @@ def admin_user_autologin(request, user_id):
         if uid:
             admin_user = User.objects.filter(pk=uid, is_active=True).first()
 
-    if not admin_user or admin_user.role not in ('admin', 'reseller'):
+    if not admin_user or admin_user.role != 'admin':
         messages.error(request, 'Unauthorized: Administrator access required.')
         return redirect('admin_login')
 
     target_user = get_object_or_404(User, id=user_id)
-
-    # If reseller, restrict to accounts under their delegation
-    if admin_user.role == 'reseller' and target_user.parent_reseller_id != admin_user.id and target_user.id != admin_user.id:
-        messages.error(request, 'Permission denied: Cannot access accounts outside your reseller scope.')
-        return redirect('admin_users')
 
     from packages.core.models import LoginToken
     token_obj = LoginToken.create_for_user(target_user, created_by=admin_user, validity_seconds=120)
@@ -595,20 +569,9 @@ def admin_user_delete(request, user_id):
                 logger.warning(f"Could not remove PHP pool for {username}: {e}")
             user.delete()
             messages.success(request, f'Account "{username}" has been deleted.')
-            if role == 'reseller':
-                return redirect('admin_resellers')
-            elif role == 'admin':
+            if role == 'admin':
                 return redirect('admin_administrators')
     return redirect('admin_users')
-
-
-def admin_resellers(request):
-    """List resellers."""
-    resellers = User.objects.filter(role='reseller')
-    return render(request, 'admin/resellers.html', {
-        **_sidebar_context('resellers'),
-        'resellers': resellers,
-    })
 
 
 def admin_administrators(request):
@@ -1239,7 +1202,7 @@ def admin_cron(request):
                     except Exception as e:
                         messages.error(request, f'Failed to write root crontab: {e}')
                 else:
-                    target_user = User.objects.filter(username=target_user_str, role__in=['user', 'reseller']).first()
+                    target_user = User.objects.filter(username=target_user_str, role='user').first()
                     if not target_user:
                         target_user = User.objects.filter(role='user').first()
                     
@@ -1278,10 +1241,10 @@ def admin_cron(request):
     active_tab = request.GET.get('tab', 'user').strip()
     
     # Filter tenant users only (admin role is the root panel administrator, not a tenant)
-    tenant_users = User.objects.filter(role__in=['user', 'reseller']).order_by('username')
-    
+    tenant_users = User.objects.filter(role='user').order_by('username')
+
     # Filter tenant cron jobs (exclude admin from tenant jobs table)
-    cron_jobs = CronJob.objects.select_related('owner').filter(owner__role__in=['user', 'reseller']).order_by('-created_at')
+    cron_jobs = CronJob.objects.select_related('owner').filter(owner__role='user').order_by('-created_at')
     if selected_user and selected_user not in ('all', 'root', 'admin'):
         cron_jobs = cron_jobs.filter(owner__username=selected_user)
 
