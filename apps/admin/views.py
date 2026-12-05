@@ -1327,7 +1327,6 @@ def get_server_stack_status():
         'ftp_pureftpd': _check('pure-ftpd', 'pure-ftpd'),
         'security_ufw': _check('ufw'),
         'php_fpm': _check('php-fpm8.3', 'php8.3-fpm'),
-        'container_podman': _check('podman'),
     }
 
 
@@ -2917,8 +2916,8 @@ def admin_w3packager_provision(request):
                 'step': f'Stopping service php{v}-fpm...',
                 'line': f'>> Stopping and disabling daemon php{v}-fpm...'
             })
-            subprocess.run(['systemctl', 'stop', f'php{v}-fpm'], capture_output=True)
-            subprocess.run(['systemctl', 'disable', f'php{v}-fpm'], capture_output=True)
+            _run_privileged(['systemctl', 'stop', f'php{v}-fpm'])
+            _run_privileged(['systemctl', 'disable', f'php{v}-fpm'])
 
         for svc in services_to_remove:
             if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
@@ -3081,10 +3080,10 @@ def admin_w3packager_provision(request):
         newly_installed_runtimes = get_installed_php_versions()
         for v in newly_installed_runtimes:
             fpm_svc = f'php{v}-fpm'
-            subprocess.run(['systemctl', 'enable', fpm_svc], capture_output=True)
-            subprocess.run(['systemctl', 'restart', fpm_svc], capture_output=True)
+            _run_privileged(['systemctl', 'enable', fpm_svc])
+            _run_privileged(['systemctl', 'restart', fpm_svc])
             check = subprocess.run(['systemctl', 'is-active', fpm_svc], capture_output=True, text=True)
-            status_text = check.stdout.strip()
+            status_text = check.stdout.strip() or 'inactive'
             yield sse({
                 'status': 'running',
                 'percent': 91,
@@ -3095,7 +3094,7 @@ def admin_w3packager_provision(request):
         # Test and reload Nginx
         nginx_test = subprocess.run(['nginx', '-t'], capture_output=True, text=True)
         if nginx_test.returncode == 0:
-            subprocess.run(['systemctl', 'reload', 'nginx'], capture_output=True)
+            _run_privileged(['systemctl', 'reload', 'nginx'])
             yield sse({
                 'status': 'running',
                 'percent': 95,
@@ -3223,8 +3222,8 @@ def admin_w3packager(request):
             services_to_remove = plan['services_to_remove']
 
             for v in plan['runtimes_to_remove']:
-                subprocess.run(['systemctl', 'stop', f'php{v}-fpm'], capture_output=True)
-                subprocess.run(['systemctl', 'disable', f'php{v}-fpm'], capture_output=True)
+                _run_privileged(['systemctl', 'stop', f'php{v}-fpm'])
+                _run_privileged(['systemctl', 'disable', f'php{v}-fpm'])
             for svc in services_to_remove:
                 if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
                     _run_privileged(['systemctl', 'stop', svc], timeout=10)
@@ -3312,10 +3311,10 @@ def admin_w3packager(request):
 
             for v in get_installed_php_versions():
                 fpm_svc = f'php{v}-fpm'
-                subprocess.run(['systemctl', 'enable', fpm_svc], capture_output=True)
-                subprocess.run(['systemctl', 'restart', fpm_svc], capture_output=True)
+                _run_privileged(['systemctl', 'enable', fpm_svc])
+                _run_privileged(['systemctl', 'restart', fpm_svc])
 
-            subprocess.run(['systemctl', 'reload', 'nginx'], capture_output=True)
+            _run_privileged(['systemctl', 'reload', 'nginx'])
 
             if save_profile_name:
                 _save_w3packager_custom_profile(
@@ -3469,8 +3468,7 @@ def admin_firewall(request):
                     comment=comment
                 )
                 try:
-                    cmd = ['sudo', 'ufw', f_action.lower(), f'{port}/{protocol}']
-                    subprocess.run(cmd, timeout=5)
+                    _run_privileged(['ufw', f_action.lower(), f'{port}/{protocol}'], timeout=5)
                 except Exception:
                     pass
                 messages.success(request, f'Firewall rule for port {port}/{protocol} added.')
@@ -3480,7 +3478,7 @@ def admin_firewall(request):
             rule_id = request.POST.get('rule_id')
             rule = get_object_or_404(FirewallRule, id=rule_id)
             try:
-                subprocess.run(['sudo', 'ufw', 'delete', rule.action.lower(), f'{rule.port}/{rule.protocol}'], timeout=5)
+                _run_privileged(['ufw', 'delete', rule.action.lower(), f'{rule.port}/{rule.protocol}'], timeout=5)
             except Exception:
                 pass
             rule.delete()
@@ -3636,7 +3634,6 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     enable_snappymail = enable_mail and (post_data.get('enable_snappymail') in ('1', 'true', 'on'))
     enable_ftp = post_data.get('enable_ftp') in ('1', 'true', 'on')
     enable_ufw = post_data.get('enable_ufw') in ('1', 'true', 'on')
-    enable_podman = post_data.get('enable_podman') in ('1', 'true', 'on')
 
     SystemSetting.set('server_hostname', server_hostname)
     if server_ip:
@@ -3658,7 +3655,6 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     SystemSetting.set('email_dkim_enabled', 'true' if enable_dkim else 'false')
     SystemSetting.set('mail_snappymail_enabled', 'true' if enable_snappymail else 'false')
     SystemSetting.set('ftp_stack_enabled', 'true' if enable_ftp else 'false')
-    SystemSetting.set('podman_enabled', 'true' if enable_podman else 'false')
     if mark_completed:
         SystemSetting.set('initial_setup_completed', 'true')
 
@@ -3675,9 +3671,6 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
         if not shutil.which(f'php-fpm{ver}') and not Path(f'/etc/php/{ver}/fpm').exists():
             install_pkgs.extend(get_php_runtime_packages(ver))
             services_to_start.append(f'php{ver}-fpm')
-
-    if enable_podman and not stack_status['container_podman']['installed']:
-        install_pkgs.append('podman')
 
     if enable_mariadb and not stack_status['db_mariadb']['installed']:
         install_pkgs.extend(['mariadb-server', 'mariadb-client'])

@@ -639,7 +639,6 @@ class MailStackTests(TestCase):
             'webserver_apache': {'installed': False, 'active': False},
             'db_mariadb': {'installed': True, 'active': True},
             'db_postgresql': {'installed': False, 'active': False},
-            'container_podman': {'installed': False, 'active': False},
             'mail_postfix': {'installed': False, 'active': False},
             'mail_dovecot': {'installed': False, 'active': False},
             'ftp_pureftpd': {'installed': False, 'active': False},

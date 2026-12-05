@@ -424,13 +424,16 @@ class AuthAndRoleTests(TestCase):
         self.assertEqual(resp_plans.status_code, 200)
         self.assertNotContains(resp_plans, 'Feature Manager')
 
-        # Verify Service Manager page displays core services without panel daemons
-        resp_svc = self.client.get('/services/')
-        self.assertEqual(resp_svc.status_code, 200)
-        self.assertContains(resp_svc, 'Service Manager')
-        self.assertContains(resp_svc, 'Nginx Web Server')
-        self.assertNotContains(resp_svc, 'W3Host Manager (Port 2087)')
-        self.assertNotContains(resp_svc, 'W3Client Portal (Port 2083)')
+        # Verify Service Manager page displays installed core services without panel daemons
+        from unittest.mock import patch, MagicMock
+        with patch('apps.admin.views._find_bin', side_effect=lambda *cmds: '/usr/sbin/nginx' if 'nginx' in cmds else None), \
+             patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='active\n', stderr='')):
+            resp_svc = self.client.get('/services/')
+            self.assertEqual(resp_svc.status_code, 200)
+            self.assertContains(resp_svc, 'Service Manager')
+            self.assertContains(resp_svc, 'Nginx Web Server')
+            self.assertNotContains(resp_svc, 'W3Host Manager (Port 2087)')
+            self.assertNotContains(resp_svc, 'W3Client Portal (Port 2083)')
 
     def test_initial_setup_wizard_view_and_post(self):
         from packages.core.models import SystemSetting
@@ -441,6 +444,8 @@ class AuthAndRoleTests(TestCase):
         self.assertEqual(resp_get.status_code, 200)
         self.assertContains(resp_get, 'Initial Server Setup Wizard')
         self.assertContains(resp_get, 'Web Server Selection')
+        self.assertNotContains(resp_get, 'Podman Container Runtime')
+        self.assertNotContains(resp_get, 'enable_podman')
 
         # 2. Test POST /wizards/
         resp_post = self.client.post('/wizards/', {
@@ -745,27 +750,31 @@ class AuthAndRoleTests(TestCase):
         self.assertEqual(SystemSetting.get('sury_repo_enabled'), 'true')
 
         # 9. Verify wizard_dashboard does not expose or alter sury_repo_enabled
+        from unittest.mock import patch as _patch, MagicMock as _MagicMock
         resp_wiz_get = self.client.get('/wizards/')
         self.assertEqual(resp_wiz_get.status_code, 200)
         self.assertNotContains(resp_wiz_get, 'enable_sury_repo')
-        resp_wiz = self.client.post('/wizards/', {
-            'server_hostname': 'test.host.com',
-            'webserver_choice': 'nginx',
-            'default_php': '8.3',
-        })
-        self.assertEqual(resp_wiz.status_code, 302)
-        self.assertEqual(SystemSetting.get('sury_repo_enabled'), 'true')
+        with _patch('apps.admin.views._run_apt_transaction', return_value=(True, 'ok')), \
+             _patch('apps.admin.views._run_privileged', return_value=_MagicMock(returncode=0, stdout='', stderr='')), \
+             _patch('apps.admin.views.subprocess.run', return_value=_MagicMock(returncode=0, stdout='', stderr='')):
+            resp_wiz = self.client.post('/wizards/', {
+                'server_hostname': 'test.host.com',
+                'webserver_choice': 'nginx',
+                'default_php': '8.3',
+            })
+            self.assertEqual(resp_wiz.status_code, 302)
+            self.assertEqual(SystemSetting.get('sury_repo_enabled'), 'true')
 
-        # 10. Test stack batch provision action & custom profile saving
-        resp_prov = self.client.post('/software/w3packager/', {
-            'action': 'provision',
-            'selected_runtimes': ['8.3'],
-            'selected_extensions': ['php8.3-opcache', 'php8.3-curl'],
-            'selected_web': ['nginx'],
-            'selected_cli': ['composer'],
-            'save_profile_name': 'My Custom Agency Profile',
-        })
-        self.assertEqual(resp_prov.status_code, 302)
+            # 10. Test stack batch provision action & custom profile saving
+            resp_prov = self.client.post('/software/w3packager/', {
+                'action': 'provision',
+                'selected_runtimes': ['8.3'],
+                'selected_extensions': ['php8.3-opcache', 'php8.3-curl'],
+                'selected_web': ['nginx'],
+                'selected_cli': ['composer'],
+                'save_profile_name': 'My Custom Agency Profile',
+            })
+            self.assertEqual(resp_prov.status_code, 302)
         import json
         saved_profiles = json.loads(SystemSetting.get('w3packager_saved_profiles', '[]'))
         self.assertTrue(any(p.get('name') == 'My Custom Agency Profile' for p in saved_profiles))

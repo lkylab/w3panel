@@ -32,11 +32,12 @@ class W3PackagerTests(TestCase):
         self.assertIn('toInstallList', content)
         self.assertIn('toUninstallList', content)
 
+    @patch('apps.admin.views._run_privileged', return_value=None)
     @patch('apps.admin.views.get_installed_php_versions', return_value=['8.3'])
     @patch('apps.admin.views.get_installed_dpkg_packages', return_value=['nginx', 'php8.3-fpm', 'php8.3-curl'])
     @patch('apps.admin.views.get_available_apt_packages', return_value=['libnginx-mod-http-brotli-filter'])
     @patch('apps.admin.views.subprocess.run')
-    def test_provision_stream_endpoint(self, mock_sub, mock_avail, mock_pkgs, mock_vers):
+    def test_provision_stream_endpoint(self, mock_sub, mock_avail, mock_pkgs, mock_vers, mock_priv):
         """Verify streaming provisioning endpoint streams SSE events and completes."""
         payload = {
             'selected_runtimes': ['8.3', '8.4'],
@@ -152,6 +153,7 @@ class W3PackagerTests(TestCase):
         # Uninstall service (snappymail) via W3Packager provision stream
         with patch('services.mail.is_snappymail_installed', return_value=True), \
              patch('services.mail.uninstall_snappymail', return_value={'success': True}) as mock_uninst, \
+             patch('apps.admin.views._run_privileged', return_value=None), \
              patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
              patch('apps.admin.views.get_installed_dpkg_packages', return_value={'nginx', 'php8.3-fpm'}), \
              patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')):

@@ -323,7 +323,6 @@ class DbAdminToolsIntegrationTests(TestCase):
             'db_postgresql': {'installed': True, 'active': True},
             'mail_postfix': {'installed': True, 'active': True},
             'ftp_pureftpd': {'installed': True, 'active': True},
-            'container_podman': {'installed': False, 'active': False},
         }
         q_off = QueryDict('webserver_choice=nginx&default_php=8.3&enable_phpmyadmin=1&enable_pgadmin4=1')
         _, _, opts_off = _prepare_wizard_setup(q_off, stack, mark_completed=False)
@@ -383,7 +382,6 @@ class DbAdminToolsIntegrationTests(TestCase):
             'db_postgresql': {'installed': False, 'active': False},
             'mail_postfix': {'installed': True, 'active': True},
             'ftp_pureftpd': {'installed': True, 'active': True},
-            'container_podman': {'installed': False, 'active': False},
         }
         stream_calls = []
         def _fake_stream(cmd_args):
@@ -426,7 +424,6 @@ class DbAdminToolsIntegrationTests(TestCase):
             'db_postgresql': {'installed': True, 'active': True},
             'mail_postfix': {'installed': False, 'active': False},
             'ftp_pureftpd': {'installed': True, 'active': True},
-            'container_podman': {'installed': False, 'active': False},
         }
         def _priv_side_effect(cmd_args, timeout=10):
             if 'opendkim' in cmd_args:

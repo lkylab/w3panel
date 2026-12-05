@@ -205,26 +205,6 @@
                     </p>
                 </label>
             </div>
-
-            <!-- Podman Container Runtime -->
-            <div class="p-4 rounded-xl border border-gray-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <label class="flex items-center gap-3 cursor-pointer">
-                    <input type="checkbox" name="enable_podman" value="1" {% if stack_status.container_podman.installed %}checked{% endif %} class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                    <div>
-                        <span class="font-bold text-gray-900 text-sm">Podman Container Runtime</span>
-                        <p class="text-xs text-gray-500">Rootless container engine for isolated per-tenant application environments.</p>
-                    </div>
-                </label>
-                {% if stack_status.container_podman.installed %}
-                <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full shrink-0">
-                    <i class="ti ti-circle-check"></i> Installed
-                </span>
-                {% else %}
-                <span class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full shrink-0">
-                    Not Installed (Optional)
-                </span>
-                {% endif %}
-            </div>
         </div>
 
         <!-- STEP 3: PHP Runtimes -->
