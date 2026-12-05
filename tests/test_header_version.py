@@ -116,6 +116,16 @@ class AdminHeaderTests(TestCase):
         self.assertNotIn('Gunicorn', header_html)
         self.assertNotIn('Ports 80', header_html)
 
+    def test_version_comes_first_and_sidebar_has_no_static_version(self):
+        with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}):
+            resp = self.client.get('/dashboard/', SERVER_PORT='2087')
+        html = resp.content.decode('utf-8')
+        header_html = self._extract_tag(html, 'header')
+        self.assertLess(header_html.index('title="W3Panel Version"'), header_html.index('title="Server Hostname:'))
+        aside_html = self._extract_tag(html, 'aside')
+        self.assertNotIn('v2.0', aside_html)
+        self.assertIn('W3Host Manager', aside_html)
+
     def test_header_server_details_share_row_with_logout(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
              patch('services.database.is_mariadb_installed', return_value=True), \

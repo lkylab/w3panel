@@ -30,7 +30,6 @@ tailwind.config = { darkMode: 'class' }
                     <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Server Admin</div>
                 </div>
             </a>
-            <span class="inline-flex items-center rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium text-blue-400 border border-blue-500/20">v2.0</span>
         </div>
 
         <!-- Search Features Input -->
@@ -93,6 +92,7 @@ tailwind.config = { darkMode: 'class' }
                     </button>
                     {% endif %}
                     <div class="flex items-center gap-3 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0 overflow-hidden">
+                        <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">W3Panel v{{ panel_version }}</span>
                         <span class="inline-flex items-center gap-1.5 min-w-0" title="Server Hostname: {{ system.hostname|default:'localhost' }}">
                             <i class="ti ti-server text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
                             <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[140px]">{{ system.hostname|default:"localhost" }}</span>
@@ -127,7 +127,6 @@ tailwind.config = { darkMode: 'class' }
                             <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">PostgreSQL</span>
                         </span>
                         {% endif %}
-                        <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">W3Panel v{{ panel_version }}</span>
                     </div>
                 </div>
 
