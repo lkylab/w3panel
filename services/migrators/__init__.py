@@ -36,8 +36,8 @@ MIGRATOR_CATALOG = [
         'module': 'services.migrators.cyberpanel',
         'apt_packages': ['zstd', 'sshpass'],
         'supports_remote': True,
-        'available': False,
-        'version': 'Planned',
+        'available': True,
+        'version': '2.0.0',
     },
     {
         'id': 'plesk',

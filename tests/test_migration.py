@@ -1,6 +1,7 @@
 """
 W3Panel v2 — Modular Panel Migrators & Full cPanel Migration Plugin Tests
 """
+import gzip
 import io
 import json
 import os
@@ -209,10 +210,10 @@ class CpanelMigrationTests(TestCase):
         resp_uninstalled = self.client.get('/migration/cpanel/')
         self.assertRedirects(resp_uninstalled, '/migration/', fetch_redirect_response=False)
 
-        resp_planned = self.client.post('/migration/', {'action': 'install', 'migrator_id': 'cyberpanel'})
+        resp_planned = self.client.post('/migration/', {'action': 'install', 'migrator_id': 'plesk'})
         self.assertEqual(resp_planned.status_code, 302)
         from services.migrators import is_migrator_installed
-        self.assertFalse(is_migrator_installed('cyberpanel'))
+        self.assertFalse(is_migrator_installed('plesk'))
 
         with patch('services.migrators._ensure_apt_packages', return_value=[]):
             resp_inst = self.client.post('/migration/', {'action': 'install', 'migrator_id': 'cpanel'})
@@ -506,3 +507,392 @@ class CpanelMigrationTests(TestCase):
                 doc_root = Path(Website.objects.get(domain='example.com').doc_root)
                 self.assertIn('memory_limit = 512M', (doc_root / '.user.ini').read_text())
                 self.assertFalse(any('Nginx vhost' in w for w in result['warnings']))
+
+
+def _build_cyberpanel_tarball(
+    dest_path: Path,
+    domain: str = 'cyberexample.com',
+    whole_dir: bool = True,
+    legacy_nested: bool = False,
+) -> Path:
+    root = f'backup-{domain}-04.10.2026_12-00-00'
+    meta_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<metaFile>\n'
+        '  <VERSION>2.3</VERSION>\n'
+        '  <BUILD>5</BUILD>\n'
+        f'  <BackupWholeDir>{"1" if whole_dir else "0"}</BackupWholeDir>\n'
+        f'  <masterDomain>{domain}</masterDomain>\n'
+        '  <phpSelection>PHP 8.2</phpSelection>\n'
+        '  <externalApp>cyber5512</externalApp>\n'
+        '  <userName>cyberowner</userName>\n'
+        '  <email>owner@cyberexample.com</email>\n'
+        '  <initWebsitesLimit>5</initWebsitesLimit>\n'
+        '  <ChildDomains>\n'
+        '    <domain>\n'
+        f'      <domain>shop.{domain}</domain>\n'
+        '      <phpSelection>PHP 8.3</phpSelection>\n'
+        f'      <path>/home/{domain}/shop.{domain}</path>\n'
+        '      <state>1</state>\n'
+        '    </domain>\n'
+        '    <domain>\n'
+        f'      <domain>paused.{domain}</domain>\n'
+        '      <phpSelection>PHP 8.1</phpSelection>\n'
+        f'      <path>/home/{domain}/paused.{domain}</path>\n'
+        '      <state>0</state>\n'
+        '    </domain>\n'
+        '  </ChildDomains>\n'
+        '  <Aliases>\n'
+        f'    <alias>alias.{domain}</alias>\n'
+        '  </Aliases>\n'
+        '  <Databases>\n'
+        '    <database>\n'
+        '      <dbName>cyber_wp</dbName>\n'
+        '      <databaseUsers>\n'
+        '        <dbUser>cyber_wpuser</dbUser>\n'
+        '        <dbHost>localhost</dbHost>\n'
+        '        <password>*6BB4837EB74329105EE4568DDA7DC67ED2CA2AD9</password>\n'
+        '      </databaseUsers>\n'
+        '      <databaseUsers>\n'
+        '        <dbUser>cyber_ro</dbUser>\n'
+        '        <dbHost>localhost</dbHost>\n'
+        '        <password>*6BB4837EB74329105EE4568DDA7DC67ED2CA2AD9</password>\n'
+        '      </databaseUsers>\n'
+        '    </database>\n'
+        '  </Databases>\n'
+        '  <dnsrecords>\n'
+        '    <dnsrecord>\n'
+        '      <type>A</type>\n'
+        f'      <name>{domain}.</name>\n'
+        '      <content>198.51.100.77</content>\n'
+        '      <priority>0</priority>\n'
+        '    </dnsrecord>\n'
+        '    <dnsrecord>\n'
+        '      <type>MX</type>\n'
+        f'      <name>{domain}</name>\n'
+        f'      <content>mail.{domain}.</content>\n'
+        '      <priority>10</priority>\n'
+        '    </dnsrecord>\n'
+        '    <dnsrecord>\n'
+        '      <type>TXT</type>\n'
+        f'      <name>_dmarc.{domain}</name>\n'
+        '      <content>"v=DMARC1; p=none"</content>\n'
+        '      <priority>0</priority>\n'
+        '    </dnsrecord>\n'
+        '  </dnsrecords>\n'
+        '  <emails>\n'
+        '    <emailAccount>\n'
+        f'      <email>hello@{domain}</email>\n'
+        '      <password>{CRYPT}$6$testsalt$cyberhash</password>\n'
+        '    </emailAccount>\n'
+        '  </emails>\n'
+        '</metaFile>\n'
+    ).encode()
+
+    with tarfile.open(dest_path, 'w:gz') as tar:
+        _add_tar_bytes(tar, f'{root}/meta.xml', meta_xml)
+        doc_prefix = f'{root}/public_html/public_html' if whole_dir else f'{root}/public_html'
+
+        if legacy_nested:
+            inner_buf = io.BytesIO()
+            with tarfile.open(fileobj=inner_buf, mode='w:gz') as inner_tar:
+                _add_tar_bytes(inner_tar, 'public_html/index.php', b'<?php echo "legacy"; ?>')
+            _add_tar_bytes(tar, f'{root}/public_html.tar.gz', inner_buf.getvalue())
+
+            mail_buf = io.BytesIO()
+            with tarfile.open(fileobj=mail_buf, mode='w:gz') as mail_tar:
+                _add_tar_bytes(mail_tar, 'hello/cur/msg1', b'Subject: Legacy\n\nHi')
+            _add_tar_bytes(tar, f'{root}/{domain}.tar.gz', mail_buf.getvalue())
+        else:
+            _add_tar_bytes(
+                tar,
+                f'{doc_prefix}/wp-config.php',
+                (
+                    "<?php\n"
+                    "define('DB_NAME', 'cyber_wp');\n"
+                    "define('DB_USER', 'cyber_wpuser');\n"
+                    "define('DB_PASSWORD', 'CyberWpSecret99!');\n"
+                    f"$custom_path = '/home/{domain}/public_html/uploads';\n"
+                ).encode(),
+            )
+            _add_tar_bytes(
+                tar,
+                f'{doc_prefix}/.htaccess',
+                (
+                    "RewriteEngine On\n"
+                    "RewriteCond %{HTTPS} off\n"
+                    "RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]\n"
+                    "Redirect 301 /old-path /new-path\n"
+                    "php_value upload_max_filesize 128M\n"
+                ).encode(),
+            )
+            _add_tar_bytes(tar, f'{root}/public_html/shop.{domain}/index.php', b'<?php echo "shop"; ?>')
+            _add_tar_bytes(tar, f'{root}/public_html/paused.{domain}/index.html', b'Paused')
+            _add_tar_bytes(tar, f'{root}/vmail/hello/cur/msg1', b'Subject: CyberPanel\n\nWelcome')
+
+        # OpenLiteSpeed vhost.conf
+        _add_tar_bytes(
+            tar,
+            f'{root}/vhost.conf',
+            (
+                'docRoot $VH_ROOT/public_html\n'
+                'phpIniOverride {\n'
+                '  php_value memory_limit 256M\n'
+                '}\n'
+                'rewrite {\n'
+                '  enable 1\n'
+                '  autoLoadHtaccess 1\n'
+                '}\n'
+            ).encode(),
+        )
+        # SQL dump (gzipped at archive root)
+        sql_gz = io.BytesIO()
+        with gzip.GzipFile(fileobj=sql_gz, mode='wb') as gz:
+            gz.write(b'CREATE TABLE wp_posts (id INT);\n')
+        _add_tar_bytes(tar, f'{root}/cyber_wp.sql.gz', sql_gz.getvalue())
+
+        # SSL certs
+        _add_tar_bytes(tar, f'{root}/{domain}.fullchain.pem', b'-----BEGIN CERTIFICATE-----\nCYBERCERT\n-----END CERTIFICATE-----\n')
+        _add_tar_bytes(tar, f'{root}/{domain}.privkey.pem', b'-----BEGIN PRIVATE KEY-----\nCYBERKEY\n-----END PRIVATE KEY-----\n')
+
+        # Unsafe traversal entry that must be skipped
+        _add_tar_bytes(tar, '../../../etc/evil_cyber', b'bad')
+
+    return dest_path
+
+
+class CyberPanelMigrationTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.admin = User.objects.create_user('cyb_admin', 'cyb@local.test', 'Pass123!', role='admin')
+        SystemSetting.set('initial_setup_completed', 'true')
+        SystemSetting.set('server_ip', '203.0.113.20')
+        SystemSetting.set('default_php', '8.3')
+        SystemSetting.set('webserver_choice', 'openlitespeed')
+        self.client.post('/login/', {'username': 'cyb_admin', 'password': 'Pass123!'})
+
+    def test_cyberpanel_install_ui_and_uninstall(self):
+        from services.migrators import is_migrator_installed
+        with patch('services.migrators._ensure_apt_packages', return_value=[]):
+            resp = self.client.post('/migration/', {'action': 'install', 'migrator_id': 'cyberpanel'})
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(is_migrator_installed('cyberpanel'))
+
+        ui_resp = self.client.get('/migration/cyberpanel/')
+        self.assertEqual(ui_resp.status_code, 200)
+        self.assertContains(ui_resp, 'CyberPanel (OpenLiteSpeed / LiteSpeed)')
+        self.assertContains(ui_resp, 'Fetch CyberPanel Websites')
+
+        self.client.post('/migration/', {'action': 'uninstall', 'migrator_id': 'cyberpanel'})
+        self.assertFalse(is_migrator_installed('cyberpanel'))
+
+    def test_inspect_and_migrate_cyberpanel_archive_on_openlitespeed(self):
+        from services.migrators.cyberpanel import inspect_cyberpanel_archive, migrate_cyberpanel_archive
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            tar_path = _build_cyberpanel_tarball(tmp / 'backup-cyberexample.com.tar.gz', domain='cyberexample.com')
+
+            manifest = inspect_cyberpanel_archive(tar_path)
+            self.assertEqual(manifest['panel'], 'cyberpanel')
+            self.assertEqual(manifest['username'], 'cyberowner')
+            self.assertEqual(manifest['domains'][0]['domain'], 'cyberexample.com')
+            self.assertEqual(manifest['domains'][0]['framework'], 'wordpress')
+            self.assertEqual(manifest['domains'][0]['php_version'], '8.2')
+            self.assertEqual([d['domain'] for d in manifest['domains']], [
+                'cyberexample.com',
+                'shop.cyberexample.com',
+                'paused.cyberexample.com',
+            ])
+            self.assertEqual(manifest['domains'][2]['suspended'], True)
+            self.assertEqual(manifest['parked_domains'], ['alias.cyberexample.com'])
+            self.assertEqual(manifest['databases'][0]['name'], 'cyber_wp')
+            self.assertEqual([u['db_user'] for u in manifest['databases'][0]['all_users']], ['cyber_wpuser', 'cyber_ro'])
+            self.assertEqual(manifest['mailboxes'][0]['email'], 'hello@cyberexample.com')
+            self.assertTrue(manifest['mailboxes'][0]['has_maildir'])
+            self.assertEqual(manifest['ssl_certs'], ['cyberexample.com'])
+            self.assertEqual(len(manifest['dns_records']), 3)
+
+            ols_conf = tmp / 'ols_conf'
+            ols_vhosts = ols_conf / 'vhosts'
+            ols_conf.mkdir(parents=True, exist_ok=True)
+            (ols_conf / 'httpd_config.conf').write_text('serverName w3test\n')
+            env_patch = {
+                'W3PANEL_USERS_DIR': str(tmp / 'users'),
+                'W3PANEL_VHOST_DIR': str(tmp / 'vhosts'),
+                'W3PANEL_PHP_POOL_DIR': str(tmp / 'pools'),
+                'W3PANEL_SSL_DIR': str(tmp / 'ssl'),
+                'W3PANEL_DNS_DIR': str(tmp / 'dns'),
+                'W3PANEL_OLS_CONF_DIR': str(ols_conf),
+                'W3PANEL_OLS_VHOSTS_DIR': str(ols_vhosts),
+                'W3PANEL_DOVECOT_DIR': str(tmp / 'dovecot'),
+                'W3PANEL_POSTFIX_DIR': str(tmp / 'postfix'),
+                'W3PANEL_VMAIL_BASE': str(tmp / 'vmail'),
+            }
+            sub_mock = MagicMock()
+            sub_mock.return_value.returncode = 0
+            sub_mock.return_value.stdout = ''
+            sub_mock.return_value.stderr = ''
+            with patch.dict(os.environ, env_patch), \
+                 patch('services.webserver.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager._has_sudo', return_value=False), \
+                 patch('services.mail.manager._has_sudo', return_value=False), \
+                 patch('subprocess.run', sub_mock):
+                summary = migrate_cyberpanel_archive(tar_path)
+
+            self.assertEqual(summary['username'], 'cyberowner')
+            self.assertEqual(len(summary['websites']), 3)
+            self.assertEqual(summary['ssl_certs'], ['cyberexample.com'])
+            self.assertFalse(Path('/etc/evil_cyber').exists())
+
+            owner_user = User.objects.get(username='cyberowner')
+            self.assertEqual(owner_user.role, 'user')
+
+            main_site = Website.objects.get(domain='cyberexample.com')
+            self.assertTrue(main_site.is_active)
+            self.assertTrue(main_site.ssl_enabled)
+            paused_site = Website.objects.get(domain='paused.cyberexample.com')
+            self.assertFalse(paused_site.is_active)
+
+            # Check hardcoded path rewrite & .user.ini from both .htaccess + vhost.conf phpIniOverride
+            doc_root = Path(main_site.doc_root)
+            wp_cfg = (doc_root / 'wp-config.php').read_text()
+            self.assertIn(f'{doc_root}/uploads', wp_cfg)
+            ini_text = (doc_root / '.user.ini').read_text()
+            self.assertIn('upload_max_filesize = 128M', ini_text)
+            self.assertIn('memory_limit = 256M', ini_text)
+
+            # OLS vhost keeps native .htaccess support and includes alias
+            ols_vhost_text = (ols_vhosts / 'cyberexample.com' / 'vhconf.conf').read_text()
+            self.assertIn('autoLoadHtaccess        1', ols_vhost_text)
+            httpd_text = (ols_conf / 'httpd_config.conf').read_text()
+            self.assertIn('alias.cyberexample.com', httpd_text)
+
+            # DB matched app password
+            self.assertTrue(Database.objects.filter(name='cyber_wp', owner=owner_user).exists())
+            self.assertTrue(summary['databases'][0]['matched_app_config'])
+
+            # Maildir copied & Dovecot hash preserved
+            self.assertTrue(Mailbox.objects.filter(email='hello@cyberexample.com').exists())
+            dovecot_users = (tmp / 'dovecot' / 'users').read_text()
+            self.assertIn('{CRYPT}$6$testsalt$cyberhash', dovecot_users)
+            self.assertTrue((tmp / 'vmail' / 'cyberexample.com' / 'hello' / 'cur' / 'msg1').is_file())
+
+            # DNS A record remapped to server_ip & MX trailing dot stripped
+            a_rec = DNSRecord.objects.get(domain=main_site, record_type='A')
+            self.assertEqual(a_rec.value, '203.0.113.20')
+            mx_rec = DNSRecord.objects.get(domain=main_site, record_type='MX')
+            self.assertEqual(mx_rec.value, 'mail.cyberexample.com')
+            self.assertEqual(mx_rec.priority, 10)
+            txt_rec = DNSRecord.objects.get(domain=main_site, record_type='TXT')
+            self.assertEqual(txt_rec.name, '_dmarc')
+
+    def test_legacy_nested_cyberpanel_backup_and_xxe_rejection(self):
+        from services.migrators.cyberpanel import inspect_cyberpanel_archive, migrate_cyberpanel_archive, _safe_parse_xml
+
+        with self.assertRaises(ValueError):
+            _safe_parse_xml('<!DOCTYPE foo [<!ENTITY xxe "bad">]><metaFile><masterDomain>a.com</masterDomain></metaFile>')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            tar_path = _build_cyberpanel_tarball(
+                tmp / 'legacy-cyber.tar.gz',
+                domain='legacysite.org',
+                whole_dir=False,
+                legacy_nested=True,
+            )
+            manifest = inspect_cyberpanel_archive(tar_path)
+            self.assertTrue(manifest['domains'][0]['uses_nested_tar'])
+            self.assertTrue(manifest['mailboxes'][0]['has_maildir'])
+
+            env_patch = {
+                'W3PANEL_USERS_DIR': str(tmp / 'users'),
+                'W3PANEL_VHOST_DIR': str(tmp / 'vhosts'),
+                'W3PANEL_PHP_POOL_DIR': str(tmp / 'pools'),
+                'W3PANEL_SSL_DIR': str(tmp / 'ssl'),
+                'W3PANEL_DNS_DIR': str(tmp / 'dns'),
+                'W3PANEL_DOVECOT_DIR': str(tmp / 'dovecot'),
+                'W3PANEL_POSTFIX_DIR': str(tmp / 'postfix'),
+                'W3PANEL_VMAIL_BASE': str(tmp / 'vmail'),
+            }
+            SystemSetting.set('webserver_choice', 'nginx')
+            sub_mock = MagicMock()
+            sub_mock.return_value.returncode = 0
+            sub_mock.return_value.stdout = ''
+            sub_mock.return_value.stderr = ''
+            with patch.dict(os.environ, env_patch), \
+                 patch('services.webserver.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager._has_sudo', return_value=False), \
+                 patch('services.mail.manager._has_sudo', return_value=False), \
+                 patch('subprocess.run', sub_mock):
+                summary = migrate_cyberpanel_archive(tar_path)
+
+            self.assertEqual(summary['websites'][0]['files'], 1)
+            self.assertEqual(summary['mailboxes'][0]['messages_copied'], 1)
+            self.assertTrue((tmp / 'vmail' / 'legacysite.org' / 'hello' / 'cur' / 'msg1').is_file())
+
+    def test_cyberpanel_remote_list_and_ssh_migrate(self):
+        from services.migrators.cyberpanel import list_remote_accounts, iter_migrate_remote
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            remote_tar = _build_cyberpanel_tarball(tmp / 'remote-cyber.tar.gz', domain='remotecyber.net')
+
+            env_patch = {
+                'W3PANEL_USERS_DIR': str(tmp / 'users'),
+                'W3PANEL_VHOST_DIR': str(tmp / 'vhosts'),
+                'W3PANEL_PHP_POOL_DIR': str(tmp / 'pools'),
+                'W3PANEL_SSL_DIR': str(tmp / 'ssl'),
+                'W3PANEL_DNS_DIR': str(tmp / 'dns'),
+                'W3PANEL_DOVECOT_DIR': str(tmp / 'dovecot'),
+                'W3PANEL_POSTFIX_DIR': str(tmp / 'postfix'),
+                'W3PANEL_VMAIL_BASE': str(tmp / 'vmail'),
+                'W3PANEL_MIGRATION_STAGING_DIR': str(tmp / 'staging'),
+            }
+
+            def fake_subproc(cmd, *args, **kwargs):
+                res = MagicMock()
+                res.returncode = 0
+                res.stderr = ''
+                cmd_str = ' '.join(str(x) for x in cmd)
+                if 'listWebsitesJson' in cmd_str:
+                    res.stdout = json.dumps([
+                        {
+                            'domain': 'remotecyber.net',
+                            'adminEmail': 'admin@remotecyber.net',
+                            'ipAddress': '203.0.113.99',
+                            'admin': 'admin',
+                            'package': 'Default',
+                            'state': 'Active',
+                        }
+                    ])
+                elif 'createBackup' in cmd_str:
+                    res.stdout = '/home/remotecyber.net/backup/backup-remotecyber.net-04.10.2026_12-00-00.tar.gz\n'
+                elif cmd and os.path.basename(str(cmd[0])) == 'scp':
+                    import shutil as _shutil
+                    _shutil.copy2(remote_tar, cmd[-1])
+                    res.stdout = ''
+                else:
+                    res.stdout = ''
+                return res
+
+            conn = {
+                'host': '203.0.113.99',
+                'ssh_port': '22',
+                'ssh_user': 'root',
+                'ssh_auth_mode': 'key',
+                'ssh_key': '-----BEGIN OPENSSH PRIVATE KEY-----\nFAKEKEY\n-----END OPENSSH PRIVATE KEY-----\n',
+            }
+            with patch.dict(os.environ, env_patch), \
+                 patch('services.webserver.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager._has_sudo', return_value=False), \
+                 patch('services.mail.manager._has_sudo', return_value=False), \
+                 patch('subprocess.run', side_effect=fake_subproc):
+                sites = list_remote_accounts(conn)
+                self.assertEqual(len(sites), 1)
+                self.assertEqual(sites[0]['domain'], 'remotecyber.net')
+
+                events = list(iter_migrate_remote(conn, ['remotecyber.net']))
+                self.assertTrue(events[-1].get('complete'))
+                self.assertTrue(Website.objects.filter(domain='remotecyber.net').exists())
+

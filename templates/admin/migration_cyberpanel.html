@@ -1,0 +1,480 @@
+{% extends "base_admin.html" %}
+
+{% block title %}{{ migrator.name }} Migrator — W3Panel{% endblock %}
+{% block page_title %}{{ migrator.name }} Migrator{% endblock %}
+
+{% block content %}
+<div x-data="cyberpanelMigrator()" class="max-w-4xl mx-auto space-y-6">
+    <div class="flex items-center justify-between gap-3">
+        <div>
+            <div class="flex items-center gap-2 text-xs text-slate-500 mb-1">
+                <a href="{% url 'admin_migration' %}" class="hover:text-blue-600 transition">Panel Migration</a>
+                <i class="ti ti-chevron-right text-[10px]"></i>
+                <span class="text-slate-800 font-semibold">{{ migrator.name }}</span>
+            </div>
+            <h2 class="text-lg font-bold text-gray-900">{{ migrator.name }}</h2>
+        </div>
+        <a href="{% url 'admin_migration' %}"
+           class="px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-gray-200 rounded-md hover:bg-gray-50 transition">
+            Back to Migrators
+        </a>
+    </div>
+
+    <div x-show="errorMsg" x-cloak class="p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
+        <span x-text="errorMsg"></span>
+        <button @click="errorMsg = ''" class="text-red-500 hover:text-red-700"><i class="ti ti-x"></i></button>
+    </div>
+
+    <!-- Step 1: Source Selection -->
+    <div x-show="stage === 'select' || stage === 'remote_accounts' || stage === 'preview'" class="bg-white rounded-lg border border-gray-200 shadow-sm p-6 space-y-5">
+        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wider">1. Source</h3>
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs">
+                <button type="button" @click="sourceMode = 'remote'; errorMsg = ''"
+                        :class="sourceMode === 'remote' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'"
+                        class="px-3 py-1 rounded-md font-medium transition">
+                    Remote SSH
+                </button>
+                <button type="button" @click="sourceMode = 'path'; errorMsg = ''"
+                        :class="sourceMode === 'path' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'"
+                        class="px-3 py-1 rounded-md font-medium transition">
+                    Server Backup Path
+                </button>
+                <button type="button" @click="sourceMode = 'upload'; errorMsg = ''"
+                        :class="sourceMode === 'upload' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'"
+                        class="px-3 py-1 rounded-md font-medium transition">
+                    Upload Archive
+                </button>
+            </div>
+        </div>
+
+        <!-- Remote CyberPanel SSH Connection -->
+        <div x-show="sourceMode === 'remote'" class="space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">CyberPanel Host / IP</label>
+                    <input type="text" x-model="remote.host" placeholder="203.0.113.10"
+                           class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">SSH User</label>
+                    <input type="text" x-model="remote.ssh_user" placeholder="root"
+                           class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">SSH Port</label>
+                    <input type="number" x-model="remote.ssh_port" placeholder="22"
+                           class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">SSH Auth Mode</label>
+                    <select x-model="remote.ssh_auth_mode"
+                            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none bg-white">
+                        <option value="password">Password (sshpass)</option>
+                        <option value="key">SSH Private Key</option>
+                    </select>
+                </div>
+                <div x-show="remote.ssh_auth_mode === 'password'" class="md:col-span-2">
+                    <label class="block text-xs font-medium text-slate-700 mb-1">SSH Password</label>
+                    <input type="password" x-model="remote.ssh_password" autocomplete="new-password"
+                           class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+                <div x-show="remote.ssh_auth_mode === 'key'" class="md:col-span-2">
+                    <label class="block text-xs font-medium text-slate-700 mb-1">SSH Private Key (PEM / OpenSSH)</label>
+                    <textarea x-model="remote.ssh_key" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                              class="w-full px-3 py-2 text-xs font-mono border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+                </div>
+            </div>
+
+            <div class="flex justify-end">
+                <button type="button" @click="fetchRemoteWebsites()" :disabled="loading"
+                        class="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-md transition flex items-center gap-2">
+                    <i class="ti" :class="loading ? 'ti-loader animate-spin' : 'ti-plug-connected'"></i>
+                    <span x-text="loading ? 'Connecting...' : 'Fetch CyberPanel Websites'"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Local Server Path -->
+        <div x-show="sourceMode === 'path'" class="space-y-4">
+            <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">CyberPanel Backup Archive or Extracted Directory Path</label>
+                <input type="text" x-model="localPath" placeholder="/home/example.com/backup/backup-example.com-04.10.2026_12-00-00.tar.gz"
+                       class="w-full px-3 py-2 text-sm font-mono border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+            <div class="flex justify-end">
+                <button type="button" @click="inspectArchive()" :disabled="loading || !localPath.trim()"
+                        class="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-md transition flex items-center gap-2">
+                    <i class="ti" :class="loading ? 'ti-loader animate-spin' : 'ti-search'"></i>
+                    <span x-text="loading ? 'Inspecting...' : 'Inspect Backup'"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Upload Archive -->
+        <div x-show="sourceMode === 'upload'" class="space-y-4">
+            <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">CyberPanel Backup Archive (.tar.gz, .tgz, .tar, .tar.zst)</label>
+                <input type="file" @change="selectedFile = $event.target.files[0]" accept=".tar,.gz,.tgz,.bz2,.xz,.zst"
+                       class="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+            </div>
+            <div class="flex justify-end">
+                <button type="button" @click="inspectArchive()" :disabled="loading || !selectedFile"
+                        class="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-md transition flex items-center gap-2">
+                    <i class="ti" :class="loading ? 'ti-loader animate-spin' : 'ti-upload'"></i>
+                    <span x-text="loading ? 'Uploading & Inspecting...' : 'Upload & Inspect Backup'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Step 2A: Remote Website List Selection -->
+    <div x-show="stage === 'remote_accounts'" x-cloak class="bg-white rounded-lg border border-gray-200 shadow-sm p-6 space-y-5">
+        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wider">2. Select Websites (<span x-text="remoteAccounts.length"></span>)</h3>
+            <div class="flex items-center gap-3 text-xs">
+                <button type="button" @click="selectedAccounts = remoteAccounts.map(a => a.domain)" class="text-blue-600 hover:underline">Select All</button>
+                <button type="button" @click="selectedAccounts = []" class="text-slate-500 hover:underline">Clear</button>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto border border-gray-200 rounded-md">
+            <table class="min-w-full divide-y divide-gray-200 text-xs">
+                <thead class="bg-slate-50 text-slate-600 uppercase">
+                    <tr>
+                        <th class="px-3 py-2 text-left w-8"></th>
+                        <th class="px-3 py-2 text-left">Domain</th>
+                        <th class="px-3 py-2 text-left">CyberPanel Owner</th>
+                        <th class="px-3 py-2 text-left">Email</th>
+                        <th class="px-3 py-2 text-left">Package</th>
+                        <th class="px-3 py-2 text-left">State</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 bg-white">
+                    <template x-for="acct in remoteAccounts" :key="acct.domain">
+                        <tr class="hover:bg-slate-50">
+                            <td class="px-3 py-2">
+                                <input type="checkbox" :value="acct.domain" x-model="selectedAccounts" class="rounded border-gray-300 text-blue-600">
+                            </td>
+                            <td class="px-3 py-2 font-mono font-semibold text-slate-900" x-text="acct.domain"></td>
+                            <td class="px-3 py-2 text-slate-700" x-text="acct.owner || 'admin'"></td>
+                            <td class="px-3 py-2 text-slate-600" x-text="acct.email || '-'"></td>
+                            <td class="px-3 py-2 text-slate-600" x-text="acct.plan || 'Default'"></td>
+                            <td class="px-3 py-2">
+                                <span :class="acct.suspended ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'"
+                                      class="px-1.5 py-0.5 rounded text-[11px] font-medium"
+                                      x-text="acct.suspended ? 'Suspended' : 'Active'"></span>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-xs pt-2">
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_websites" class="rounded text-blue-600"> Websites</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_databases" class="rounded text-blue-600"> Databases</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_mailboxes" class="rounded text-blue-600"> Mailboxes</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_dns" class="rounded text-blue-600"> DNS</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.update_dns_ip" class="rounded text-blue-600"> Remap DNS IP</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_ssl" class="rounded text-blue-600"> SSL Certs</label>
+        </div>
+
+        <div class="flex items-center justify-between pt-2">
+            <label class="flex items-center gap-1.5 text-xs text-slate-700">
+                <input type="checkbox" x-model="options.skip_existing" class="rounded text-blue-600"> Skip existing websites/databases
+            </label>
+            <button type="button" @click="startRemoteMigration()" :disabled="selectedAccounts.length === 0"
+                    class="px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-md transition flex items-center gap-2">
+                <i class="ti ti-player-play"></i>
+                <span>Start Migration (<span x-text="selectedAccounts.length"></span>)</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Step 2B: Archive Inspection Preview -->
+    <div x-show="stage === 'preview'" x-cloak class="bg-white rounded-lg border border-gray-200 shadow-sm p-6 space-y-5">
+        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wider">2. Review Backup Contents</h3>
+            <span class="text-xs font-mono text-slate-500" x-text="'CyberPanel ' + (manifest.cyberpanel_version || '')"></span>
+        </div>
+
+        <template x-if="manifest.warnings && manifest.warnings.length">
+            <div class="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-800 space-y-1">
+                <template x-for="w in manifest.warnings" :key="w">
+                    <div x-text="'• ' + w"></div>
+                </template>
+            </div>
+        </template>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Target W3Panel Username</label>
+                <input type="text" x-model="options.target_username"
+                       class="w-full px-3 py-2 text-sm font-mono border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Target Account Email</label>
+                <input type="email" x-model="options.email"
+                       class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
+            <div class="p-3 bg-slate-50 rounded-md border border-gray-200">
+                <div class="text-lg font-bold text-slate-900" x-text="(manifest.domains || []).length"></div>
+                <div class="text-[11px] text-slate-500">Websites</div>
+            </div>
+            <div class="p-3 bg-slate-50 rounded-md border border-gray-200">
+                <div class="text-lg font-bold text-slate-900" x-text="(manifest.databases || []).length"></div>
+                <div class="text-[11px] text-slate-500">Databases</div>
+            </div>
+            <div class="p-3 bg-slate-50 rounded-md border border-gray-200">
+                <div class="text-lg font-bold text-slate-900" x-text="(manifest.mailboxes || []).length"></div>
+                <div class="text-[11px] text-slate-500">Mailboxes</div>
+            </div>
+            <div class="p-3 bg-slate-50 rounded-md border border-gray-200">
+                <div class="text-lg font-bold text-slate-900" x-text="(manifest.dns_records || []).length"></div>
+                <div class="text-[11px] text-slate-500">DNS Records</div>
+            </div>
+            <div class="p-3 bg-slate-50 rounded-md border border-gray-200">
+                <div class="text-lg font-bold text-slate-900" x-text="(manifest.ssl_certs || []).length"></div>
+                <div class="text-[11px] text-slate-500">SSL Certs</div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-xs">
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_websites" class="rounded text-blue-600"> Websites</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_databases" class="rounded text-blue-600"> Databases</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_mailboxes" class="rounded text-blue-600"> Mailboxes</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_dns" class="rounded text-blue-600"> DNS</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.update_dns_ip" class="rounded text-blue-600"> Remap DNS IP</label>
+            <label class="flex items-center gap-1.5"><input type="checkbox" x-model="options.import_ssl" class="rounded text-blue-600"> SSL Certs</label>
+        </div>
+
+        <div class="flex items-center justify-between pt-2">
+            <label class="flex items-center gap-1.5 text-xs text-slate-700">
+                <input type="checkbox" x-model="options.skip_existing" class="rounded text-blue-600"> Skip existing objects
+            </label>
+            <button type="button" @click="startArchiveMigration()"
+                    class="px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition flex items-center gap-2">
+                <i class="ti ti-player-play"></i>
+                <span>Execute Migration</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Step 3: Live Progress Console -->
+    <div x-show="stage === 'running' || stage === 'done'" x-cloak class="bg-white rounded-lg border border-gray-200 shadow-sm p-6 space-y-4">
+        <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wider" x-text="stage === 'done' ? 'Migration Complete' : 'Migrating...'"></h3>
+            <span class="text-xs font-mono font-semibold text-blue-600" x-text="progress + '%'"></span>
+        </div>
+
+        <div class="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden">
+            <div class="h-full bg-blue-600 transition-all duration-300" :style="'width: ' + progress + '%'"></div>
+        </div>
+        <div class="text-xs font-medium text-slate-700" x-text="currentStep"></div>
+
+        <pre x-ref="logBox" class="p-3 bg-slate-900 text-slate-100 text-xs font-mono rounded-md h-64 overflow-y-auto whitespace-pre-wrap" x-text="logs.join('\n')"></pre>
+
+        <template x-if="stage === 'done' && summary">
+            <div class="p-4 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-900 space-y-1.5">
+                <div class="font-bold">Summary (<span x-text="summary.username"></span>)</div>
+                <div>
+                    Websites: <span class="font-semibold" x-text="(summary.websites || []).length"></span> ·
+                    Databases: <span class="font-semibold" x-text="(summary.databases || []).length"></span> ·
+                    Mailboxes: <span class="font-semibold" x-text="(summary.mailboxes || []).length"></span> ·
+                    DNS Zones: <span class="font-semibold" x-text="(summary.dns_zones || []).length"></span> ·
+                    SSL Certs: <span class="font-semibold" x-text="(summary.ssl_certs || []).length"></span>
+                </div>
+                <template x-if="summary.account_password">
+                    <div>Generated Account Password: <code class="px-1.5 py-0.5 bg-white rounded border border-emerald-200 font-mono select-all" x-text="summary.account_password"></code></div>
+                </template>
+            </div>
+        </template>
+    </div>
+</div>
+
+<script>
+function cyberpanelMigrator() {
+    return {
+        stage: 'select',
+        sourceMode: 'remote',
+        loading: false,
+        errorMsg: '',
+        localPath: '',
+        selectedFile: null,
+        sourceToken: '',
+        resolvedLocalPath: '',
+        remote: {
+            host: '',
+            ssh_user: 'root',
+            ssh_port: 22,
+            ssh_auth_mode: 'password',
+            ssh_password: '',
+            ssh_key: '',
+        },
+        remoteAccounts: [],
+        selectedAccounts: [],
+        manifest: {},
+        options: {
+            target_username: '',
+            email: '',
+            import_websites: true,
+            import_databases: true,
+            import_mailboxes: true,
+            import_dns: true,
+            update_dns_ip: true,
+            import_ssl: true,
+            skip_existing: false,
+        },
+        progress: 0,
+        currentStep: '',
+        logs: [],
+        summary: null,
+
+        csrfToken() {
+            const m = document.cookie.match(/(?:^|;)\s*csrftoken=([^;]+)/);
+            return m ? decodeURIComponent(m[1]) : '';
+        },
+
+        async fetchRemoteWebsites() {
+            this.errorMsg = '';
+            this.loading = true;
+            try {
+                const fd = new FormData();
+                Object.entries(this.remote).forEach(([k, v]) => fd.append(k, v));
+                const resp = await fetch("{% url 'admin_migration_remote_accounts' migrator.id %}", {
+                    method: 'POST',
+                    headers: {'X-CSRFToken': this.csrfToken()},
+                    body: fd,
+                });
+                const data = await resp.json();
+                if (!resp.ok || data.error) {
+                    throw new Error(data.error || 'Failed to fetch CyberPanel websites');
+                }
+                this.remoteAccounts = data.accounts || [];
+                this.selectedAccounts = this.remoteAccounts.map(a => a.domain);
+                this.stage = 'remote_accounts';
+            } catch (e) {
+                this.errorMsg = e.message || String(e);
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        async inspectArchive() {
+            this.errorMsg = '';
+            this.loading = true;
+            try {
+                const fd = new FormData();
+                if (this.sourceMode === 'upload' && this.selectedFile) {
+                    fd.append('archive_file', this.selectedFile);
+                } else {
+                    fd.append('local_path', this.localPath);
+                }
+                const resp = await fetch("{% url 'admin_migration_inspect' migrator.id %}", {
+                    method: 'POST',
+                    headers: {'X-CSRFToken': this.csrfToken()},
+                    body: fd,
+                });
+                const data = await resp.json();
+                if (!resp.ok || data.error) {
+                    throw new Error(data.error || 'Failed to inspect CyberPanel archive');
+                }
+                this.sourceToken = data.source_token || '';
+                this.resolvedLocalPath = data.local_path || '';
+                this.manifest = data.manifest || {};
+                this.options.target_username = this.manifest.username || '';
+                this.options.email = this.manifest.email || '';
+                this.stage = 'preview';
+            } catch (e) {
+                this.errorMsg = e.message || String(e);
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        appendOptions(fd) {
+            fd.append('target_username', this.options.target_username || '');
+            fd.append('email', this.options.email || '');
+            ['import_websites', 'import_databases', 'import_mailboxes', 'import_dns', 'update_dns_ip', 'import_ssl', 'skip_existing'].forEach(k => {
+                fd.append(k, this.options[k] ? '1' : '0');
+            });
+        },
+
+        async streamSSE(url, fd) {
+            this.stage = 'running';
+            this.progress = 0;
+            this.currentStep = 'Starting...';
+            this.logs = [];
+            this.summary = null;
+            this.errorMsg = '';
+
+            try {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: {'X-CSRFToken': this.csrfToken()},
+                    body: fd,
+                });
+                if (!resp.ok) {
+                    const errData = await resp.json().catch(() => ({}));
+                    throw new Error(errData.error || 'Migration request failed');
+                }
+                const reader = resp.body.getReader();
+                const decoder = new TextDecoder();
+                let buf = '';
+                while (true) {
+                    const {done, value} = await reader.read();
+                    if (done) break;
+                    buf += decoder.decode(value, {stream: true});
+                    const chunks = buf.split('\n\n');
+                    buf = chunks.pop();
+                    for (const c of chunks) {
+                        const line = c.trim();
+                        if (!line.startsWith('data:')) continue;
+                        const payload = JSON.parse(line.slice(5).trim());
+                        this.progress = payload.percent ?? this.progress;
+                        if (payload.step) this.currentStep = payload.step;
+                        if (payload.line) {
+                            this.logs.push(payload.line);
+                            this.$nextTick(() => {
+                                if (this.$refs.logBox) this.$refs.logBox.scrollTop = this.$refs.logBox.scrollHeight;
+                            });
+                        }
+                        if (payload.status === 'complete') {
+                            this.summary = payload.summary || {};
+                            this.stage = 'done';
+                        } else if (payload.status === 'error') {
+                            throw new Error(payload.error || 'Migration failed');
+                        }
+                    }
+                }
+            } catch (e) {
+                this.errorMsg = e.message || String(e);
+            }
+        },
+
+        async startArchiveMigration() {
+            const fd = new FormData();
+            if (this.sourceToken) fd.append('source_token', this.sourceToken);
+            else fd.append('local_path', this.resolvedLocalPath || this.localPath);
+            this.appendOptions(fd);
+            await this.streamSSE("{% url 'admin_migration_execute' migrator.id %}", fd);
+        },
+
+        async startRemoteMigration() {
+            const fd = new FormData();
+            Object.entries(this.remote).forEach(([k, v]) => fd.append(k, v));
+            this.selectedAccounts.forEach(d => fd.append('usernames', d));
+            this.appendOptions(fd);
+            await this.streamSSE("{% url 'admin_migration_remote_execute' migrator.id %}", fd);
+        },
+    };
+}
+</script>
+{% endblock %}
