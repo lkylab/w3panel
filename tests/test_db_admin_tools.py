@@ -581,6 +581,9 @@ class DbAdminToolsIntegrationTests(TestCase):
                 self.assertTrue(conf_php.exists())
                 self.assertTrue(signon_php.exists())
                 self.assertIn('W3PanelPMASignon', conf_php.read_text())
+                self.assertIn("$cfg['ShowCreateDb'] = false;", conf_php.read_text())
+                self.assertIn("$cfg['AllowUserDropDatabase'] = false;", conf_php.read_text())
+                self.assertIn("$cfg['ShowChgPassword'] = false;", conf_php.read_text())
                 self.assertIn('PMA_single_signon_user', signon_php.read_text())
 
                 if shutil.which('php'):
@@ -845,6 +848,9 @@ class DbAdminToolsIntegrationTests(TestCase):
                 self.assertTrue(cfg_inc.exists())
                 self.assertTrue(signon_php.exists())
                 cfg_txt = cfg_inc.read_text()
+                self.assertIn("$cfg['ShowCreateDb'] = false;", cfg_txt)
+                self.assertIn("$cfg['AllowUserDropDatabase'] = false;", cfg_txt)
+                self.assertIn("$cfg['ShowChgPassword'] = false;", cfg_txt)
                 m = real_re.search(r"\$cfg\['blowfish_secret'\]\s*=\s*'([^']+)';", cfg_txt)
                 self.assertIsNotNone(m)
                 self.assertEqual(len(m.group(1).encode('utf-8')), 32)

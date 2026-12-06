@@ -1233,6 +1233,9 @@ $cfg['Servers'][1]['SignonCookieParams'] = [
 ];
 $cfg['Servers'][1]['SignonURL'] = '/phpmyadmin/w3p-signon.php';
 $cfg['Servers'][1]['LogoutURL'] = '/phpmyadmin/w3p-signon.php?logout=1';
+$cfg['ShowCreateDb'] = false;
+$cfg['AllowUserDropDatabase'] = false;
+$cfg['ShowChgPassword'] = false;
 """
     safe_conf_path = str(conf_file).replace("'", "\\'")
     signon_php = f"""<?php
