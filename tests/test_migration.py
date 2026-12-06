@@ -896,3 +896,79 @@ class CyberPanelMigrationTests(TestCase):
                 self.assertTrue(events[-1].get('complete'))
                 self.assertTrue(Website.objects.filter(domain='remotecyber.net').exists())
 
+    def test_cyberpanel_remote_non_root_sudo_user(self):
+        from services.migrators.cyberpanel import list_remote_accounts, iter_migrate_remote
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            remote_tar = _build_cyberpanel_tarball(tmp / 'sudo-cyber.tar.gz', domain='sudocyber.org')
+
+            env_patch = {
+                'W3PANEL_USERS_DIR': str(tmp / 'users'),
+                'W3PANEL_VHOST_DIR': str(tmp / 'vhosts'),
+                'W3PANEL_PHP_POOL_DIR': str(tmp / 'pools'),
+                'W3PANEL_SSL_DIR': str(tmp / 'ssl'),
+                'W3PANEL_DNS_DIR': str(tmp / 'dns'),
+                'W3PANEL_DOVECOT_DIR': str(tmp / 'dovecot'),
+                'W3PANEL_POSTFIX_DIR': str(tmp / 'postfix'),
+                'W3PANEL_VMAIL_BASE': str(tmp / 'vmail'),
+                'W3PANEL_MIGRATION_STAGING_DIR': str(tmp / 'staging'),
+            }
+            observed = []
+
+            def fake_subproc(cmd, *args, **kwargs):
+                observed.append((list(cmd), kwargs.get('input')))
+                res = MagicMock()
+                res.returncode = 0
+                res.stderr = ''
+                cmd_str = ' '.join(str(x) for x in cmd)
+                if 'listWebsitesJson' in cmd_str:
+                    self.assertIn('sudo -S', cmd_str)
+                    self.assertEqual(kwargs.get('input'), 'SudoSecret!\n')
+                    res.stdout = json.dumps([{'domain': 'sudocyber.org', 'adminEmail': 'a@sudocyber.org', 'admin': 'admin', 'package': 'Default', 'state': 'Active'}])
+                elif 'createBackup' in cmd_str:
+                    self.assertIn('sudo -S', cmd_str)
+                    self.assertIn('chown ubuntu:', cmd_str)
+                    self.assertEqual(kwargs.get('input'), 'SudoSecret!\n')
+                    res.stdout = '/tmp/w3p-cp-sudocyber.org-12345.tar.gz\n'
+                elif cmd and os.path.basename(str(cmd[0])) == 'scp':
+                    import shutil as _shutil
+                    self.assertIn('ubuntu@203.0.113.88:/tmp/w3p-cp-sudocyber.org-12345.tar.gz', cmd_str)
+                    _shutil.copy2(remote_tar, cmd[-1])
+                    res.stdout = ''
+                else:
+                    res.stdout = ''
+                return res
+
+            conn = {
+                'host': '203.0.113.88',
+                'ssh_port': '22',
+                'ssh_user': 'ubuntu',
+                'ssh_auth_mode': 'key',
+                'ssh_key': '-----BEGIN OPENSSH PRIVATE KEY-----\nFAKEKEY\n-----END OPENSSH PRIVATE KEY-----\n',
+                'sudo_password': 'SudoSecret!',
+            }
+            with patch.dict(os.environ, env_patch), \
+                 patch('services.webserver.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager._has_sudo', return_value=False), \
+                 patch('services.mail.manager._has_sudo', return_value=False), \
+                 patch('subprocess.run', side_effect=fake_subproc):
+                sites = list_remote_accounts(conn)
+                self.assertEqual(sites[0]['domain'], 'sudocyber.org')
+                events = list(iter_migrate_remote(conn, ['sudocyber.org']))
+                self.assertTrue(events[-1].get('complete'))
+                self.assertTrue(Website.objects.filter(domain='sudocyber.org').exists())
+                # Verify secret was never passed as a subprocess argument
+                for cmd_args, _ in observed:
+                    self.assertNotIn('SudoSecret!', ' '.join(str(x) for x in cmd_args))
+
+    def test_apache_htaccess_php_value_commented_out(self):
+        from services.migrators.common import comment_htaccess_php_directives
+        cleaned, changed = comment_htaccess_php_directives(
+            'RewriteEngine On\nphp_value memory_limit 256M\nphp_flag display_errors Off\nRedirect 301 /a /b\n'
+        )
+        self.assertTrue(changed)
+        self.assertIn('# [migrated to .user.ini] php_value memory_limit 256M', cleaned)
+        self.assertIn('# [migrated to .user.ini] php_flag display_errors Off', cleaned)
+        self.assertIn('Redirect 301 /a /b', cleaned)
+

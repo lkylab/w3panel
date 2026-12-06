@@ -143,6 +143,19 @@ def translate_htaccess(htaccess_text: str, ssl_enabled: bool = False) -> tuple[s
     return '\n'.join(nginx_blocks), user_ini_lines, warnings
 
 
+def comment_htaccess_php_directives(htaccess_text: str) -> tuple[str, bool]:
+    """Comment out mod_php-only php_value/php_flag lines so Apache + PHP-FPM does not 500."""
+    if not htaccess_text:
+        return htaccess_text, False
+    new_text, count = re.subn(
+        r'^([ \t]*php_(?:value|flag)\s+.+)$',
+        r'# [migrated to .user.ini] \1',
+        htaccess_text,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    return new_text, count > 0
+
+
 def rewrite_hardcoded_paths(doc_root: Path, old_paths: list[str], new_path: str) -> int:
     """Update hardcoded old home/doc_root paths in common PHP config files."""
     if not doc_root.is_dir():
@@ -248,3 +261,27 @@ def open_tar_with_zst(archive_path: Path) -> tuple[tarfile.TarFile, Path | None]
         return tarfile.open(tf_path, 'r:*'), tf_path
 
     raise ValueError(f'Unsupported archive format: {archive_path.name}')
+
+
+def commit_staged_dir(staged_dir: Path, dest_dir: Path, owner: str = '') -> None:
+    """Move/copy a staged directory into dest_dir using sudo when dest_dir is root/tenant-owned."""
+    from services.webserver.manager import _has_sudo
+    if not staged_dir.is_dir():
+        return
+    if os.geteuid() != 0 and _has_sudo():
+        subprocess.run(['sudo', '-n', 'mkdir', '-p', str(dest_dir)], check=True, capture_output=True, timeout=15)
+        subprocess.run(['sudo', '-n', 'cp', '-a', f'{staged_dir}/.', f'{dest_dir}/'], check=True, capture_output=True, timeout=120)
+        if owner:
+            subprocess.run(['sudo', '-n', 'chown', '-R', owner, str(dest_dir)], capture_output=True, timeout=30)
+    else:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_res = dest_dir.resolve()
+        for item in staged_dir.rglob('*'):
+            rel = item.relative_to(staged_dir)
+            target = (dest_res / rel).resolve()
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif item.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
+

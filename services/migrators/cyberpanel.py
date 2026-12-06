@@ -38,6 +38,8 @@ from services.migrators.common import (
     SKIP_DB_NAMES,
     SUPPORTED_DNS_TYPES,
     apply_mariadb_password_hash,
+    comment_htaccess_php_directives,
+    commit_staged_dir,
     extract_app_db_credentials,
     is_safe_relpath,
     map_php_version,
@@ -718,15 +720,29 @@ def inspect_cyberpanel_archive(source_path: str | Path) -> dict:
 def _parse_cyberpanel_websites_json(raw_stdout: str, host: str) -> list[dict]:
     """Parse stdout from `cyberpanel listWebsitesJson` into normalized account entries."""
     txt = (raw_stdout or '').strip()
-    start_idx = txt.find('[')
-    if start_idx > 0:
-        txt = txt[start_idx:]
     if not txt or txt == '0':
         raise ValueError('CyberPanel CLI returned empty or error website list.')
-    try:
-        rows = json.loads(txt)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f'Failed to parse CyberPanel listWebsitesJson output: {exc}') from exc
+
+    rows = None
+    for line in reversed(txt.splitlines()):
+        s = line.strip()
+        if s.startswith('['):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    rows = parsed
+                    break
+            except json.JSONDecodeError:
+                continue
+
+    if rows is None:
+        start_idx = txt.find('[')
+        if start_idx > 0:
+            txt = txt[start_idx:]
+        try:
+            rows = json.loads(txt)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'Failed to parse CyberPanel listWebsitesJson output: {exc}') from exc
 
     accounts: list[dict] = []
     for item in rows:
@@ -748,6 +764,24 @@ def _parse_cyberpanel_websites_json(raw_stdout: str, host: str) -> list[dict]:
     return accounts
 
 
+def _wrap_sudo_remote(ssh_user: str, script: str, sudo_password: str = '') -> tuple[str, str | None]:
+    """Wrap a remote CyberPanel CLI script with sudo when ssh_user is non-root."""
+    if ssh_user == 'root':
+        return script, None
+    q_script = shlex.quote(script)
+    if sudo_password:
+        wrapped = (
+            f'if sudo -n true 2>/dev/null; then sudo -n bash -c {q_script}; '
+            f'else sudo -S -p "" bash -c {q_script}; fi'
+        )
+        return wrapped, f'{sudo_password}\n'
+    wrapped = (
+        f'if sudo -n true 2>/dev/null; then sudo -n bash -c {q_script}; '
+        f'else echo "Non-root SSH user requires NOPASSWD sudo or a sudo password." >&2; exit 1; fi'
+    )
+    return wrapped, None
+
+
 def list_remote_accounts(conn: dict) -> list[dict]:
     """Fetch live websites from a remote CyberPanel server over SSH using cyberpanel CLI."""
     host = (conn.get('host') or '').strip()
@@ -755,16 +789,19 @@ def list_remote_accounts(conn: dict) -> list[dict]:
         raise ValueError('Valid remote host/IP is required.')
 
     ssh_user = (conn.get('ssh_user') or 'root').strip()
+    sudo_password = conn.get('sudo_password') or conn.get('ssh_password', '')
     (ssh_cmd, _), env, key_file = ssh_base_cmd(conn)
 
-    remote_cmd = (
+    raw_cmd = (
         'if command -v cyberpanel >/dev/null 2>&1; then cyberpanel listWebsitesJson; '
         'elif [ -x /usr/local/CyberCP/bin/python ]; then /usr/local/CyberCP/bin/python /usr/local/CyberCP/cli/cyberPanel.py listWebsitesJson; '
         'else echo "CYBERPANEL_CLI_MISSING" >&2; exit 127; fi'
     )
+    remote_cmd, stdin_data = _wrap_sudo_remote(ssh_user, raw_cmd, sudo_password)
     try:
         res = subprocess.run(
             ssh_cmd + [f'{ssh_user}@{host}', remote_cmd],
+            input=stdin_data,
             env=env,
             capture_output=True,
             text=True,
@@ -782,6 +819,7 @@ def iter_migrate_remote(conn: dict, domains: list[str], options: dict | None = N
     """
     Create CyberPanel backup archive(s) over SSH via `cyberpanel createBackup`,
     transfer via SCP to staging, and migrate each website into W3Panel.
+    Supports both root and non-root sudo SSH users.
     """
     from services.migrators import get_staging_dir
 
@@ -792,6 +830,7 @@ def iter_migrate_remote(conn: dict, domains: list[str], options: dict | None = N
         raise ValueError('Select at least one CyberPanel website to migrate.')
 
     ssh_user = (conn.get('ssh_user') or 'root').strip()
+    sudo_password = conn.get('sudo_password') or conn.get('ssh_password', '')
     (ssh_cmd, scp_cmd), env, key_file = ssh_base_cmd(conn)
     staging = get_staging_dir()
     base_opts = dict(options or {})
@@ -811,7 +850,21 @@ def iter_migrate_remote(conn: dict, domains: list[str], options: dict | None = N
             }
 
             q_dom = shlex.quote(dom)
-            remote_backup_script = (
+            q_user = shlex.quote(ssh_user)
+            stage_handover = ''
+            if ssh_user != 'root':
+                # CyberPanel creates backups with mode 0600; hand a 0600 copy to ssh_user in /tmp for SCP
+                stage_handover = (
+                    f'if [ -n "$ARCHIVE_PATH" ] && [ -f "$ARCHIVE_PATH" ]; then '
+                    f'STAGE="/tmp/w3p-cp-{dom}-$$.tar.gz"; '
+                    f'cp -f "$ARCHIVE_PATH" "$STAGE" && chown {q_user}: "$STAGE" && chmod 0600 "$STAGE" && '
+                    f'rm -f -- "$ARCHIVE_PATH" && echo "$STAGE"; '
+                    f'fi'
+                )
+            else:
+                stage_handover = 'if [ -n "$ARCHIVE_PATH" ]; then echo "$ARCHIVE_PATH"; fi'
+
+            raw_backup_script = (
                 f'BDIR="/home/{dom}/backup"; '
                 f'rm -f "$BDIR/status" "$BDIR/backupFileName"; '
                 f'if command -v cyberpanel >/dev/null 2>&1; then cyberpanel createBackup --domainName {q_dom} >/dev/null; '
@@ -822,15 +875,21 @@ def iter_migrate_remote(conn: dict, domains: list[str], options: dict | None = N
                 f'if grep -qi "Aborted" "$BDIR/status"; then cat "$BDIR/status" >&2; exit 1; fi; '
                 f'fi; sleep 2; '
                 f'done; '
+                f'ARCHIVE_PATH=""; '
                 f'if [ -f "$BDIR/backupFileName" ]; then '
                 f'BNAME=$(cat "$BDIR/backupFileName" | tr -d "\\r\\n"); '
-                f'if [ -f "$BDIR/${{BNAME}}.tar.gz" ]; then echo "$BDIR/${{BNAME}}.tar.gz"; exit 0; fi; '
+                f'if [ -f "$BDIR/${{BNAME}}.tar.gz" ]; then ARCHIVE_PATH="$BDIR/${{BNAME}}.tar.gz"; fi; '
                 f'fi; '
-                f'ls -1t "$BDIR"/backup-{dom}-*.tar.gz 2>/dev/null | head -n1'
+                f'if [ -z "$ARCHIVE_PATH" ]; then '
+                f'ARCHIVE_PATH=$(ls -1t "$BDIR"/backup-{dom}-*.tar.gz 2>/dev/null | head -n1); '
+                f'fi; '
+                f'{stage_handover}'
             )
+            remote_backup_script, stdin_data = _wrap_sudo_remote(ssh_user, raw_backup_script, sudo_password)
 
             pkg_res = subprocess.run(
                 ssh_cmd + [f'{ssh_user}@{host}', remote_backup_script],
+                input=stdin_data,
                 env=env,
                 capture_output=True,
                 text=True,
@@ -839,10 +898,11 @@ def iter_migrate_remote(conn: dict, domains: list[str], options: dict | None = N
             if pkg_res.returncode != 0:
                 raise ValueError(f'Remote CyberPanel backup failed for {dom}: {pkg_res.stderr.strip() or pkg_res.stdout.strip()}')
 
+            expected_prefix = '/tmp/w3p-cp-' if ssh_user != 'root' else f'/home/{dom}/backup/'
             remote_archive = ''
             for line in reversed(pkg_res.stdout.splitlines()):
                 cand = line.strip()
-                if cand.startswith(f'/home/{dom}/backup/') and cand.endswith('.tar.gz'):
+                if cand.startswith(expected_prefix) and cand.endswith('.tar.gz'):
                     remote_archive = cand
                     break
             if not remote_archive:
@@ -865,7 +925,7 @@ def iter_migrate_remote(conn: dict, domains: list[str], options: dict | None = N
                 if scp_res.returncode != 0:
                     raise ValueError(f'SCP transfer failed for {dom}: {scp_res.stderr.strip()}')
 
-                # Cleanup remote archive created for migration
+                # Cleanup remote transfer archive
                 subprocess.run(
                     ssh_cmd + [f'{ssh_user}@{host}', f'rm -f -- {shlex.quote(remote_archive)}'],
                     env=env,
@@ -1016,26 +1076,77 @@ def iter_migrate_cyberpanel_archive(source_path: str | Path, options: dict | Non
                 doc_root = get_doc_root(target_username, dom, framework)
                 src_rel = dinfo['source_doc_root']
 
-                if dinfo.get('uses_nested_tar') and master_nested is not None:
-                    copy_src = master_nested / 'public_html' if (master_nested / 'public_html').is_dir() else master_nested
-                    copied = _copy_tree_safe(copy_src, doc_root)
-                elif framework == 'laravel' and src_rel.endswith('/public'):
-                    copied = src.extract_subtree(src_rel[:-7], doc_root.parent)
-                elif framework == 'laravel' and src.exists(f'{src_rel}/public'):
-                    copied = src.extract_subtree(src_rel, doc_root.parent)
-                else:
-                    copied = src.extract_subtree(src_rel, doc_root)
+                use_sudo_stage = (os.geteuid() != 0 and _has_sudo())
+                stage_tmp = Path(tempfile.mkdtemp(prefix='w3p_cyb_web_')) if use_sudo_stage else None
+                try:
+                    if stage_tmp is not None:
+                        extract_root = stage_tmp / 'public_html' if (framework == 'laravel' and (src_rel.endswith('/public') or src.exists(f'{src_rel}/public'))) else stage_tmp
+                        stage_base = stage_tmp if extract_root != stage_tmp else stage_tmp
+                    else:
+                        extract_root = doc_root
 
-                yield _evt(pct, f'Copied files for {dom}', f'   Copied {copied} file(s) to {doc_root}')
+                    if dinfo.get('uses_nested_tar') and master_nested is not None:
+                        copy_src = master_nested / 'public_html' if (master_nested / 'public_html').is_dir() else master_nested
+                        copied = _copy_tree_safe(copy_src, extract_root)
+                    elif framework == 'laravel' and src_rel.endswith('/public'):
+                        copied = src.extract_subtree(src_rel[:-7], stage_tmp if stage_tmp is not None else doc_root.parent)
+                    elif framework == 'laravel' and src.exists(f'{src_rel}/public'):
+                        copied = src.extract_subtree(src_rel, stage_tmp if stage_tmp is not None else doc_root.parent)
+                    else:
+                        copied = src.extract_subtree(src_rel, extract_root)
 
-                if doc_root.exists():
-                    app_db_creds.extend(extract_app_db_credentials(doc_root))
-                    old_candidates = [
-                        dinfo.get('raw_source_doc_root', ''),
-                        f'/home/{master_domain}/public_html',
-                        f'/home/{master_domain}',
-                    ]
-                    rewrite_hardcoded_paths(doc_root, old_candidates, str(doc_root))
+                    yield _evt(pct, f'Copied files for {dom}', f'   Copied {copied} file(s) to {doc_root}')
+
+                    if extract_root.exists():
+                        app_db_creds.extend(extract_app_db_credentials(extract_root))
+                        old_candidates = [
+                            dinfo.get('raw_source_doc_root', ''),
+                            f'/home/{master_domain}/public_html',
+                            f'/home/{master_domain}',
+                        ]
+                        rewrite_hardcoded_paths(extract_root, old_candidates, str(doc_root))
+
+                    # .htaccess & CyberPanel OLS vhost.conf directives
+                    extra_nginx_rules = ''
+                    collected_ini_lines: list[str] = []
+
+                    ht_file = extract_root / '.htaccess'
+                    if ht_file.is_file():
+                        ht_text = ht_file.read_text(errors='replace')
+                        nginx_rules, ht_ini, ht_warnings = translate_htaccess(ht_text, ssl_enabled=import_ssl and bool(_find_ssl_pair(src, dom)))
+                        if active_ws == 'nginx':
+                            extra_nginx_rules = nginx_rules
+                            summary['warnings'].extend(f'{dom}: {w}' for w in ht_warnings)
+                        elif active_ws == 'apache':
+                            cleaned_ht, changed_ht = comment_htaccess_php_directives(ht_text)
+                            if changed_ht:
+                                ht_file.write_text(cleaned_ht)
+                        collected_ini_lines.extend(ht_ini)
+
+                    vhost_conf_rel = dinfo.get('vhost_conf_path', '')
+                    if vhost_conf_rel:
+                        vconf_text = src.read_text(vhost_conf_rel) or ''
+                        ols_ini, _, ols_warnings = _parse_ols_vhost_conf(vconf_text)
+                        collected_ini_lines.extend(ols_ini)
+                        if active_ws != 'openlitespeed':
+                            summary['warnings'].extend(f'{dom}: {w}' for w in ols_warnings)
+
+                    if collected_ini_lines and extract_root.is_dir():
+                        ini_file = extract_root / '.user.ini'
+                        existing_ini = ini_file.read_text(errors='replace') if ini_file.is_file() else ''
+                        added = []
+                        for ln in collected_ini_lines:
+                            if ln not in existing_ini and ln not in added:
+                                added.append(ln)
+                        if added:
+                            ini_file.write_text((existing_ini.rstrip() + '\n' if existing_ini else '') + '\n'.join(added) + '\n')
+
+                    if stage_tmp is not None:
+                        target_commit_dest = doc_root.parent if (extract_root != stage_tmp) else doc_root
+                        commit_staged_dir(stage_tmp, target_commit_dest, owner=f'{target_username}:{target_username}')
+                finally:
+                    if stage_tmp is not None:
+                        shutil.rmtree(stage_tmp, ignore_errors=True)
 
                 # SSL certificates
                 ssl_cert_path = ''
@@ -1068,37 +1179,6 @@ def iter_migrate_cyberpanel_archive(source_path: str | Path, options: dict | Non
                             ssl_key_path = str(kfile)
                             ssl_enabled = True
                             summary['ssl_certs'].append(dom)
-
-                # .htaccess & CyberPanel OLS vhost.conf directives
-                extra_nginx_rules = ''
-                collected_ini_lines: list[str] = []
-
-                ht_file = doc_root / '.htaccess'
-                if ht_file.is_file():
-                    ht_text = ht_file.read_text(errors='replace')
-                    nginx_rules, ht_ini, ht_warnings = translate_htaccess(ht_text, ssl_enabled=ssl_enabled)
-                    if active_ws == 'nginx':
-                        extra_nginx_rules = nginx_rules
-                        summary['warnings'].extend(f'{dom}: {w}' for w in ht_warnings)
-                    collected_ini_lines.extend(ht_ini)
-
-                vhost_conf_rel = dinfo.get('vhost_conf_path', '')
-                if vhost_conf_rel:
-                    vconf_text = src.read_text(vhost_conf_rel) or ''
-                    ols_ini, _, ols_warnings = _parse_ols_vhost_conf(vconf_text)
-                    collected_ini_lines.extend(ols_ini)
-                    if active_ws != 'openlitespeed':
-                        summary['warnings'].extend(f'{dom}: {w}' for w in ols_warnings)
-
-                if collected_ini_lines and doc_root.is_dir():
-                    ini_file = doc_root / '.user.ini'
-                    existing_ini = ini_file.read_text(errors='replace') if ini_file.is_file() else ''
-                    added = []
-                    for ln in collected_ini_lines:
-                        if ln not in existing_ini and ln not in added:
-                            added.append(ln)
-                    if added:
-                        ini_file.write_text((existing_ini.rstrip() + '\n' if existing_ini else '') + '\n'.join(added) + '\n')
 
                 aliases = manifest['parked_domains'] if dinfo['kind'] == 'primary' else None
 
@@ -1215,15 +1295,24 @@ def iter_migrate_cyberpanel_archive(source_path: str | Path, options: dict | Non
                 copied_mail = 0
                 localpart = mbox['localpart']
                 mdom = mbox['domain']
-                if src.exists(f'vmail/{localpart}'):
-                    copied_mail = src.extract_subtree(f'vmail/{localpart}', maildir_dest)
-                elif src.exists(f'vmail/{mdom}/{localpart}'):
-                    copied_mail = src.extract_subtree(f'vmail/{mdom}/{localpart}', maildir_dest)
-                elif legacy_mail_dir is not None:
-                    if (legacy_mail_dir / localpart).is_dir():
-                        copied_mail = _copy_tree_safe(legacy_mail_dir / localpart, maildir_dest)
-                    elif (legacy_mail_dir / mdom / localpart).is_dir():
-                        copied_mail = _copy_tree_safe(legacy_mail_dir / mdom / localpart, maildir_dest)
+                use_sudo_mail = (os.geteuid() != 0 and _has_sudo())
+                mail_stage = Path(tempfile.mkdtemp(prefix='w3p_cyb_mail_')) if use_sudo_mail else None
+                mail_target = mail_stage if mail_stage is not None else maildir_dest
+                try:
+                    if src.exists(f'vmail/{localpart}'):
+                        copied_mail = src.extract_subtree(f'vmail/{localpart}', mail_target)
+                    elif src.exists(f'vmail/{mdom}/{localpart}'):
+                        copied_mail = src.extract_subtree(f'vmail/{mdom}/{localpart}', mail_target)
+                    elif legacy_mail_dir is not None:
+                        if (legacy_mail_dir / localpart).is_dir():
+                            copied_mail = _copy_tree_safe(legacy_mail_dir / localpart, mail_target)
+                        elif (legacy_mail_dir / mdom / localpart).is_dir():
+                            copied_mail = _copy_tree_safe(legacy_mail_dir / mdom / localpart, mail_target)
+                    if mail_stage is not None and copied_mail > 0:
+                        commit_staged_dir(mail_stage, maildir_dest, owner='vmail:vmail')
+                finally:
+                    if mail_stage is not None:
+                        shutil.rmtree(mail_stage, ignore_errors=True)
 
                 hash_saved = False
                 pw_hash = mbox.get('password_hash', '')

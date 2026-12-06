@@ -4614,6 +4614,7 @@ def admin_migration_remote_accounts(request, migrator_id):
             'ssh_auth_mode': request.POST.get('ssh_auth_mode', 'password').strip(),
             'ssh_password': request.POST.get('ssh_password', ''),
             'ssh_key': request.POST.get('ssh_key', ''),
+            'sudo_password': request.POST.get('sudo_password', ''),
             'verify_ssl': request.POST.get('verify_ssl') in ('1', 'true', 'on'),
         }
         accounts = mod.list_remote_accounts(conn)
@@ -4644,6 +4645,7 @@ def admin_migration_remote_execute(request, migrator_id):
         'ssh_auth_mode': request.POST.get('ssh_auth_mode', 'password').strip(),
         'ssh_password': request.POST.get('ssh_password', ''),
         'ssh_key': request.POST.get('ssh_key', ''),
+        'sudo_password': request.POST.get('sudo_password', ''),
     }
     usernames = [u.strip() for u in request.POST.getlist('usernames') if u.strip()]
     if not usernames and request.POST.get('usernames_csv'):
