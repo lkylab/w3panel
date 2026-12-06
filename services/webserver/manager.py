@@ -997,7 +997,17 @@ def _test_webserver_config(engine: str) -> tuple[bool, str]:
             ols_bin = _ols_bin_path()
             if ols_bin:
                 res = subprocess.run(prefix + [ols_bin, '-t'], capture_output=True, text=True, timeout=5)
-                return res.returncode == 0, res.stderr or res.stdout
+                out = (res.stderr or '') + (res.stdout or '')
+                if res.returncode == 0:
+                    return True, out
+                # OLS -t exits 1 when the test-conf log is non-empty even for
+                # benign WARN-only entries (lshttpdmain.cpp: exit 1 = log content,
+                # exit 2 = "[ERROR]" present). Treat WARN-only as pass; rc 1 with
+                # empty stdout means init() itself failed, so keep that as fail.
+                if res.returncode == 1 and (res.stdout or '').strip() and '[ERROR]' not in out:
+                    logger.debug(f"OpenLiteSpeed config test warnings: {out.strip()}")
+                    return True, out
+                return False, out
     except Exception as e:
         logger.debug(f"Webserver syntax test skipped for {eng}: {e}")
     return True, ''

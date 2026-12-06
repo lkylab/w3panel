@@ -16,9 +16,16 @@ import secrets
 import string
 import tempfile
 import urllib.parse
+import urllib.request
+import zipfile
 from pathlib import Path
 
 logger = logging.getLogger('w3panel.database')
+
+# phpMyAdmin zip install constants
+_PHPMYADMIN_VERSION_URL = 'https://www.phpmyadmin.net/home_page/version.json'
+_PHPMYADMIN_DOWNLOAD_BASE = 'https://files.phpmyadmin.net/phpMyAdmin/'
+_PHPMYADMIN_VER_RE = re.compile(r'^\d+\.\d+(?:\.\d+)?$')
 
 _DB_IDENT_RE = re.compile(r'^[a-zA-Z0-9_]{1,64}$')
 
@@ -114,6 +121,39 @@ def _write_privileged_file(target_path: Path, content: str) -> bool:
             return proc.returncode == 0
         except Exception as e:
             logger.error(f"Failed to write privileged database config {target_path}: {e}")
+            return False
+
+
+def _mkdir_privileged(path: Path) -> bool:
+    """Create directory directly or escalate via sudo -n mkdir -p when permitted."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        return True
+    except (PermissionError, OSError):
+        if not _has_sudo():
+            return False
+        try:
+            res = subprocess.run(_priv_prefix() + ['mkdir', '-p', str(path)], capture_output=True, timeout=5)
+            return res.returncode == 0
+        except Exception:
+            return False
+
+
+def _remove_privileged(path: Path) -> bool:
+    """Remove file or directory directly or escalate via sudo -n rm -rf when permitted."""
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+        return True
+    except (PermissionError, OSError):
+        if not _has_sudo():
+            return False
+        try:
+            res = subprocess.run(_priv_prefix() + ['rm', '-rf', str(path)], capture_output=True, timeout=5)
+            return res.returncode == 0
+        except Exception:
             return False
 
 
@@ -455,8 +495,30 @@ def get_database_tuning_status() -> dict:
     }
 
 
+def _get_phpmyadmin_zip_dir() -> Path:
+    """Return the default zip install directory for phpMyAdmin."""
+    env_dir = os.environ.get('W3PANEL_PHPMYADMIN_DIR')
+    if env_dir:
+        return Path(env_dir)
+    default_dir = Path('/var/lib/w3panel/phpmyadmin')
+    if os.geteuid() == 0 or _has_sudo() or os.access('/var/lib/w3panel', os.W_OK):
+        return default_dir
+    return Path('/tmp/w3panel/phpmyadmin')
+
+
 def _get_phpmyadmin_dir() -> Path:
-    return Path(os.environ.get('W3PANEL_PHPMYADMIN_DIR', '/usr/share/phpmyadmin'))
+    """Return the active phpMyAdmin web root directory (zip install first, then apt fallback)."""
+    env_dir = os.environ.get('W3PANEL_PHPMYADMIN_DIR')
+    if env_dir:
+        return Path(env_dir)
+    for candidate in (
+        Path('/var/lib/w3panel/phpmyadmin'),
+        Path('/tmp/w3panel/phpmyadmin'),
+        Path('/usr/share/phpmyadmin'),
+    ):
+        if (candidate / 'index.php').exists():
+            return candidate
+    return _get_phpmyadmin_zip_dir()
 
 
 def _get_pgadmin4_dir() -> Path:
@@ -464,7 +526,7 @@ def _get_pgadmin4_dir() -> Path:
 
 
 def is_phpmyadmin_installed() -> bool:
-    """Return True if phpMyAdmin web files are present on host."""
+    """Return True if phpMyAdmin web files are present on host (zip or apt)."""
     pma_dir = _get_phpmyadmin_dir()
     return (pma_dir / 'index.php').exists()
 
@@ -565,7 +627,7 @@ def _render_db_tools_locations(pma_on: bool, pg4_on: bool, php_sock: str) -> str
             fastcgi_pass unix:{php_sock};
         }}
 
-        location ~* ^/phpmyadmin/(libraries|templates|setup|sql|vendor)/ {{
+        location ~* ^/phpmyadmin/(libraries|templates|setup|sql|vendor|tmp)/ {{
             deny all;
         }}
     }}""")
@@ -1044,23 +1106,53 @@ def _get_pma_signon_secret() -> str:
         return os.environ.get('W3PANEL_PMA_SIGNON_SECRET', 'w3panel-dev-signon-secret')
 
 
+def _get_pma_blowfish_secret() -> str:
+    """Return a persistent 32-byte blowfish_secret required by phpMyAdmin 5.2+."""
+    try:
+        from packages.core.models import SystemSetting
+        secret = SystemSetting.get('pma_blowfish_secret', '').strip()
+        if len(secret.encode('utf-8')) != 32:
+            secret = secrets.token_hex(16)
+            SystemSetting.set('pma_blowfish_secret', secret)
+        return secret
+    except Exception:
+        env_secret = os.environ.get('W3PANEL_PMA_BLOWFISH_SECRET', '').strip()
+        if len(env_secret.encode('utf-8')) == 32:
+            return env_secret
+        return secrets.token_hex(16)
+
+
 def ensure_phpmyadmin_signon_configured() -> bool:
     """Write phpMyAdmin signon PHP config override and loopback signon script."""
     if not is_phpmyadmin_installed():
         return False
 
     secret = _get_pma_signon_secret()
-    pma_conf_dir = Path(os.environ.get('W3PANEL_PHPMYADMIN_CONF_DIR', '/etc/phpmyadmin')) / 'conf.d'
-    conf_file = pma_conf_dir / '99-w3panel.php'
     pma_dir = _get_phpmyadmin_dir()
     signon_file = pma_dir / 'w3p-signon.php'
 
+    # APT packages (/usr/share/phpmyadmin) and explicit W3PANEL_PHPMYADMIN_CONF_DIR
+    # use conf.d/99-w3panel.php; standalone ZIP installs use config.inc.php directly.
+    use_conf_d = bool(os.environ.get('W3PANEL_PHPMYADMIN_CONF_DIR')) or str(pma_dir).rstrip('/') == '/usr/share/phpmyadmin'
+    if use_conf_d:
+        pma_conf_dir = Path(os.environ.get('W3PANEL_PHPMYADMIN_CONF_DIR', '/etc/phpmyadmin')) / 'conf.d'
+        conf_file = pma_conf_dir / '99-w3panel.php'
+    else:
+        conf_file = pma_dir / 'config.inc.php'
+
     safe_secret = secret.replace("'", "\\'")
+    zip_extra = ''
+    if not use_conf_d:
+        blowfish = _get_pma_blowfish_secret().replace("'", "\\'")
+        zip_extra = (
+            f"$cfg['blowfish_secret'] = '{blowfish}';\n"
+            "$cfg['TempDir'] = __DIR__ . '/tmp';\n"
+        )
     conf_php = f"""<?php
 if (!defined('W3P_PMA_SIGNON_SECRET')) {{
     define('W3P_PMA_SIGNON_SECRET', '{safe_secret}');
 }}
-$cfg['Servers'][1]['host'] = 'localhost';
+{zip_extra}$cfg['Servers'][1]['host'] = 'localhost';
 $cfg['Servers'][1]['AllowNoPassword'] = false;
 $cfg['Servers'][1]['auth_type'] = isset($_COOKIE['W3PanelPMASignon']) ? 'signon' : 'cookie';
 $cfg['Servers'][1]['SignonSession'] = 'W3PanelPMASignon';
@@ -1127,10 +1219,23 @@ exit;
 """
     ok_conf = _write_privileged_file(conf_file, conf_php)
     ok_signon = _write_privileged_file(signon_file, signon_php)
-    if ok_conf and _has_sudo():
+
+    if not use_conf_d:
+        tmp_dir = pma_dir / 'tmp'
+        _mkdir_privileged(tmp_dir)
+        if os.geteuid() == 0 or _has_sudo():
+            prefix = _priv_prefix()
+            subprocess.run(prefix + ['chown', 'www-data:www-data', str(tmp_dir)], capture_output=True, timeout=5)
+            subprocess.run(prefix + ['chmod', '770', str(tmp_dir)], capture_output=True, timeout=5)
+
+    if os.geteuid() == 0 or _has_sudo():
         prefix = _priv_prefix()
-        subprocess.run(prefix + ['chgrp', 'www-data', str(conf_file)], capture_output=True, timeout=5)
-        subprocess.run(prefix + ['chmod', '640', str(conf_file)], capture_output=True, timeout=5)
+        if ok_conf:
+            subprocess.run(prefix + ['chgrp', 'www-data', str(conf_file)], capture_output=True, timeout=5)
+            subprocess.run(prefix + ['chmod', '640', str(conf_file)], capture_output=True, timeout=5)
+        if ok_signon:
+            subprocess.run(prefix + ['chgrp', 'www-data', str(signon_file)], capture_output=True, timeout=5)
+            subprocess.run(prefix + ['chmod', '640', str(signon_file)], capture_output=True, timeout=5)
     return ok_conf and ok_signon
 
 
@@ -1674,6 +1779,86 @@ def _priv_prefix() -> list[str]:
     return [] if os.geteuid() == 0 else ['sudo', '-n']
 
 
+def _fetch_phpmyadmin_version() -> str | None:
+    """Fetch the latest phpMyAdmin version from the official release metadata API."""
+    try:
+        raw_json = ''
+        if shutil.which('curl'):
+            api_res = subprocess.run(
+                ['curl', '-4', '-fsSL', '--max-time', '25', _PHPMYADMIN_VERSION_URL],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if api_res.returncode == 0 and api_res.stdout:
+                raw_json = api_res.stdout
+        if not raw_json:
+            req = urllib.request.Request(_PHPMYADMIN_VERSION_URL, headers={'User-Agent': 'W3Panel/2.0'})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw_json = resp.read().decode('utf-8')
+        release_info = json.loads(raw_json)
+        for rel in release_info.get('releases', []):
+            ver = str(rel.get('version', '')).strip()
+            if _PHPMYADMIN_VER_RE.fullmatch(ver):
+                return ver
+        top_ver = str(release_info.get('version', '')).strip()
+        if _PHPMYADMIN_VER_RE.fullmatch(top_ver):
+            return top_ver
+    except Exception as e:
+        logger.warning(f"Failed to fetch phpMyAdmin version: {e}")
+    return None
+
+
+def _fetch_phpmyadmin_zip(version: str, dest_zip: Path) -> bool:
+    """Download phpMyAdmin ZIP for the given validated version."""
+    if not _PHPMYADMIN_VER_RE.fullmatch(version or ''):
+        logger.error(f"Invalid phpMyAdmin version string: {version!r}")
+        return False
+    url = f"{_PHPMYADMIN_DOWNLOAD_BASE}{version}/phpMyAdmin-{version}-all-languages.zip"
+    try:
+        if shutil.which('curl'):
+            dl_res = subprocess.run(
+                ['curl', '-4', '-fsSL', '--max-time', '90', '-o', str(dest_zip), '--', url],
+                capture_output=True,
+                text=True,
+                timeout=95,
+            )
+            if dl_res.returncode == 0 and dest_zip.is_file() and dest_zip.stat().st_size > 0:
+                return True
+        req = urllib.request.Request(url, headers={'User-Agent': 'W3Panel/2.0'})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(dest_zip, 'wb') as out_f:
+            shutil.copyfileobj(resp, out_f)
+        return dest_zip.is_file() and dest_zip.stat().st_size > 0
+    except Exception as e:
+        logger.error(f"Failed to download phpMyAdmin {version}: {e}")
+        return False
+
+
+def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> int:
+    """Safely extract a zip archive preventing zip-slip and symlink traversal."""
+    dest_resolved = dest_dir.resolve()
+    extracted = 0
+    with zipfile.ZipFile(zip_path, 'r') as zf:
+        for info in zf.infolist():
+            norm = info.filename[2:] if info.filename.startswith('./') else info.filename.lstrip('/')
+            if not norm or norm.startswith('/') or '..' in Path(norm).parts or '\x00' in norm:
+                continue
+            # Reject symlinks
+            if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                continue
+            target = (dest_dir / norm).resolve()
+            if dest_resolved not in target.parents and target != dest_resolved:
+                continue
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, 'r') as src_f, open(target, 'wb') as out_f:
+                    shutil.copyfileobj(src_f, out_f)
+                extracted += 1
+    return extracted
+
+
 def _run_apt_safe(apt_args: list[str], timeout: int = 360) -> subprocess.CompletedProcess:
     """Run apt-get non-interactively waiting on dpkg locks and recovering interrupted dpkg."""
     apt_env = {**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'}
@@ -1691,56 +1876,108 @@ def _run_apt_safe(apt_args: list[str], timeout: int = 360) -> subprocess.Complet
 
 
 def install_phpmyadmin() -> dict:
-    """Install phpMyAdmin non-interactively (strictly requires MariaDB/MySQL installed)."""
+    """Install phpMyAdmin from official ZIP release (requires MariaDB/MySQL)."""
     if not is_mariadb_installed():
         return {'success': False, 'error': 'MariaDB / MySQL must be installed before installing phpMyAdmin.'}
 
-    apt_env = {**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'}
-    prefix = _priv_prefix()
-    try:
-        debconf_seed = (
-            "phpmyadmin phpmyadmin/dbconfig-install boolean false\n"
-            "phpmyadmin phpmyadmin/reconfigure-webserver multiselect\n"
-        )
-        if shutil.which('debconf-set-selections'):
-            subprocess.run(
-                prefix + ['debconf-set-selections'],
-                input=debconf_seed,
-                text=True,
-                env=apt_env,
-                capture_output=True,
-                timeout=10,
-            )
+    target_dir = _get_phpmyadmin_zip_dir()
+    if not _mkdir_privileged(target_dir):
+        target_dir = Path('/tmp/w3panel/phpmyadmin')
+        target_dir.mkdir(parents=True, exist_ok=True)
 
-        upd_res = _run_apt_safe(['update', '-y'], timeout=120)
-        if upd_res.returncode != 0:
-            logger.warning(f"apt-get update warning during phpMyAdmin install: {upd_res.stderr}")
-        res = _run_apt_safe(['install', '-y', 'phpmyadmin', 'php-mysql', 'php-mbstring', 'php-xml'], timeout=300)
-        if res.returncode != 0:
-            return {'success': False, 'error': res.stderr or res.stdout or 'phpMyAdmin installation failed'}
+    source_zip = os.environ.get('W3PANEL_PHPMYADMIN_ZIP', '').strip()
+    skip_dl = os.environ.get('W3PANEL_PHPMYADMIN_SKIP_DOWNLOAD', '').strip() == '1'
 
-        if service_result := ensure_phpmyadmin_signon_configured():
-            pass
+    if not (target_dir / 'index.php').exists() and not skip_dl:
+        tmp_zip = None
+        tmp_extract = None
+        try:
+            if source_zip and Path(source_zip).is_file():
+                zip_to_extract = Path(source_zip)
+            else:
+                version = _fetch_phpmyadmin_version()
+                if not version:
+                    return {'success': False, 'error': 'Could not determine latest phpMyAdmin version'}
 
-        web_res = configure_db_admin_webserver()
-        if not web_res.get('success'):
-            return {'success': False, 'error': web_res.get('error', 'Webserver configuration failed')}
-        return {'success': True}
-    except Exception as e:
-        logger.error(f"phpMyAdmin install error: {e}")
-        return {'success': False, 'error': str(e)}
+                fd, tmp_name = tempfile.mkstemp(prefix='w3p-pma-', suffix='.zip')
+                os.close(fd)
+                tmp_zip = Path(tmp_name)
+
+                if not _fetch_phpmyadmin_zip(version, tmp_zip):
+                    return {'success': False, 'error': f'Failed to download phpMyAdmin {version}'}
+                zip_to_extract = tmp_zip
+
+            # Extract and flatten phpMyAdmin-<version>-all-languages/ inside a writable temp dir
+            tmp_extract = Path(tempfile.mkdtemp(prefix='w3p-pma-extract-'))
+            _safe_extract_zip(zip_to_extract, tmp_extract)
+
+            extracted_subdirs = [d for d in tmp_extract.iterdir() if d.is_dir() and d.name.startswith('phpMyAdmin-')]
+            if extracted_subdirs and not (tmp_extract / 'index.php').exists():
+                subdir = extracted_subdirs[0]
+                for item in subdir.iterdir():
+                    dest = tmp_extract / item.name
+                    if dest.exists():
+                        if dest.is_dir():
+                            shutil.rmtree(dest)
+                        else:
+                            dest.unlink()
+                    shutil.move(str(item), str(dest))
+                shutil.rmtree(subdir, ignore_errors=True)
+
+            if not (tmp_extract / 'index.php').exists():
+                raise RuntimeError('Extracted archive does not contain phpMyAdmin index.php')
+
+            (tmp_extract / 'tmp').mkdir(exist_ok=True)
+
+            if os.access(str(target_dir), os.W_OK):
+                shutil.copytree(tmp_extract, target_dir, dirs_exist_ok=True)
+            elif os.geteuid() == 0 or _has_sudo():
+                cp_res = subprocess.run(
+                    _priv_prefix() + ['cp', '-a', f'{tmp_extract}/.', str(target_dir)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if cp_res.returncode != 0:
+                    raise RuntimeError(cp_res.stderr or 'Failed copying extracted phpMyAdmin files')
+                subprocess.run(
+                    _priv_prefix() + ['chown', '-R', 'www-data:www-data', str(target_dir)],
+                    capture_output=True, timeout=15,
+                )
+            else:
+                raise PermissionError(f'Directory not writable: {target_dir}')
+
+        except Exception as e:
+            logger.error(f"phpMyAdmin download/extraction failed: {e}")
+            return {'success': False, 'error': f"Failed to download/extract phpMyAdmin: {e}"}
+        finally:
+            if tmp_zip and tmp_zip.exists():
+                tmp_zip.unlink(missing_ok=True)
+            if tmp_extract and tmp_extract.exists():
+                shutil.rmtree(tmp_extract, ignore_errors=True)
+
+    # Write config.inc.php / signon endpoint
+    if not ensure_phpmyadmin_signon_configured():
+        logger.warning("phpMyAdmin signon configuration failed")
+
+    web_res = configure_db_admin_webserver()
+    if not web_res.get('success'):
+        return {'success': False, 'error': web_res.get('error', 'Webserver configuration failed')}
+    return {'success': True, 'path': str(target_dir)}
 
 
 def uninstall_phpmyadmin() -> dict:
-    """Remove phpMyAdmin and refresh webserver dbtools configuration."""
-    try:
-        res = _run_apt_safe(['remove', '-y', 'phpmyadmin'], timeout=180)
-        configure_db_admin_webserver()
-        if res.returncode != 0:
-            return {'success': False, 'error': res.stderr or res.stdout or 'phpMyAdmin removal failed'}
-        return {'success': True}
-    except Exception as e:
-        return {'success': False, 'error': str(e)}
+    """Remove phpMyAdmin installation and refresh webserver dbtools configuration."""
+    env_dir = os.environ.get('W3PANEL_PHPMYADMIN_DIR')
+    if env_dir:
+        _remove_privileged(Path(env_dir))
+    else:
+        for path in (Path('/var/lib/w3panel/phpmyadmin'), Path('/tmp/w3panel/phpmyadmin')):
+            if path.exists():
+                _remove_privileged(path)
+        if Path('/usr/share/phpmyadmin/index.php').exists():
+            _run_apt_safe(['remove', '-y', 'phpmyadmin'], timeout=180)
+
+    configure_db_admin_webserver()
+    return {'success': True}
 
 
 def _wait_for_pgadmin4_port(timeout_s: float = 5.0) -> None:

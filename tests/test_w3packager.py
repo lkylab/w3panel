@@ -165,3 +165,46 @@ class W3PackagerTests(TestCase):
             rm_stream = "".join([c.decode('utf-8') for c in rm_resp.streaming_content])
             self.assertIn('PROVISION_COMPLETE', rm_stream)
             mock_uninst.assert_called_once()
+
+    def test_w3packager_phpmyadmin_install_via_stream_and_post(self):
+        """Verify both SSE and POST W3Packager provision paths invoke install_phpmyadmin() without APT phpmyadmin."""
+        from unittest.mock import MagicMock
+
+        with patch('services.database.manager.is_mariadb_installed', return_value=True), \
+             patch('services.database.manager.is_phpmyadmin_installed', return_value=False), \
+             patch('services.database.install_phpmyadmin', return_value={'success': True, 'path': '/var/lib/w3panel/phpmyadmin'}) as mock_inst, \
+             patch('services.database.configure_db_admin_webserver', return_value={'success': True}), \
+             patch('apps.admin.views._run_privileged', return_value=None), \
+             patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
+             patch('apps.admin.views.get_installed_dpkg_packages', return_value={'nginx', 'php8.3-fpm', 'mariadb-server', 'php-mysql', 'php-mbstring', 'php-xml'}), \
+             patch('apps.admin.views._stream_cmd', return_value=iter(['>> ok'])) as mock_stream, \
+             patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')):
+            resp = self.client.post(
+                '/software/w3packager/provision/',
+                data=json.dumps({'selected_services': ['mariadb', 'phpmyadmin']}),
+                content_type='application/json',
+            )
+            self.assertEqual(resp.status_code, 200)
+            stream_out = "".join(c.decode('utf-8') for c in resp.streaming_content)
+            self.assertIn('PROVISION_COMPLETE', stream_out)
+            mock_inst.assert_called_once()
+            for call_obj in mock_stream.call_args_list:
+                self.assertNotIn('phpmyadmin', call_obj.args[0])
+
+        with patch('services.database.manager.is_mariadb_installed', return_value=True), \
+             patch('services.database.manager.is_phpmyadmin_installed', return_value=False), \
+             patch('services.database.install_phpmyadmin', return_value={'success': True, 'path': '/var/lib/w3panel/phpmyadmin'}) as mock_inst, \
+             patch('services.database.configure_db_admin_webserver', return_value={'success': True}), \
+             patch('apps.admin.views._run_privileged', return_value=None), \
+             patch('apps.admin.views.get_installed_php_versions', return_value=['8.3']), \
+             patch('apps.admin.views.get_installed_dpkg_packages', return_value={'nginx', 'php8.3-fpm', 'mariadb-server', 'php-mysql', 'php-mbstring', 'php-xml'}), \
+             patch('apps.admin.views._run_apt_transaction', return_value=(True, 'ok')) as mock_apt, \
+             patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')):
+            post_resp = self.client.post(
+                '/software/w3packager/',
+                {'action': 'provision', 'selected_services': ['mariadb', 'phpmyadmin']},
+            )
+            self.assertEqual(post_resp.status_code, 302)
+            mock_inst.assert_called_once()
+            for call_obj in mock_apt.call_args_list:
+                self.assertNotIn('phpmyadmin', call_obj.args[0])

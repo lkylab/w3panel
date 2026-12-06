@@ -14,6 +14,7 @@ from services.database.manager import (
     get_db_admin_tools_status,
     install_pgadmin4,
     install_phpmyadmin,
+    uninstall_phpmyadmin,
 )
 
 
@@ -781,3 +782,90 @@ class DbAdminToolsIntegrationTests(TestCase):
                     cfg_text = (pg4_dir / 'web' / 'config_local.py').read_text()
                     self.assertIn('ENHANCED_COOKIE_PROTECTION = False', cfg_text)
                     self.assertIn('PROXY_X_FOR_COUNT = 1', cfg_text)
+
+    def test_phpmyadmin_zip_install_signon_and_uninstall(self):
+        """phpMyAdmin ZIP installer flattens archive, blocks traversal/symlinks, writes 32-byte blowfish_secret, and uninstalls cleanly."""
+        import re as real_re
+        import shutil
+        import subprocess as real_subproc
+        import zipfile
+        from services.database.manager import ensure_phpmyadmin_signon_configured
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pma_dir = root / 'pma'
+            pg4_dir = root / 'pgadmin4'
+            sysd_dir = root / 'systemd'
+            sites_avail = root / 'sites-avail'
+            sites_en = root / 'sites-enabled'
+            zip_file = root / 'phpMyAdmin-5.2.3-all-languages.zip'
+
+            (pg4_dir / 'web').mkdir(parents=True)
+            (pg4_dir / 'web' / 'pgAdmin4.py').write_text('# stub')
+            sysd_dir.mkdir()
+            (sysd_dir / 'pgadmin4.service').write_text('[Service]\n')
+            sites_avail.mkdir()
+            sites_en.mkdir()
+
+            with zipfile.ZipFile(zip_file, 'w') as zf:
+                zf.writestr('phpMyAdmin-5.2.3-all-languages/index.php', '<?php echo "pma";')
+                zf.writestr('phpMyAdmin-5.2.3-all-languages/libraries/common.inc.php', '<?php')
+                zf.writestr('../zipslip_evil.txt', 'bad')
+                sym = zipfile.ZipInfo('phpMyAdmin-5.2.3-all-languages/evil_link')
+                sym.create_system = 3
+                sym.external_attr = 0o120777 << 16
+                zf.writestr(sym, '/etc/passwd')
+
+            env = {
+                'W3PANEL_PHPMYADMIN_DIR': str(pma_dir),
+                'W3PANEL_PHPMYADMIN_ZIP': str(zip_file),
+                'W3PANEL_PGADMIN4_DIR': str(pg4_dir),
+                'W3PANEL_SYSTEMD_DIR': str(sysd_dir),
+                'W3PANEL_NGINX_SITES_DIR': str(sites_avail),
+                'W3PANEL_NGINX_ENABLED_DIR': str(sites_en),
+            }
+            with patch.dict(os.environ, env), \
+                 patch('services.database.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager.os.geteuid', return_value=1000), \
+                 patch('services.database.manager.is_mariadb_installed', return_value=True), \
+                 patch('services.database.manager.is_postgresql_installed', return_value=True), \
+                 patch('services.database.manager.shutil.which', return_value=None):
+                res = install_phpmyadmin()
+                self.assertTrue(res['success'], res)
+                self.assertTrue((pma_dir / 'index.php').exists())
+                self.assertTrue((pma_dir / 'libraries' / 'common.inc.php').exists())
+                self.assertTrue((pma_dir / 'tmp').is_dir())
+                self.assertFalse((pma_dir / 'phpMyAdmin-5.2.3-all-languages').exists())
+                self.assertFalse((root / 'zipslip_evil.txt').exists())
+                self.assertFalse((pma_dir / 'evil_link').exists())
+
+                cfg_inc = pma_dir / 'config.inc.php'
+                signon_php = pma_dir / 'w3p-signon.php'
+                self.assertTrue(cfg_inc.exists())
+                self.assertTrue(signon_php.exists())
+                cfg_txt = cfg_inc.read_text()
+                m = real_re.search(r"\$cfg\['blowfish_secret'\]\s*=\s*'([^']+)';", cfg_txt)
+                self.assertIsNotNone(m)
+                self.assertEqual(len(m.group(1).encode('utf-8')), 32)
+
+                # Re-running signon setup preserves blowfish_secret
+                self.assertTrue(ensure_phpmyadmin_signon_configured())
+                m2 = real_re.search(r"\$cfg\['blowfish_secret'\]\s*=\s*'([^']+)';", cfg_inc.read_text())
+                self.assertEqual(m2.group(1), m.group(1))
+
+                if shutil.which('php'):
+                    for pf in (cfg_inc, signon_php):
+                        lint = real_subproc.run(['php', '-l', str(pf)], capture_output=True, text=True)
+                        self.assertEqual(lint.returncode, 0, lint.stderr)
+
+                conf_txt = (sites_avail / 'w3panel-dbtools.conf').read_text()
+                self.assertIn('location ^~ /phpmyadmin', conf_txt)
+                self.assertIn('location ^~ /pgadmin4/', conf_txt)
+
+                # Uninstall removes phpMyAdmin while keeping pgAdmin 4 nginx route
+                un_res = uninstall_phpmyadmin()
+                self.assertTrue(un_res['success'])
+                self.assertFalse(pma_dir.exists())
+                conf_after = (sites_avail / 'w3panel-dbtools.conf').read_text()
+                self.assertNotIn('location ^~ /phpmyadmin', conf_after)
+                self.assertIn('location ^~ /pgadmin4/', conf_after)

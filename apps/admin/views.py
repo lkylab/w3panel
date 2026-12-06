@@ -2350,7 +2350,7 @@ W3PACKAGER_SERVICE_DEFS = [
         'key': 'phpmyadmin',
         'name': 'phpMyAdmin',
         'pkg_name': 'phpmyadmin',
-        'pkgs': ['phpmyadmin', 'php-mysql', 'php-mbstring', 'php-xml'],
+        'pkgs': ['php-mysql', 'php-mbstring', 'php-xml'],
         'category': 'Database Tools',
         'icon': 'ti ti-table',
         'requires': 'mariadb',
@@ -3205,16 +3205,6 @@ def admin_w3packager_provision(request):
                     yield sse({'status': 'error', 'percent': 100, 'error': repo_err})
                     return
 
-            if 'phpmyadmin' in services_to_install and shutil.which('debconf-set-selections'):
-                from services.database.manager import _priv_prefix
-                subprocess.run(
-                    _priv_prefix() + ['debconf-set-selections'],
-                    input="phpmyadmin phpmyadmin/dbconfig-install boolean false\nphpmyadmin phpmyadmin/reconfigure-webserver multiselect\n",
-                    text=True,
-                    capture_output=True,
-                    timeout=10,
-                )
-
             yield sse({'status': 'running', 'percent': 50, 'step': 'Updating APT index...', 'line': '>> [4/5] Refreshing APT package index...'})
             for line in _stream_cmd(['apt-get', '-o', 'DPkg::Lock::Timeout=120', 'update', '-y']):
                 yield sse({'status': 'running', 'percent': 54, 'step': 'Updating APT index...', 'line': line})
@@ -3261,10 +3251,20 @@ def admin_w3packager_provision(request):
                 return
             yield sse({'status': 'running', 'percent': 84, 'step': 'SnappyMail Webmail ready', 'line': f">> SnappyMail installed at {sm_res.get('path')} and wired at /snappymail/"})
 
+        # phpMyAdmin install (release archive + SSO config)
+        if 'phpmyadmin' in services_to_install:
+            from services.database import install_phpmyadmin
+            yield sse({'status': 'running', 'percent': 85, 'step': 'Installing phpMyAdmin...', 'line': '>> Fetching phpMyAdmin release & configuring signon...'})
+            pma_res = install_phpmyadmin()
+            if not pma_res.get('success'):
+                yield sse({'status': 'error', 'percent': 100, 'error': pma_res.get('error', 'phpMyAdmin installation failed.')})
+                return
+            yield sse({'status': 'running', 'percent': 87, 'step': 'phpMyAdmin ready', 'line': f">> phpMyAdmin installed at {pma_res.get('path')} and wired at /phpmyadmin/"})
+
         # 5. Services configuration & health checks
         yield sse({
             'status': 'running',
-            'percent': 85,
+            'percent': 88,
             'step': 'Configuring and restarting daemons...',
             'line': '>> [5/5] Configuring and restarting system daemons...'
         })
@@ -3277,12 +3277,6 @@ def admin_w3packager_provision(request):
             from services.mail import configure_mail_stack
             _run_privileged(['systemctl', 'enable', '--now', 'opendkim'], timeout=10)
             configure_mail_stack()
-
-        if 'phpmyadmin' in services_to_install:
-            from services.database import configure_db_admin_webserver, ensure_phpmyadmin_signon_configured
-            ensure_phpmyadmin_signon_configured()
-            configure_db_admin_webserver()
-            yield sse({'status': 'running', 'percent': 87, 'step': 'phpMyAdmin configured', 'line': '>> phpMyAdmin configured successfully.'})
 
         if 'pgadmin4' in services_to_install:
             from services.database import configure_pgadmin4_runtime
@@ -3406,7 +3400,7 @@ def admin_w3packager_provision(request):
             'percent': 100,
             'step': 'Stack provisioned successfully',
             'line': 'PROVISION_COMPLETE',
-            'installed_count': len(apt_install_pkgs) + len([s for s in services_to_install if s == 'snappymail']),
+            'installed_count': len(apt_install_pkgs) + len([s for s in services_to_install if s in ('snappymail', 'phpmyadmin')]),
             'removed_count': len(apt_remove_pkgs) + len([s for s in services_to_remove if s in ('phpmyadmin', 'pgadmin4', 'snappymail')]),
             'installed_runtimes': packager_init_dict.get('installed_runtimes', []),
             'installed_extensions': packager_init_dict.get('installed_extensions', []),
@@ -3489,7 +3483,7 @@ def admin_w3packager(request):
             from services.database import (
                 configure_db_admin_webserver,
                 configure_pgadmin4_runtime,
-                ensure_phpmyadmin_signon_configured,
+                install_phpmyadmin,
                 uninstall_pgadmin4,
                 uninstall_phpmyadmin,
             )
@@ -3518,15 +3512,6 @@ def admin_w3packager(request):
                     repo_ok, repo_err = _configure_pgadmin4_apt_repo()
                     if not repo_ok:
                         err_msg += f" {repo_err}"
-                if 'phpmyadmin' in services_to_install and shutil.which('debconf-set-selections'):
-                    from services.database.manager import _priv_prefix
-                    subprocess.run(
-                        _priv_prefix() + ['debconf-set-selections'],
-                        input="phpmyadmin phpmyadmin/dbconfig-install boolean false\nphpmyadmin phpmyadmin/reconfigure-webserver multiselect\n",
-                        text=True,
-                        capture_output=True,
-                        timeout=10,
-                    )
                 ok, out = _run_apt_transaction(['apt-get', 'install', '-y'] + apt_install_pkgs)
                 if not ok:
                     err_msg += f" Install error: {out[:200]}"
@@ -3545,15 +3530,19 @@ def admin_w3packager(request):
                 else:
                     err_msg += f" SnappyMail error: {sm_res.get('error', '')}"
 
+            if 'phpmyadmin' in services_to_install:
+                pma_res = install_phpmyadmin()
+                if pma_res.get('success'):
+                    installed_count += 1
+                else:
+                    err_msg += f" phpMyAdmin error: {pma_res.get('error', '')}"
+
             for svc in services_to_install:
                 if svc in ('mariadb', 'postgresql', 'ufw', 'postfix', 'dovecot'):
                     _run_privileged(['systemctl', 'enable', '--now', svc], timeout=15)
             if any(s in services_to_install for s in ('postfix', 'dovecot')):
                 _run_privileged(['systemctl', 'enable', '--now', 'opendkim'], timeout=10)
                 configure_mail_stack()
-            if 'phpmyadmin' in services_to_install:
-                ensure_phpmyadmin_signon_configured()
-                configure_db_admin_webserver()
             if 'pgadmin4' in services_to_install:
                 actor_email = getattr(getattr(request, 'panel_user', None), 'email', '') or ''
                 admin_email_setting = SystemSetting.get('admin_email', '').strip() or actor_email

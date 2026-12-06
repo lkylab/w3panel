@@ -535,3 +535,25 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertIsNotNone(_validate_tenant_vhost(
             self.tenant, self.site, 'path /bin/sh'
         ))
+
+    def test_ols_config_test_warnings_vs_errors(self):
+        from services.webserver.manager import _test_webserver_config
+
+        with patch('services.webserver.manager._has_sudo', return_value=True), \
+             patch('services.webserver.manager.os.geteuid', return_value=0), \
+             patch('services.webserver.manager._ols_bin_path', return_value='/usr/local/lsws/bin/openlitespeed'):
+            with patch('services.webserver.manager.subprocess.run', return_value=MagicMock(returncode=0, stdout='', stderr='')):
+                ok, _ = _test_webserver_config('openlitespeed')
+                self.assertTrue(ok)
+
+            with patch('services.webserver.manager.subprocess.run', return_value=MagicMock(returncode=1, stdout='[WARN] benign warning\n', stderr='')):
+                ok, _ = _test_webserver_config('openlitespeed')
+                self.assertTrue(ok)
+
+            with patch('services.webserver.manager.subprocess.run', return_value=MagicMock(returncode=1, stdout='', stderr='')):
+                ok, _ = _test_webserver_config('openlitespeed')
+                self.assertFalse(ok)
+
+            with patch('services.webserver.manager.subprocess.run', return_value=MagicMock(returncode=2, stdout='[ERROR] bad config\n', stderr='')):
+                ok, _ = _test_webserver_config('openlitespeed')
+                self.assertFalse(ok)
