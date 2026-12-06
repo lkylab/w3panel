@@ -3,11 +3,13 @@ W3Panel v2 — Comprehensive Backup, Restore, Destinations & Scheduling Engine
 Supports full-account & per-website archives (files, MariaDB/PostgreSQL, emails, SSL/DNS),
 safe archive inspection & zip-slip/symlink protection, local/SFTP/S3 destinations, and cron retention.
 """
+import bz2
 import hashlib
 import hmac
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -16,6 +18,7 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from django.conf import settings
 from django.utils import timezone
@@ -575,7 +578,7 @@ def _restic_repo_location(destination, user) -> tuple[str, str]:
         if destination.dest_type == 's3':
             return f's3:s3.{region}.amazonaws.com/{bucket}/{_RESTIC_REPO_NAME}', f's3:{destination.id}'
         endpoint = cfg['client_kwargs']['endpoint_url']
-        return f'{endpoint}/{bucket}/{_RESTIC_REPO_NAME}', f's3:{destination.id}'
+        return f's3:{endpoint}/{bucket}/{_RESTIC_REPO_NAME}', f's3:{destination.id}'
     raise ValueError('Unsupported Restic destination type.')
 
 
@@ -630,11 +633,86 @@ def _restic_repo_config(destination, user) -> dict:
     return {'repo': repo, 'env': env, 'options': options, 'cleanup': cleanup}
 
 
+def _install_restic_binary(install_dir: Path) -> str:
+    """Download a checksum-verified official restic binary into a user-owned directory."""
+    version = os.environ.get('W3PANEL_RESTIC_VERSION', '0.20.0').strip().lstrip('v')
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise RuntimeError('Invalid W3PANEL_RESTIC_VERSION; use a version like 0.20.0.')
+    arch = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(
+        platform.machine().lower()
+    )
+    if not arch:
+        raise RuntimeError(f'No official restic binary for architecture {platform.machine()}.')
+
+    asset = f'restic_{version}_linux_{arch}.bz2'
+    base_url = f'https://github.com/restic/restic/releases/download/v{version}'
+
+    def fetch(url: str, timeout: int) -> bytes:
+        req = Request(url, headers={'User-Agent': 'w3panel-backup/1.0'})
+        with urlopen(req, timeout=timeout) as response:
+            return response.read()
+
+    try:
+        sums = fetch(f'{base_url}/SHA256SUMS', 30).decode('utf-8', errors='replace')
+        expected = ''
+        for line in sums.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[1].lstrip('*') == asset:
+                expected = parts[0].lower()
+                break
+        if not re.fullmatch(r'[0-9a-f]{64}', expected):
+            raise RuntimeError(f'No SHA256 checksum found for {asset}.')
+        payload = fetch(f'{base_url}/{asset}', 180)
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError(f'Could not download restic {version}: {e}') from e
+
+    if hashlib.sha256(payload).hexdigest() != expected:
+        raise RuntimeError('Restic download checksum mismatch; installation aborted.')
+    try:
+        binary = bz2.decompress(payload)
+    except OSError as e:
+        raise RuntimeError(f'Could not decompress restic download: {e}') from e
+    if not binary.startswith(b'\x7fELF'):
+        raise RuntimeError('Downloaded restic binary is not a valid ELF executable.')
+
+    try:
+        install_dir.mkdir(parents=True, exist_ok=True)
+        tmp_file = install_dir / f'.restic-{os.getpid()}.tmp'
+        tmp_file.write_bytes(binary)
+        os.chmod(tmp_file, 0o755)
+        target = install_dir / 'restic'
+        os.replace(tmp_file, target)
+    except OSError as e:
+        raise RuntimeError(f'Could not install restic binary: {e}') from e
+    logger.info('Installed restic %s at %s', version, target)
+    return str(target)
+
+
 def _restic_binary() -> str:
+    """Find restic, auto-downloading a verified binary into a user-owned dir if missing."""
+    override = os.environ.get('W3PANEL_RESTIC_BIN', '').strip()
+    if override:
+        candidate = Path(override)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+        raise RuntimeError('W3PANEL_RESTIC_BIN does not point to an executable restic binary.')
+
     binary = shutil.which('restic')
-    if not binary:
-        raise RuntimeError('The restic binary is required for incremental backups.')
-    return binary
+    if binary:
+        return binary
+
+    install_dir = os.environ.get('W3PANEL_RESTIC_DIR', '').strip()
+    if not install_dir:
+        for candidate in (
+            Path.home() / '.local' / 'bin' / 'restic',
+            Path(__file__).resolve().parents[2] / 'venv' / 'bin' / 'restic',
+        ):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+        install_dir = str(Path.home() / '.local' / 'bin')
+    return _install_restic_binary(Path(install_dir))
 
 
 def _restic_error(err: str, out: str) -> str:

@@ -1,5 +1,7 @@
 """Isolated tests for W3Panel Backup, Restore, Destinations & Schedules."""
 
+import bz2
+import hashlib
 import io
 import json
 import os
@@ -39,7 +41,12 @@ from services.backup import (
     test_sftp_destination,
     validate_s3_destination,
 )
-from services.backup.manager import _restic_repo_config, _restic_repo_location, _s3_client
+from services.backup.manager import (
+    _restic_binary,
+    _restic_repo_config,
+    _restic_repo_location,
+    _s3_client,
+)
 
 
 class BackupEngineTests(TestCase):
@@ -665,7 +672,7 @@ class BackupEngineTests(TestCase):
             s3_access_key='MINIOKEY', s3_secret_key='MiniOSecret', s3_region='us-east-1',
         )
         repo, _ = _restic_repo_location(compatible, self.user_a)
-        self.assertEqual(repo, 'https://minio.example.test/bk/w3panel-restic')
+        self.assertEqual(repo, 's3:https://minio.example.test/bk/w3panel-restic')
         cfg = _restic_repo_config(compatible, self.user_a)
         try:
             self.assertEqual(cfg['env'].get('AWS_ACCESS_KEY_ID'), 'MINIOKEY')
@@ -716,3 +723,61 @@ class BackupEngineTests(TestCase):
         self.assertTrue(Backup.objects.filter(
             owner=self.user_a, backup_mode='incremental', engine='restic'
         ).exclude(id=manual.id).exists())
+
+    def _fake_restic_download(self, payload: bytes, checksum: str):
+        sums = f'{checksum}  restic_0.20.0_linux_amd64.bz2\n'.encode()
+
+        class FakeResponse:
+            def __init__(self, data):
+                self.data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self.data
+
+        def fake_urlopen(req, timeout=None):
+            if req.full_url.endswith('SHA256SUMS'):
+                return FakeResponse(sums)
+            if req.full_url.endswith('.bz2'):
+                return FakeResponse(payload)
+            raise AssertionError(f'Unexpected URL: {req.full_url}')
+
+        return fake_urlopen
+
+    def test_restic_auto_install_downloads_verified_binary(self):
+        binary_bytes = b'\x7fELFrestic-test-binary'
+        payload = bz2.compress(binary_bytes)
+        fake_urlopen = self._fake_restic_download(payload, hashlib.sha256(payload).hexdigest())
+        install_dir = self.root / 'restic-bin'
+
+        with patch.dict(os.environ, {'W3PANEL_RESTIC_DIR': str(install_dir)}), \
+             patch('services.backup.manager.shutil.which', return_value=None), \
+             patch('services.backup.manager.platform.machine', return_value='x86_64'), \
+             patch('services.backup.manager.urlopen', side_effect=fake_urlopen):
+            path = _restic_binary()
+
+        self.assertEqual(path, str(install_dir / 'restic'))
+        installed = Path(path)
+        self.assertTrue(installed.is_file())
+        self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(installed.read_bytes(), binary_bytes)
+
+    def test_restic_auto_install_rejects_checksum_mismatch(self):
+        payload = bz2.compress(b'\x7fELFbad-binary')
+        fake_urlopen = self._fake_restic_download(payload, '0' * 64)
+        install_dir = self.root / 'restic-bad'
+
+        with patch.dict(os.environ, {'W3PANEL_RESTIC_DIR': str(install_dir)}), \
+             patch('services.backup.manager.shutil.which', return_value=None), \
+             patch('services.backup.manager.platform.machine', return_value='x86_64'), \
+             patch('services.backup.manager.urlopen', side_effect=fake_urlopen):
+            with self.assertRaises(RuntimeError) as ctx:
+                _restic_binary()
+
+        self.assertIn('checksum mismatch', str(ctx.exception))
+        self.assertFalse((install_dir / 'restic').exists())
