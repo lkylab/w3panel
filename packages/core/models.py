@@ -506,13 +506,49 @@ class CronJob(models.Model):
 # Backup
 # ---------------------------------------------------------------------------
 
+class BackupDestination(models.Model):
+    TYPE_CHOICES = [
+        ('local', 'Local Directory'),
+        ('sftp', 'SFTP Remote Server'),
+    ]
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backup_destinations')
+    name = models.CharField(max_length=120)
+    dest_type = models.CharField(max_length=16, choices=TYPE_CHOICES, default='local')
+    local_path = models.CharField(max_length=512, blank=True, default='')
+    sftp_host = models.CharField(max_length=255, blank=True, default='')
+    sftp_port = models.IntegerField(default=22)
+    sftp_user = models.CharField(max_length=128, blank=True, default='')
+    sftp_password = models.CharField(max_length=255, blank=True, default='')
+    sftp_private_key = models.TextField(blank=True, default='')
+    sftp_path = models.CharField(max_length=512, blank=True, default='/backups')
+    is_active = models.BooleanField(default=True)
+    last_tested_at = models.DateTimeField(null=True, blank=True)
+    last_status = models.CharField(max_length=64, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'w3panel_backup_destination'
+        ordering = ['name', '-created_at']
+
+    def __str__(self):
+        return f'{self.name} ({self.dest_type})'
+
+
 class Backup(models.Model):
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backups')
+    website = models.ForeignKey(
+        Website, on_delete=models.SET_NULL, null=True, blank=True, related_name='backups'
+    )
+    destination = models.ForeignKey(
+        BackupDestination, on_delete=models.SET_NULL, null=True, blank=True, related_name='backups'
+    )
     name = models.CharField(max_length=255)
     file_path = models.CharField(max_length=512, blank=True, default='')
+    remote_path = models.CharField(max_length=512, blank=True, default='')
     size_bytes = models.BigIntegerField(default=0)
     backup_type = models.CharField(max_length=32, default='full')
     status = models.CharField(max_length=32, default='completed')
+    manifest_json = models.TextField(blank=True, default='{}')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -521,6 +557,38 @@ class Backup(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.status})'
+
+
+class BackupSchedule(models.Model):
+    FREQUENCY_CHOICES = [
+        ('daily', 'Daily'),
+        ('weekly', 'Weekly'),
+    ]
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backup_schedules')
+    website = models.ForeignKey(
+        Website, on_delete=models.SET_NULL, null=True, blank=True, related_name='backup_schedules'
+    )
+    destination = models.ForeignKey(
+        BackupDestination, on_delete=models.SET_NULL, null=True, blank=True, related_name='schedules'
+    )
+    name = models.CharField(max_length=120)
+    frequency = models.CharField(max_length=16, choices=FREQUENCY_CHOICES, default='daily')
+    retention_days = models.IntegerField(default=7)
+    include_files = models.BooleanField(default=True)
+    include_databases = models.BooleanField(default=True)
+    include_emails = models.BooleanField(default=True)
+    include_ssl_dns = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_status = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'w3panel_backup_schedule'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.name} ({self.frequency})'
 
 
 # ---------------------------------------------------------------------------

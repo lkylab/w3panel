@@ -1,0 +1,136 @@
+{% extends "base_admin.html" %}
+{% load static %}
+
+{% block title %}Backup Destinations — W3Panel{% endblock %}
+{% block page_title %}Backup Destinations{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-lg font-bold text-gray-900 dark:text-slate-100">Backup Destinations</h2>
+        <div class="flex items-center gap-2 text-xs font-medium">
+            <a href="{% url 'admin_backups' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700">Backups</a>
+            <a href="{% url 'admin_backup_destinations' %}" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white">Destinations</a>
+            <a href="{% url 'admin_backup_schedules' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700">Schedules</a>
+        </div>
+    </div>
+
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 p-5 shadow-sm">
+        <h3 class="font-semibold text-gray-900 dark:text-slate-100 mb-4 text-sm flex items-center gap-2">
+            <i class="ti ti-server-2 text-blue-600"></i> Add Destination
+        </h3>
+        <form method="post" action="{% url 'admin_backup_destinations' %}" class="space-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="create">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                    <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Name</label>
+                    <input type="text" name="name" required placeholder="Offsite Storage" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Type</label>
+                    <select name="dest_type" id="destTypeSelect" onchange="toggleDestFields()" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                        <option value="local">Local Directory</option>
+                        <option value="sftp">SFTP Remote Server</option>
+                    </select>
+                </div>
+                <div id="localFields">
+                    <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Local Path</label>
+                    <input type="text" name="local_path" placeholder="/mnt/backups" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                </div>
+            </div>
+
+            <div id="sftpFields" class="hidden space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">SFTP Host</label>
+                        <input type="text" name="sftp_host" placeholder="backup.example.com" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Port</label>
+                        <input type="number" name="sftp_port" value="22" min="1" max="65535" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Username</label>
+                        <input type="text" name="sftp_user" placeholder="backupuser" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Remote Path</label>
+                        <input type="text" name="sftp_path" value="/backups" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Password</label>
+                        <input type="password" name="sftp_password" autocomplete="new-password" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Private Key (optional)</label>
+                        <textarea name="sftp_private_key" rows="2" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 dark:text-slate-100 outline-none"></textarea>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end">
+                <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold shadow-sm transition">
+                    <i class="ti ti-plus"></i> Save Destination
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="bg-gray-50/70 dark:bg-slate-800/70 border-b border-gray-200 dark:border-slate-800 text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">
+                    <tr>
+                        <th class="px-5 py-3">Name</th>
+                        <th class="px-5 py-3">Type</th>
+                        <th class="px-5 py-3">Target</th>
+                        <th class="px-5 py-3">Status</th>
+                        <th class="px-5 py-3 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-slate-800">
+                    {% for d in destinations %}
+                    <tr class="hover:bg-gray-50/60 dark:hover:bg-slate-800/40 transition">
+                        <td class="px-5 py-3 font-medium text-gray-900 dark:text-slate-100">{{ d.name }}</td>
+                        <td class="px-5 py-3 text-xs uppercase text-gray-600 dark:text-slate-300">{{ d.dest_type }}</td>
+                        <td class="px-5 py-3 font-mono text-xs text-gray-600 dark:text-slate-300">
+                            {% if d.dest_type == 'local' %}{{ d.local_path }}{% else %}{{ d.sftp_user }}@{{ d.sftp_host }}:{{ d.sftp_port }}{{ d.sftp_path }}{% endif %}
+                        </td>
+                        <td class="px-5 py-3 text-xs text-gray-500 dark:text-slate-400">{{ d.last_status|default:"-" }}</td>
+                        <td class="px-5 py-3 text-right space-x-1">
+                            <form method="post" action="{% url 'admin_backup_destinations' %}" class="inline">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="test">
+                                <input type="hidden" name="destination_id" value="{{ d.id }}">
+                                <button type="submit" class="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-slate-700 text-xs text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-800">Test</button>
+                            </form>
+                            <form method="post" action="{% url 'admin_backup_destinations' %}" onsubmit="return confirm('Delete destination {{ d.name }}?');" class="inline">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="destination_id" value="{{ d.id }}">
+                                <button type="submit" class="p-1.5 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 transition"><i class="ti ti-trash text-base"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="5" class="px-5 py-8 text-center text-gray-400 text-sm">No destinations configured.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+function toggleDestFields() {
+    const val = document.getElementById('destTypeSelect').value;
+    document.getElementById('localFields').classList.toggle('hidden', val !== 'local');
+    document.getElementById('sftpFields').classList.toggle('hidden', val !== 'sftp');
+}
+</script>
+{% endblock %}

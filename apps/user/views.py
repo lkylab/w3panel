@@ -4,10 +4,12 @@ End-user management interface and services.
 """
 import os
 import re
+import json
 import shutil
+import tempfile
 import subprocess
 from pathlib import Path
-from django.http import JsonResponse, HttpResponse, HttpResponseForbidden
+from django.http import JsonResponse, HttpResponse, HttpResponseForbidden, StreamingHttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.utils import timezone
@@ -17,7 +19,7 @@ from packages.core.models import (
     User, Website, Package, SystemSetting, AuditLog, Notification,
     Database, DatabaseUser, DatabasePrivilege,
     Mailbox, EmailForwarder, EmailAutoresponder, EmailCatchAll,
-    DNSRecord, FTPAccount, CronJob, Backup
+    DNSRecord, FTPAccount, CronJob, Backup, BackupDestination, BackupSchedule
 )
 
 
@@ -47,6 +49,7 @@ def _user_sidebar_context(request, active_page=''):
         {'label': 'PHP Version', 'url': '/php/', 'icon': 'ti ti-brand-php', 'active': 'php'},
         {'label': 'Zone Editor', 'url': '/dns/', 'icon': 'ti ti-dns', 'active': 'dns'},
         {'label': 'Cron Jobs', 'url': '/cron/', 'icon': 'ti ti-clock', 'active': 'cron'},
+        {'label': 'Backup & Restore', 'url': '/backups/', 'icon': 'ti ti-database-export', 'active': 'backups'},
         {'label': 'Terminal', 'url': '/terminal/', 'icon': 'ti ti-terminal-2', 'active': 'terminal'},
         {'label': 'Account Settings', 'url': '/profile/', 'icon': 'ti ti-user-cog', 'active': 'profile'},
     ])
@@ -1467,43 +1470,353 @@ def user_ssl(request):
     })
 
 
+def _stream_backup_and_cleanup(file_path: Path, cleanup_dir: Path | None = None, chunk_size: int = 65536):
+    try:
+        with open(file_path, 'rb') as fh:
+            while True:
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+    finally:
+        if cleanup_dir is not None:
+            shutil.rmtree(cleanup_dir, ignore_errors=True)
+
+
 def user_backups(request):
-    """User backups manager."""
+    """User backup & restore manager."""
+    from services.backup import create_backup
+
     user = request.panel_user
     if request.method == 'POST':
-        from services.backup import create_user_backup
-        res = create_user_backup(user)
-        if res.get('success'):
-            Backup.objects.create(
-                owner=user,
-                name=res.get('name'),
-                size_bytes=int(res.get('size_mb', 1) * 1024 * 1024),
-                backup_type='full',
-                status='completed'
+        website_id = request.POST.get('website_id', '').strip()
+        destination_id = request.POST.get('destination_id', '').strip()
+        include_files = request.POST.get('include_files') == 'on'
+        include_databases = request.POST.get('include_databases') == 'on'
+        include_emails = request.POST.get('include_emails') == 'on'
+        include_ssl_dns = request.POST.get('include_ssl_dns') == 'on'
+
+        website = get_object_or_404(Website, id=website_id, owner=user) if website_id else None
+        destination = (
+            get_object_or_404(BackupDestination, id=destination_id, owner=user)
+            if destination_id else None
+        )
+
+        # Default behavior if form submitted cleanly without checkboxes (legacy POST)
+        if 'scope_submitted' not in request.POST:
+            include_files = True
+            include_databases = True
+            include_emails = True
+            include_ssl_dns = True
+
+        try:
+            bk = create_backup(
+                user=user,
+                website=website,
+                destination=destination,
+                include_files=include_files,
+                include_databases=include_databases,
+                include_emails=include_emails,
+                include_ssl_dns=include_ssl_dns,
             )
-            messages.success(request, f'Backup "{res.get("name")}" generated successfully.')
-        else:
-            messages.error(request, f'Failed to create backup: {res.get("error")}')
+            messages.success(request, f'Backup "{bk.name}" created.')
+        except Exception as e:
+            messages.error(request, f'Failed to create backup: {e}')
         return redirect('user_backups')
 
-    backups = Backup.objects.filter(owner=user)
+    backups = list(Backup.objects.filter(owner=user).select_related('website', 'destination').order_by('-created_at'))
+    for bk in backups:
+        try:
+            bk.manifest_data = json.loads(bk.manifest_json or '{}')
+        except Exception:
+            bk.manifest_data = {}
+
+    websites = Website.objects.filter(owner=user).order_by('domain')
+    destinations = BackupDestination.objects.filter(owner=user, is_active=True).order_by('name')
     return render(request, 'user/backups.html', {
         **_user_sidebar_context(request, 'backups'),
         'backups': backups,
+        'websites': websites,
+        'destinations': destinations,
     })
+
+
+def user_backup_download(request, backup_id):
+    """Download a user's backup archive."""
+    from services.backup import materialize_backup_file
+
+    b = get_object_or_404(Backup, id=backup_id, owner=request.panel_user)
+    if b.file_path and Path(b.file_path).is_file():
+        fp = Path(b.file_path)
+        resp = StreamingHttpResponse(_stream_backup_and_cleanup(fp), content_type='application/gzip')
+        resp['Content-Disposition'] = f'attachment; filename="{fp.name}"'
+        resp['Content-Length'] = str(fp.stat().st_size)
+        return resp
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix='w3ubk_dl_'))
+    try:
+        fp = materialize_backup_file(b, tmp_dir)
+    except Exception as e:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        messages.error(request, f'Download failed: {e}')
+        return redirect('user_backups')
+
+    resp = StreamingHttpResponse(_stream_backup_and_cleanup(fp, cleanup_dir=tmp_dir), content_type='application/gzip')
+    resp['Content-Disposition'] = f'attachment; filename="{fp.name}"'
+    resp['Content-Length'] = str(fp.stat().st_size)
+    return resp
+
+
+def user_backup_inspect(request):
+    """Inspect a user-owned backup archive or uploaded file."""
+    from services.backup import inspect_backup_archive, materialize_backup_file
+
+    backup_id = request.GET.get('backup_id') or request.POST.get('backup_id')
+    if backup_id:
+        b = get_object_or_404(Backup, id=backup_id, owner=request.panel_user)
+        try:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                fp = materialize_backup_file(b, Path(tmp_dir))
+                manifest = inspect_backup_archive(fp)
+            return JsonResponse({'success': True, 'manifest': manifest})
+        except Exception as e:
+            return JsonResponse({'success': False, 'error': str(e)}, status=400)
+
+    if request.method == 'POST' and request.FILES.get('archive'):
+        upload = request.FILES['archive']
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            suffix = '.tar.zst' if upload.name.endswith(('.zst', '.zstd')) else '.tar.gz'
+            tmp_file = Path(tmp_dir) / f'inspect{suffix}'
+            with open(tmp_file, 'wb') as fh:
+                for chunk in upload.chunks():
+                    fh.write(chunk)
+            try:
+                manifest = inspect_backup_archive(tmp_file)
+                return JsonResponse({'success': True, 'manifest': manifest})
+            except Exception as e:
+                return JsonResponse({'success': False, 'error': str(e)}, status=400)
+
+    return JsonResponse({'success': False, 'error': 'Provide backup_id or archive file.'}, status=400)
+
+
+def user_backup_restore(request, backup_id):
+    """Restore a user's saved backup with granular component toggles."""
+    from services.backup import restore_backup_record
+
+    if request.method != 'POST':
+        return redirect('user_backups')
+
+    b = get_object_or_404(Backup, id=backup_id, owner=request.panel_user)
+    restore_files = request.POST.get('restore_files') == 'on'
+    restore_databases = request.POST.get('restore_databases') == 'on'
+    restore_emails = request.POST.get('restore_emails') == 'on'
+    restore_ssl_dns = request.POST.get('restore_ssl_dns') == 'on'
+
+    try:
+        summary = restore_backup_record(
+            b,
+            target_owner=request.panel_user,
+            restore_files=restore_files,
+            restore_databases=restore_databases,
+            restore_emails=restore_emails,
+            restore_ssl_dns=restore_ssl_dns,
+        )
+        messages.success(
+            request,
+            f"Restored {b.name}: {summary['websites_restored']} website(s), "
+            f"{summary['databases_restored']} DB(s), {summary['mailboxes_restored']} mailbox(es)."
+        )
+    except Exception as e:
+        messages.error(request, f'Restore failed: {e}')
+    return redirect('user_backups')
+
+
+def user_backup_upload_restore(request):
+    """Upload a backup archive and restore into the current tenant account."""
+    from services.backup import restore_backup
+
+    if request.method != 'POST':
+        return redirect('user_backups')
+
+    upload = request.FILES.get('archive')
+    if not upload:
+        messages.error(request, 'Please select a backup archive file.')
+        return redirect('user_backups')
+
+    restore_files = request.POST.get('restore_files') == 'on'
+    restore_databases = request.POST.get('restore_databases') == 'on'
+    restore_emails = request.POST.get('restore_emails') == 'on'
+    restore_ssl_dns = request.POST.get('restore_ssl_dns') == 'on'
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        suffix = '.tar.zst' if upload.name.endswith(('.zst', '.zstd')) else '.tar.gz'
+        tmp_file = Path(tmp_dir) / f'upload{suffix}'
+        with open(tmp_file, 'wb') as fh:
+            for chunk in upload.chunks():
+                fh.write(chunk)
+        try:
+            summary = restore_backup(
+                tmp_file,
+                target_owner=request.panel_user,
+                restore_files=restore_files,
+                restore_databases=restore_databases,
+                restore_emails=restore_emails,
+                restore_ssl_dns=restore_ssl_dns,
+            )
+            messages.success(
+                request,
+                f"Restored {upload.name}: {summary['websites_restored']} website(s), "
+                f"{summary['databases_restored']} DB(s), {summary['mailboxes_restored']} mailbox(es)."
+            )
+        except Exception as e:
+            messages.error(request, f'Restore failed: {e}')
+    return redirect('user_backups')
 
 
 def user_backup_delete(request, backup_id):
     """User backup delete."""
+    from services.backup import delete_backup
+
     if request.method == 'POST':
         b = get_object_or_404(Backup, id=backup_id, owner=request.panel_user)
         name = b.name
-        from services.backup import delete_user_backup
-        user = request.panel_user
-        delete_user_backup(user.username if user else 'user', name)
-        b.delete()
+        delete_backup(b)
         messages.success(request, f'Backup "{name}" deleted.')
     return redirect('user_backups')
+
+
+def user_backup_destinations(request):
+    """Manage tenant SFTP backup destinations (tenants are restricted to remote SFTP only)."""
+    from services.backup import test_sftp_destination
+
+    user = request.panel_user
+    if request.method == 'POST':
+        action = request.POST.get('action', 'create').strip()
+        if action == 'delete':
+            dest = get_object_or_404(BackupDestination, id=request.POST.get('destination_id'), owner=user)
+            dest.delete()
+            messages.success(request, f'Destination deleted: {dest.name}')
+            return redirect('user_backup_destinations')
+
+        if action == 'test':
+            dest = get_object_or_404(BackupDestination, id=request.POST.get('destination_id'), owner=user)
+            res = test_sftp_destination(dest)
+            (messages.success if res['success'] else messages.error)(request, res['message'])
+            return redirect('user_backup_destinations')
+
+        name = request.POST.get('name', '').strip()
+        if not name:
+            messages.error(request, 'Destination name is required.')
+            return redirect('user_backup_destinations')
+
+        if request.POST.get('dest_type', 'sftp') != 'sftp':
+            messages.error(request, 'Only SFTP remote destinations are permitted for client accounts.')
+            return redirect('user_backup_destinations')
+
+        try:
+            port = int(request.POST.get('sftp_port') or 22)
+        except ValueError:
+            port = 22
+
+        BackupDestination.objects.create(
+            owner=user,
+            name=name,
+            dest_type='sftp',
+            sftp_host=request.POST.get('sftp_host', '').strip(),
+            sftp_port=port,
+            sftp_user=request.POST.get('sftp_user', '').strip(),
+            sftp_password=request.POST.get('sftp_password', ''),
+            sftp_private_key=request.POST.get('sftp_private_key', '').strip(),
+            sftp_path=request.POST.get('sftp_path', '/backups').strip() or '/backups',
+        )
+        messages.success(request, f'SFTP destination added: {name}')
+        return redirect('user_backup_destinations')
+
+    destinations = BackupDestination.objects.filter(owner=user).order_by('name', '-created_at')
+    return render(request, 'user/backup_destinations.html', {
+        **_user_sidebar_context(request, 'backups'),
+        'destinations': destinations,
+    })
+
+
+def user_backup_schedules(request):
+    """Manage scheduled automated backups for a tenant account."""
+    from services.backup import run_due_backup_schedules, sync_backup_cron
+
+    user = request.panel_user
+    if request.method == 'POST':
+        action = request.POST.get('action', 'create').strip()
+        if action == 'delete':
+            sched = get_object_or_404(BackupSchedule, id=request.POST.get('schedule_id'), owner=user)
+            sched.delete()
+            sync_backup_cron()
+            messages.success(request, f'Schedule deleted: {sched.name}')
+            return redirect('user_backup_schedules')
+
+        if action == 'toggle':
+            sched = get_object_or_404(BackupSchedule, id=request.POST.get('schedule_id'), owner=user)
+            sched.is_active = not sched.is_active
+            sched.save(update_fields=['is_active'])
+            sync_backup_cron()
+            messages.success(request, f'Schedule updated: {sched.name}')
+            return redirect('user_backup_schedules')
+
+        if action == 'run_now':
+            sched = get_object_or_404(BackupSchedule, id=request.POST.get('schedule_id'), owner=user)
+            res = run_due_backup_schedules(force=True, schedule_id=sched.id)
+            if res['failed'] == 0:
+                messages.success(request, f'Schedule "{sched.name}" completed.')
+            else:
+                messages.error(request, f'Schedule "{sched.name}" failed.')
+            return redirect('user_backup_schedules')
+
+        name = request.POST.get('name', '').strip()
+        frequency = request.POST.get('frequency', 'daily').strip()
+        if frequency not in ('daily', 'weekly'):
+            frequency = 'daily'
+        try:
+            retention_days = max(1, min(365, int(request.POST.get('retention_days') or 7)))
+        except ValueError:
+            retention_days = 7
+
+        website_id = request.POST.get('website_id', '').strip()
+        destination_id = request.POST.get('destination_id', '').strip()
+        website = get_object_or_404(Website, id=website_id, owner=user) if website_id else None
+        destination = (
+            get_object_or_404(BackupDestination, id=destination_id, owner=user)
+            if destination_id else None
+        )
+
+        if not name:
+            messages.error(request, 'Schedule name is required.')
+            return redirect('user_backup_schedules')
+
+        BackupSchedule.objects.create(
+            owner=user,
+            website=website,
+            destination=destination,
+            name=name,
+            frequency=frequency,
+            retention_days=retention_days,
+            include_files=request.POST.get('include_files') == 'on',
+            include_databases=request.POST.get('include_databases') == 'on',
+            include_emails=request.POST.get('include_emails') == 'on',
+            include_ssl_dns=request.POST.get('include_ssl_dns') == 'on',
+            is_active=True,
+        )
+        sync_backup_cron()
+        messages.success(request, f'Backup schedule created: {name}')
+        return redirect('user_backup_schedules')
+
+    schedules = BackupSchedule.objects.filter(owner=user).select_related('website', 'destination').order_by('-created_at')
+    websites = Website.objects.filter(owner=user).order_by('domain')
+    destinations = BackupDestination.objects.filter(owner=user, is_active=True).order_by('name')
+    return render(request, 'user/backup_schedules.html', {
+        **_user_sidebar_context(request, 'backups'),
+        'schedules': schedules,
+        'websites': websites,
+        'destinations': destinations,
+    })
 
 
 def user_php(request):

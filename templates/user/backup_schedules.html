@@ -1,0 +1,137 @@
+{% extends "base_user.html" %}
+{% load static %}
+
+{% block title %}Backup Schedules — W3Panel{% endblock %}
+{% block header_title %}Backup Schedules{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Backup Schedules</h2>
+        <div class="flex items-center gap-2 text-xs font-medium">
+            <a href="{% url 'user_backups' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50">Backups</a>
+            <a href="{% url 'user_backup_destinations' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50">SFTP Destinations</a>
+            <a href="{% url 'user_backup_schedules' %}" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white">Schedules</a>
+        </div>
+    </div>
+
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
+        <h3 class="font-semibold text-slate-900 dark:text-slate-100 mb-4 text-sm flex items-center gap-2">
+            <i class="ti ti-calendar-time text-blue-600"></i> Add Schedule
+        </h3>
+        <form method="post" action="{% url 'user_backup_schedules' %}" class="space-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="create">
+            <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Name</label>
+                    <input type="text" name="name" required placeholder="Daily Backup" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Website</label>
+                    <select name="website_id" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                        <option value="">Full Account</option>
+                        {% for w in websites %}
+                        <option value="{{ w.id }}">{{ w.domain }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Destination</label>
+                    <select name="destination_id" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                        <option value="">Local Storage</option>
+                        {% for d in destinations %}
+                        <option value="{{ d.id }}">{{ d.name }} (SFTP)</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Frequency</label>
+                    <select name="frequency" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Retention (Days)</label>
+                    <input type="number" name="retention_days" value="7" min="1" max="365" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+                <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_files" checked> Files</label>
+                <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_databases" checked> Databases</label>
+                <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_emails" checked> Emails</label>
+                <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_ssl_dns" checked> SSL &amp; DNS</label>
+            </div>
+
+            <div class="flex justify-end">
+                <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
+                    <i class="ti ti-plus"></i> Add Schedule
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="bg-slate-50/70 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                    <tr>
+                        <th class="px-5 py-3">Schedule</th>
+                        <th class="px-5 py-3">Scope</th>
+                        <th class="px-5 py-3">Frequency</th>
+                        <th class="px-5 py-3">Retention</th>
+                        <th class="px-5 py-3">Last Run</th>
+                        <th class="px-5 py-3">Status</th>
+                        <th class="px-5 py-3 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                    {% for s in schedules %}
+                    <tr class="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition">
+                        <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ s.name }}</td>
+                        <td class="px-5 py-3 text-xs text-slate-600 dark:text-slate-300">{% if s.website %}{{ s.website.domain }}{% else %}Full Account{% endif %}</td>
+                        <td class="px-5 py-3 text-xs uppercase text-slate-600 dark:text-slate-300">{{ s.frequency }}</td>
+                        <td class="px-5 py-3 text-xs text-slate-600 dark:text-slate-300">{{ s.retention_days }}d</td>
+                        <td class="px-5 py-3 text-xs text-slate-500 dark:text-slate-400">{% if s.last_run_at %}{{ s.last_run_at|date:"M d, Y H:i" }}{% else %}-{% endif %}</td>
+                        <td class="px-5 py-3 text-xs">
+                            <span class="px-2 py-0.5 rounded-full {% if s.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">
+                                {% if s.is_active %}Active{% else %}Paused{% endif %}
+                            </span>
+                            {% if s.last_status %}<span class="ml-1 text-slate-500">{{ s.last_status }}</span>{% endif %}
+                        </td>
+                        <td class="px-5 py-3 text-right space-x-1">
+                            <form method="post" action="{% url 'user_backup_schedules' %}" class="inline">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="run_now">
+                                <input type="hidden" name="schedule_id" value="{{ s.id }}">
+                                <button type="submit" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50">Run</button>
+                            </form>
+                            <form method="post" action="{% url 'user_backup_schedules' %}" class="inline">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="toggle">
+                                <input type="hidden" name="schedule_id" value="{{ s.id }}">
+                                <button type="submit" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50">
+                                    {% if s.is_active %}Pause{% else %}Enable{% endif %}
+                                </button>
+                            </form>
+                            <form method="post" action="{% url 'user_backup_schedules' %}" onsubmit="return confirm('Delete schedule {{ s.name }}?');" class="inline">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="schedule_id" value="{{ s.id }}">
+                                <button type="submit" class="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition"><i class="ti ti-trash text-base"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="7" class="px-5 py-8 text-center text-slate-400 text-sm">No schedules configured.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

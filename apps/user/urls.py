@@ -58,7 +58,13 @@ urlpatterns = [
     
     # Backups
     path('backups/', views.user_backups, name='user_backups'),
+    path('backups/inspect/', views.user_backup_inspect, name='user_backup_inspect'),
+    path('backups/upload-restore/', views.user_backup_upload_restore, name='user_backup_upload_restore'),
+    path('backups/<int:backup_id>/download/', views.user_backup_download, name='user_backup_download'),
+    path('backups/<int:backup_id>/restore/', views.user_backup_restore, name='user_backup_restore'),
     path('backups/<int:backup_id>/delete/', views.user_backup_delete, name='user_backup_delete'),
+    path('backups/destinations/', views.user_backup_destinations, name='user_backup_destinations'),
+    path('backups/schedules/', views.user_backup_schedules, name='user_backup_schedules'),
     
     # PHP Settings & INI
     path('php/', views.user_php, name='user_php'),

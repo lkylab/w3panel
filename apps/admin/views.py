@@ -6,13 +6,14 @@ import os
 import re
 import json
 import shutil
+import tempfile
 import psutil
 import platform
 import subprocess
 import logging
 from pathlib import Path
 from django.db.models import Q
-from django.http import JsonResponse, HttpResponse, HttpResponseForbidden, StreamingHttpResponse
+from django.http import JsonResponse, HttpResponse, HttpResponseForbidden, StreamingHttpResponse, FileResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.utils import timezone
@@ -21,7 +22,8 @@ from django.conf import settings
 from packages.core.models import (
     User, Website, Package, SystemSetting, AuditLog, Notification,
     Database, Mailbox, EmailForwarder, EmailAutoresponder, EmailCatchAll,
-    DNSRecord, FTPAccount, CronJob, Backup, FirewallRule, APIToken
+    DNSRecord, FTPAccount, CronJob, Backup, BackupDestination, BackupSchedule,
+    FirewallRule, APIToken
 )
 from packages.core.version import get_panel_version
 from packages.plugins.manager import PluginManager
@@ -89,6 +91,11 @@ def _sidebar_context(active_page=''):
         'sidebar_security': [
             {'label': 'Firewall Manager', 'url': '/security/firewall/', 'active': 'firewall'},
             {'label': 'Two-Factor Auth', 'url': '/security/2fa/', 'active': '2fa'},
+        ],
+        'sidebar_backups': [
+            {'label': 'Backup & Restore', 'url': '/backups/', 'active': 'backups'},
+            {'label': 'Backup Destinations', 'url': '/backups/destinations/', 'active': 'backup_destinations'},
+            {'label': 'Schedule Backups', 'url': '/backups/schedules/', 'active': 'backup_schedules'},
         ],
     }
 
@@ -5024,4 +5031,414 @@ def admin_email_settings(request):
         'dkim_enabled': dkim_enabled,
         'active_section': 'email',
     })
+
+
+# ===========================================================================
+# 10. Backup & Restore Management (Admin)
+# ===========================================================================
+
+def _stream_file_and_cleanup(file_path: Path, cleanup_dir: Path | None = None, chunk_size: int = 65536):
+    try:
+        with open(file_path, 'rb') as fh:
+            while True:
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+    finally:
+        if cleanup_dir is not None:
+            shutil.rmtree(cleanup_dir, ignore_errors=True)
+
+
+def admin_backups(request):
+    """Create, list, inspect, download, and restore account or website backups."""
+    from services.backup import create_backup
+
+    if request.method == 'POST':
+        owner_id = request.POST.get('owner_id', '').strip()
+        website_id = request.POST.get('website_id', '').strip()
+        destination_id = request.POST.get('destination_id', '').strip()
+        include_files = request.POST.get('include_files') == 'on'
+        include_databases = request.POST.get('include_databases') == 'on'
+        include_emails = request.POST.get('include_emails') == 'on'
+        include_ssl_dns = request.POST.get('include_ssl_dns') == 'on'
+
+        website = None
+        if website_id:
+            website = get_object_or_404(Website, id=website_id)
+            owner = website.owner
+        elif owner_id:
+            owner = get_object_or_404(User, id=owner_id)
+        else:
+            owner = request.panel_user
+
+        destination = get_object_or_404(BackupDestination, id=destination_id) if destination_id else None
+
+        try:
+            bk = create_backup(
+                user=owner,
+                website=website,
+                destination=destination,
+                include_files=include_files,
+                include_databases=include_databases,
+                include_emails=include_emails,
+                include_ssl_dns=include_ssl_dns,
+            )
+            AuditLog.objects.create(
+                user=request.panel_user,
+                action='create_backup',
+                target=bk.name,
+                ip_address=request.META.get('REMOTE_ADDR'),
+            )
+            messages.success(request, f'Backup created: {bk.name}')
+        except Exception as e:
+            messages.error(request, f'Backup failed: {e}')
+        return redirect('admin_backups')
+
+    backups = list(Backup.objects.select_related('owner', 'website', 'destination').order_by('-created_at'))
+    for bk in backups:
+        try:
+            bk.manifest_data = json.loads(bk.manifest_json or '{}')
+        except Exception:
+            bk.manifest_data = {}
+
+    users = User.objects.filter(is_active=True).order_by('username')
+    websites = Website.objects.select_related('owner').order_by('domain')
+    destinations = BackupDestination.objects.filter(is_active=True).order_by('name')
+
+    return render(request, 'admin/backups.html', {
+        **_sidebar_context('backups'),
+        'backups': backups,
+        'users': users,
+        'websites': websites,
+        'destinations': destinations,
+        'active_section': 'backups',
+    })
+
+
+def admin_backup_download(request, backup_id):
+    """Download a backup archive from local storage or remote SFTP destination."""
+    from services.backup import materialize_backup_file
+
+    backup_obj = get_object_or_404(Backup, id=backup_id)
+    if backup_obj.file_path and Path(backup_obj.file_path).is_file():
+        fp = Path(backup_obj.file_path)
+        resp = StreamingHttpResponse(_stream_file_and_cleanup(fp), content_type='application/gzip')
+        resp['Content-Disposition'] = f'attachment; filename="{fp.name}"'
+        resp['Content-Length'] = str(fp.stat().st_size)
+        return resp
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix='w3bk_dl_'))
+    try:
+        fp = materialize_backup_file(backup_obj, tmp_dir)
+    except Exception as e:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        messages.error(request, f'Download failed: {e}')
+        return redirect('admin_backups')
+
+    resp = StreamingHttpResponse(
+        _stream_file_and_cleanup(fp, cleanup_dir=tmp_dir),
+        content_type='application/gzip',
+    )
+    resp['Content-Disposition'] = f'attachment; filename="{fp.name}"'
+    resp['Content-Length'] = str(fp.stat().st_size)
+    return resp
+
+
+def admin_backup_inspect(request):
+    """Inspect either an existing backup ID or uploaded archive and return manifest JSON."""
+    from services.backup import inspect_backup_archive, materialize_backup_file
+
+    backup_id = request.GET.get('backup_id') or request.POST.get('backup_id')
+    if backup_id:
+        backup_obj = get_object_or_404(Backup, id=backup_id)
+        try:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                fp = materialize_backup_file(backup_obj, Path(tmp_dir))
+                manifest = inspect_backup_archive(fp)
+            return JsonResponse({'success': True, 'manifest': manifest})
+        except Exception as e:
+            return JsonResponse({'success': False, 'error': str(e)}, status=400)
+
+    if request.method == 'POST' and request.FILES.get('archive'):
+        upload = request.FILES['archive']
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            suffix = '.tar.zst' if upload.name.endswith(('.zst', '.zstd')) else '.tar.gz'
+            tmp_file = Path(tmp_dir) / f'inspect{suffix}'
+            with open(tmp_file, 'wb') as fh:
+                for chunk in upload.chunks():
+                    fh.write(chunk)
+            try:
+                manifest = inspect_backup_archive(tmp_file)
+                return JsonResponse({'success': True, 'manifest': manifest})
+            except Exception as e:
+                return JsonResponse({'success': False, 'error': str(e)}, status=400)
+
+    return JsonResponse({'success': False, 'error': 'Provide backup_id or archive file.'}, status=400)
+
+
+def admin_backup_restore(request, backup_id):
+    """Restore an existing backup archive with granular component checkboxes."""
+    from services.backup import restore_backup_record
+
+    if request.method != 'POST':
+        return redirect('admin_backups')
+
+    backup_obj = get_object_or_404(Backup, id=backup_id)
+    target_owner_id = request.POST.get('target_owner_id', '').strip()
+    target_owner = get_object_or_404(User, id=target_owner_id) if target_owner_id else backup_obj.owner
+
+    restore_files = request.POST.get('restore_files') == 'on'
+    restore_databases = request.POST.get('restore_databases') == 'on'
+    restore_emails = request.POST.get('restore_emails') == 'on'
+    restore_ssl_dns = request.POST.get('restore_ssl_dns') == 'on'
+
+    try:
+        summary = restore_backup_record(
+            backup_obj,
+            target_owner=target_owner,
+            restore_files=restore_files,
+            restore_databases=restore_databases,
+            restore_emails=restore_emails,
+            restore_ssl_dns=restore_ssl_dns,
+        )
+        AuditLog.objects.create(
+            user=request.panel_user,
+            action='restore_backup',
+            target=f'{backup_obj.name} -> {target_owner.username}',
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        messages.success(
+            request,
+            f"Restored {backup_obj.name}: {summary['websites_restored']} website(s), "
+            f"{summary['databases_restored']} DB(s), {summary['mailboxes_restored']} mailbox(es)."
+        )
+    except Exception as e:
+        messages.error(request, f'Restore failed: {e}')
+    return redirect('admin_backups')
+
+
+def admin_backup_upload_restore(request):
+    """Upload a .tar.gz / .tar.zst backup archive and restore selected components."""
+    from services.backup import restore_backup
+
+    if request.method != 'POST':
+        return redirect('admin_backups')
+
+    upload = request.FILES.get('archive')
+    if not upload:
+        messages.error(request, 'Please select a backup archive file.')
+        return redirect('admin_backups')
+
+    target_owner_id = request.POST.get('target_owner_id', '').strip()
+    target_owner = get_object_or_404(User, id=target_owner_id) if target_owner_id else None
+
+    restore_files = request.POST.get('restore_files') == 'on'
+    restore_databases = request.POST.get('restore_databases') == 'on'
+    restore_emails = request.POST.get('restore_emails') == 'on'
+    restore_ssl_dns = request.POST.get('restore_ssl_dns') == 'on'
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        suffix = '.tar.zst' if upload.name.endswith(('.zst', '.zstd')) else '.tar.gz'
+        tmp_file = Path(tmp_dir) / f'upload{suffix}'
+        with open(tmp_file, 'wb') as fh:
+            for chunk in upload.chunks():
+                fh.write(chunk)
+        try:
+            summary = restore_backup(
+                tmp_file,
+                target_owner=target_owner,
+                restore_files=restore_files,
+                restore_databases=restore_databases,
+                restore_emails=restore_emails,
+                restore_ssl_dns=restore_ssl_dns,
+            )
+            AuditLog.objects.create(
+                user=request.panel_user,
+                action='upload_restore_backup',
+                target=upload.name,
+                ip_address=request.META.get('REMOTE_ADDR'),
+            )
+            messages.success(
+                request,
+                f"Uploaded restore completed: {summary['websites_restored']} website(s), "
+                f"{summary['databases_restored']} DB(s), {summary['mailboxes_restored']} mailbox(es)."
+            )
+        except Exception as e:
+            messages.error(request, f'Upload restore failed: {e}')
+    return redirect('admin_backups')
+
+
+def admin_backup_delete(request, backup_id):
+    """Delete a backup record and its local or remote archive."""
+    from services.backup import delete_backup
+
+    if request.method == 'POST':
+        backup_obj = get_object_or_404(Backup, id=backup_id)
+        name = backup_obj.name
+        delete_backup(backup_obj)
+        AuditLog.objects.create(
+            user=request.panel_user,
+            action='delete_backup',
+            target=name,
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        messages.success(request, f'Backup deleted: {name}')
+    return redirect('admin_backups')
+
+
+def admin_backup_destinations(request):
+    """Manage local and remote SFTP backup destinations (admin)."""
+    from services.backup import is_safe_local_backup_dir, test_sftp_destination
+
+    if request.method == 'POST':
+        action = request.POST.get('action', 'create').strip()
+        if action == 'delete':
+            dest = get_object_or_404(BackupDestination, id=request.POST.get('destination_id'))
+            dest.delete()
+            messages.success(request, f'Destination deleted: {dest.name}')
+            return redirect('admin_backup_destinations')
+
+        if action == 'test':
+            dest = get_object_or_404(BackupDestination, id=request.POST.get('destination_id'))
+            if dest.dest_type == 'local':
+                ok, res_msg = is_safe_local_backup_dir(dest.local_path)
+                dest.last_tested_at = timezone.now()
+                dest.last_status = 'OK' if ok else 'Invalid path'
+                dest.save(update_fields=['last_tested_at', 'last_status'])
+                (messages.success if ok else messages.error)(request, f'Local path check: {res_msg}')
+            else:
+                res = test_sftp_destination(dest)
+                (messages.success if res['success'] else messages.error)(request, res['message'])
+            return redirect('admin_backup_destinations')
+
+        name = request.POST.get('name', '').strip()
+        dest_type = request.POST.get('dest_type', 'local').strip()
+        if not name or dest_type not in ('local', 'sftp'):
+            messages.error(request, 'Destination name and valid type are required.')
+            return redirect('admin_backup_destinations')
+
+        if dest_type == 'local':
+            local_path = request.POST.get('local_path', '').strip()
+            ok, normalized_or_err = is_safe_local_backup_dir(local_path)
+            if not ok:
+                messages.error(request, normalized_or_err)
+                return redirect('admin_backup_destinations')
+            BackupDestination.objects.create(
+                owner=request.panel_user,
+                name=name,
+                dest_type='local',
+                local_path=normalized_or_err,
+            )
+            messages.success(request, f'Local destination added: {name}')
+        else:
+            try:
+                port = int(request.POST.get('sftp_port') or 22)
+            except ValueError:
+                port = 22
+            BackupDestination.objects.create(
+                owner=request.panel_user,
+                name=name,
+                dest_type='sftp',
+                sftp_host=request.POST.get('sftp_host', '').strip(),
+                sftp_port=port,
+                sftp_user=request.POST.get('sftp_user', '').strip(),
+                sftp_password=request.POST.get('sftp_password', ''),
+                sftp_private_key=request.POST.get('sftp_private_key', '').strip(),
+                sftp_path=request.POST.get('sftp_path', '/backups').strip() or '/backups',
+            )
+            messages.success(request, f'SFTP destination added: {name}')
+        return redirect('admin_backup_destinations')
+
+    destinations = BackupDestination.objects.select_related('owner').order_by('name', '-created_at')
+    return render(request, 'admin/backup_destinations.html', {
+        **_sidebar_context('backup_destinations'),
+        'destinations': destinations,
+        'active_section': 'backups',
+    })
+
+
+def admin_backup_schedules(request):
+    """Manage scheduled automated backups and retention policies (admin)."""
+    from services.backup import run_due_backup_schedules, sync_backup_cron
+
+    if request.method == 'POST':
+        action = request.POST.get('action', 'create').strip()
+        if action == 'delete':
+            sched = get_object_or_404(BackupSchedule, id=request.POST.get('schedule_id'))
+            sched.delete()
+            sync_backup_cron()
+            messages.success(request, f'Schedule deleted: {sched.name}')
+            return redirect('admin_backup_schedules')
+
+        if action == 'toggle':
+            sched = get_object_or_404(BackupSchedule, id=request.POST.get('schedule_id'))
+            sched.is_active = not sched.is_active
+            sched.save(update_fields=['is_active'])
+            sync_backup_cron()
+            messages.success(request, f'Schedule updated: {sched.name}')
+            return redirect('admin_backup_schedules')
+
+        if action == 'run_now':
+            res = run_due_backup_schedules(force=True)
+            messages.success(
+                request,
+                f"Executed {res['executed']} schedule(s), pruned {res['pruned']} old backup(s), "
+                f"failed {res['failed']}."
+            )
+            return redirect('admin_backup_schedules')
+
+        name = request.POST.get('name', '').strip()
+        frequency = request.POST.get('frequency', 'daily').strip()
+        if frequency not in ('daily', 'weekly'):
+            frequency = 'daily'
+        try:
+            retention_days = max(1, min(365, int(request.POST.get('retention_days') or 7)))
+        except ValueError:
+            retention_days = 7
+
+        website_id = request.POST.get('website_id', '').strip()
+        owner_id = request.POST.get('owner_id', '').strip()
+        destination_id = request.POST.get('destination_id', '').strip()
+
+        website = get_object_or_404(Website, id=website_id) if website_id else None
+        owner = website.owner if website else (
+            get_object_or_404(User, id=owner_id) if owner_id else request.panel_user
+        )
+        destination = get_object_or_404(BackupDestination, id=destination_id) if destination_id else None
+
+        if not name:
+            messages.error(request, 'Schedule name is required.')
+            return redirect('admin_backup_schedules')
+
+        BackupSchedule.objects.create(
+            owner=owner,
+            website=website,
+            destination=destination,
+            name=name,
+            frequency=frequency,
+            retention_days=retention_days,
+            include_files=request.POST.get('include_files') == 'on',
+            include_databases=request.POST.get('include_databases') == 'on',
+            include_emails=request.POST.get('include_emails') == 'on',
+            include_ssl_dns=request.POST.get('include_ssl_dns') == 'on',
+            is_active=True,
+        )
+        sync_backup_cron()
+        messages.success(request, f'Backup schedule created: {name}')
+        return redirect('admin_backup_schedules')
+
+    schedules = BackupSchedule.objects.select_related('owner', 'website', 'destination').order_by('-created_at')
+    users = User.objects.filter(is_active=True).order_by('username')
+    websites = Website.objects.select_related('owner').order_by('domain')
+    destinations = BackupDestination.objects.filter(is_active=True).order_by('name')
+    return render(request, 'admin/backup_schedules.html', {
+        **_sidebar_context('backup_schedules'),
+        'schedules': schedules,
+        'users': users,
+        'websites': websites,
+        'destinations': destinations,
+        'active_section': 'backups',
+    })
+
 

@@ -1,3 +1,39 @@
-from .manager import create_user_backup, delete_user_backup
+from .manager import (
+    BACKUP_BASE_DIR,
+    create_backup,
+    create_user_backup,
+    delete_backup,
+    delete_from_sftp,
+    delete_user_backup,
+    download_from_sftp,
+    get_backup_base_dir,
+    inspect_backup_archive,
+    is_safe_local_backup_dir,
+    materialize_backup_file,
+    restore_backup,
+    restore_backup_record,
+    run_due_backup_schedules,
+    sync_backup_cron,
+    test_sftp_destination,
+    upload_to_sftp,
+)
 
-__all__ = ['create_user_backup', 'delete_user_backup']
+__all__ = [
+    'BACKUP_BASE_DIR',
+    'create_backup',
+    'create_user_backup',
+    'delete_backup',
+    'delete_from_sftp',
+    'delete_user_backup',
+    'download_from_sftp',
+    'get_backup_base_dir',
+    'inspect_backup_archive',
+    'is_safe_local_backup_dir',
+    'materialize_backup_file',
+    'restore_backup',
+    'restore_backup_record',
+    'run_due_backup_schedules',
+    'sync_backup_cron',
+    'test_sftp_destination',
+    'upload_to_sftp',
+]

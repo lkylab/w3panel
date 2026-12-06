@@ -167,6 +167,7 @@ tailwind.config = { darkMode: 'class' }
                 {% endif %}
                 {% include "admin/_sidebar_section.html" with id="services" icon="ti ti-server-cog" title="Service Manager" active_page=active_page items=sidebar_services active_section=active_section %}
                 {% include "admin/_sidebar_section.html" with id="domains" icon="ti ti-world" title="DNS Functions" active_page=active_page items=sidebar_domains active_section=active_section %}
+                {% include "admin/_sidebar_section.html" with id="backups" icon="ti ti-database-export" title="Backup & Restore" active_page=active_page items=sidebar_backups active_section=active_section %}
                 {% include "admin/_sidebar_section.html" with id="settings" icon="ti ti-adjustments" title="Server Configuration" active_page=active_page items=sidebar_settings active_section=active_section %}
                 {% include "admin/_sidebar_section.html" with id="security" icon="ti ti-shield-lock" title="Security Center" active_page=active_page items=sidebar_security active_section=active_section %}
             </nav>

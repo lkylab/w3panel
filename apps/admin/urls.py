@@ -80,6 +80,16 @@ urlpatterns = [
     # Security
     path('security/firewall/', views.admin_firewall, name='admin_firewall'),
     path('security/2fa/', views.admin_2fa_settings, name='admin_2fa_settings'),
+
+    # Backup & Restore
+    path('backups/', views.admin_backups, name='admin_backups'),
+    path('backups/inspect/', views.admin_backup_inspect, name='admin_backup_inspect'),
+    path('backups/upload-restore/', views.admin_backup_upload_restore, name='admin_backup_upload_restore'),
+    path('backups/<int:backup_id>/download/', views.admin_backup_download, name='admin_backup_download'),
+    path('backups/<int:backup_id>/restore/', views.admin_backup_restore, name='admin_backup_restore'),
+    path('backups/<int:backup_id>/delete/', views.admin_backup_delete, name='admin_backup_delete'),
+    path('backups/destinations/', views.admin_backup_destinations, name='admin_backup_destinations'),
+    path('backups/schedules/', views.admin_backup_schedules, name='admin_backup_schedules'),
     
     # Notifications, Wizards & Monitoring
     path('notifications/', views.admin_notifications, name='admin_notifications'),
