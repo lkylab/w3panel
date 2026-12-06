@@ -65,6 +65,7 @@ def system_metrics(request):
 
     hostname = SystemSetting.get('server_hostname', '') or socket.gethostname()
     server_ip = SystemSetting.get('server_ip', '')
+    setup_done = SystemSetting.get('initial_setup_completed', 'false') == 'true'
 
     return {
         'system': {
@@ -72,7 +73,7 @@ def system_metrics(request):
             'ip': server_ip,
             'kernel': platform.release(),
             'os': os_name,
-            'webserver_meta': get_webserver_ui_meta(),
+            'webserver_meta': get_webserver_ui_meta() if setup_done else None,
         },
         'databases': {
             'mariadb_installed': is_mariadb_installed(),

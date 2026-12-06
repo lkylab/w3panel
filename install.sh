@@ -89,9 +89,7 @@ fi
 if [[ -z "$ADMIN_USER" && "${NONINTERACTIVE:-0}" != "1" ]] && (: </dev/tty) 2>/dev/null; then
     while true; do
         _input_admin_user=""
-        _read_rc=0
-        read -r -t 15 -p "  Host Admin Username [w3host] (press Enter to skip or wait 15s): " _input_admin_user </dev/tty || _read_rc=$?
-        if [[ $_read_rc -gt 128 ]]; then
+        if ! read -r -p "  Host Admin Username [w3host] (press Enter to skip or enter custom): " _input_admin_user </dev/tty; then
             echo "" >/dev/tty
             ADMIN_USER="w3host"
             break
@@ -321,6 +319,7 @@ WorkingDirectory=$INSTALL_DIR
 ExecStart=$VENV_DIR/bin/gunicorn panel.wsgi:application \\
     --bind 0.0.0.0:$ADMIN_PORT \\
     --workers 2 \\
+    --threads 8 \\
     --timeout 1800 \\
     --certfile=$SSL_DIR/panel.crt \\
     --keyfile=$SSL_DIR/panel.key \\
@@ -349,6 +348,7 @@ WorkingDirectory=$INSTALL_DIR
 ExecStart=$VENV_DIR/bin/gunicorn panel.wsgi:application \\
     --bind 0.0.0.0:$USER_PORT \\
     --workers 2 \\
+    --threads 8 \\
     --timeout 1800 \\
     --certfile=$SSL_DIR/panel.crt \\
     --keyfile=$SSL_DIR/panel.key \\

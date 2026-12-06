@@ -142,8 +142,9 @@ success "Migrations and static files completed"
 
 info "Restarting W3Panel services..."
 for unit_file in /etc/systemd/system/w3panel-admin.service /etc/systemd/system/w3panel-user.service; do
-    if [[ -f "$unit_file" ]] && grep -q -- '--timeout 300' "$unit_file"; then
-        sed -i 's/--timeout 300/--timeout 1800/g' "$unit_file"
+    if [[ -f "$unit_file" ]]; then
+        grep -q -- '--timeout 300' "$unit_file" && sed -i 's/--timeout 300/--timeout 1800/g' "$unit_file"
+        grep -q -- '--threads' "$unit_file" || sed -i 's/--workers 2 /--workers 2 --threads 8 /g' "$unit_file"
     fi
 done
 systemctl daemon-reload

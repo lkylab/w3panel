@@ -3,9 +3,12 @@ W3Panel v2 — Database Provisioning & Performance Manager
 Executes database/user creation on local MariaDB / MySQL / PostgreSQL engines,
 and enforces low-memory, high-throughput database engine optimization.
 """
+import functools
+import gzip
 import http.client
 from http.cookies import SimpleCookie
 import json
+import mimetypes
 import os
 import re
 import shlex
@@ -946,12 +949,13 @@ def proxy_http_upstream(
 
     req_host = request.get_host()
     proto = 'https' if (request.is_secure() or request.META.get('HTTP_X_FORWARDED_PROTO') == 'https') else 'http'
+    accept_enc = request.META.get('HTTP_ACCEPT_ENCODING', '').strip() or 'identity'
     fwd_headers = {
         'Host': req_host,
         'X-Forwarded-Host': req_host,
         'X-Forwarded-Proto': proto,
         'X-Scheme': proto,
-        'Accept-Encoding': 'identity',
+        'Accept-Encoding': accept_enc,
     }
     if extra_headers:
         fwd_headers.update(extra_headers)
@@ -1016,7 +1020,7 @@ def proxy_http_upstream(
         logger.warning(f"Proxy {slug} {upstream_path} returned {upstream_resp.status}: {upstream_body[:300]!r}")
 
     resp = HttpResponse(upstream_body, status=upstream_resp.status)
-    skip_headers = {'transfer-encoding', 'connection', 'keep-alive', 'content-encoding', 'content-length', 'set-cookie'}
+    skip_headers = {'transfer-encoding', 'connection', 'keep-alive', 'content-length', 'set-cookie'}
     host_no_port = req_host.split(':')[0]
 
     for key, val in upstream_resp.getheaders():
@@ -1053,6 +1057,64 @@ def proxy_http_upstream(
     return resp
 
 
+_PG4_COMPRESSIBLE_EXTS = {'.js', '.css', '.svg', '.json', '.map', '.txt', '.html'}
+
+
+@functools.lru_cache(maxsize=64)
+def _read_pg4_static_asset(file_path: str, mtime_ns: int, size: int, compress: bool) -> bytes:
+    """Read and optionally gzip-compress a pgAdmin 4 static asset, cached by file version."""
+    raw = Path(file_path).read_bytes()
+    if compress:
+        return gzip.compress(raw, compresslevel=4)
+    return raw
+
+
+def _serve_pgadmin4_static(request, subpath: str):
+    """Serve pgAdmin 4 static files directly with ETag/304 caching and gzip compression."""
+    from django.http import HttpResponse
+
+    if request.method not in ('GET', 'HEAD'):
+        return None
+    rel = subpath[len('static/'):].lstrip('/')
+    if not rel or '..' in Path(rel).parts or '\x00' in rel:
+        return None
+
+    static_root = (_get_pgadmin4_dir() / 'web' / 'pgadmin' / 'static').resolve()
+    try:
+        candidate = (static_root / rel).resolve()
+    except OSError:
+        return None
+    if static_root not in candidate.parents or not candidate.is_file():
+        return None
+
+    st = candidate.stat()
+    etag = f'"{st.st_mtime_ns}-{st.st_size}"'
+    if request.META.get('HTTP_IF_NONE_MATCH', '').strip() == etag:
+        resp = HttpResponse(status=304)
+        resp['ETag'] = etag
+        resp['Cache-Control'] = 'public, max-age=86400'
+        resp['Vary'] = 'Accept-Encoding'
+        return resp
+
+    ext = candidate.suffix.lower()
+    accept_enc = request.META.get('HTTP_ACCEPT_ENCODING', '').lower()
+    use_gzip = ('gzip' in accept_enc) and (ext in _PG4_COMPRESSIBLE_EXTS) and st.st_size >= 512
+    body = b'' if request.method == 'HEAD' else _read_pg4_static_asset(str(candidate), st.st_mtime_ns, st.st_size, use_gzip)
+    ctype, _ = mimetypes.guess_type(str(candidate))
+    if ext == '.js':
+        ctype = 'application/javascript; charset=utf-8'
+    elif ext == '.css':
+        ctype = 'text/css; charset=utf-8'
+
+    resp = HttpResponse(body, content_type=ctype or 'application/octet-stream')
+    resp['ETag'] = etag
+    resp['Cache-Control'] = 'public, max-age=86400'
+    resp['Vary'] = 'Accept-Encoding'
+    if use_gzip:
+        resp['Content-Encoding'] = 'gzip'
+    return resp
+
+
 def proxy_db_tool_request(request, tool: str, subpath: str = ''):
     """Reverse-proxy /phpmyadmin/... and /pgadmin4/... on the active panel host & port."""
     from django.http import HttpResponse
@@ -1061,9 +1123,16 @@ def proxy_db_tool_request(request, tool: str, subpath: str = ''):
     if not slug:
         return HttpResponse('Unknown database tool.', status=404)
 
-    db_tools = get_db_admin_tools_status()
-    if (slug == 'phpmyadmin' and not db_tools['phpmyadmin_available']) or (slug == 'pgadmin4' and not db_tools['pgadmin4_available']):
-        return HttpResponse(f'{slug} is not installed or its database engine is unavailable.', status=404)
+    if slug == 'phpmyadmin':
+        if not (is_mariadb_installed() and is_phpmyadmin_installed()):
+            return HttpResponse('phpmyadmin is not installed or its database engine is unavailable.', status=404)
+    elif not (is_postgresql_installed() and is_pgadmin4_installed()):
+        return HttpResponse('pgadmin4 is not installed or its database engine is unavailable.', status=404)
+
+    if slug == 'pgadmin4' and subpath.startswith('static/'):
+        static_resp = _serve_pgadmin4_static(request, subpath)
+        if static_resp is not None:
+            return static_resp
 
     extra_headers = None
     on_unreachable = None
@@ -1221,6 +1290,11 @@ exit;
     ok_signon = _write_privileged_file(signon_file, signon_php)
 
     if not use_conf_d:
+        try:
+            os.chmod(pma_dir, 0o755)
+        except OSError:
+            if os.geteuid() == 0 or _has_sudo():
+                subprocess.run(_priv_prefix() + ['chmod', '755', str(pma_dir)], capture_output=True, timeout=5)
         tmp_dir = pma_dir / 'tmp'
         _mkdir_privileged(tmp_dir)
         if os.geteuid() == 0 or _has_sudo():
@@ -1542,10 +1616,15 @@ with app.test_request_context():
             os.chmod(srv_path, 0o600)
             with os.fdopen(fd_srv, 'w') as sf:
                 json.dump(servers_payload, sf)
-            subprocess.run(
-                [sys.executable, 'setup.py', 'load-servers', srv_path, '--user', email, '--replace'],
-                capture_output=True, text=True, timeout=30,
-            )
+            try:
+                from pgadmin.utils import load_database_servers
+                app.PGADMIN_RUNTIME = False
+                load_database_servers(srv_path, None, email, True, INTERNAL, replace=True)
+            except ImportError:
+                subprocess.run(
+                    [sys.executable, 'setup.py', 'load-servers', srv_path, '--user', email, '--replace'],
+                    capture_output=True, text=True, timeout=30,
+                )
         finally:
             if os.path.exists(srv_path):
                 os.unlink(srv_path)
@@ -1928,9 +2007,12 @@ def install_phpmyadmin() -> dict:
                 raise RuntimeError('Extracted archive does not contain phpMyAdmin index.php')
 
             (tmp_extract / 'tmp').mkdir(exist_ok=True)
+            # tempfile.mkdtemp() uses 0700; ensure 0755 so copytree/cp -a does not lock out www-data/nobody
+            os.chmod(tmp_extract, 0o755)
 
             if os.access(str(target_dir), os.W_OK):
                 shutil.copytree(tmp_extract, target_dir, dirs_exist_ok=True)
+                os.chmod(target_dir, 0o755)
             elif os.geteuid() == 0 or _has_sudo():
                 cp_res = subprocess.run(
                     _priv_prefix() + ['cp', '-a', f'{tmp_extract}/.', str(target_dir)],
@@ -1938,6 +2020,10 @@ def install_phpmyadmin() -> dict:
                 )
                 if cp_res.returncode != 0:
                     raise RuntimeError(cp_res.stderr or 'Failed copying extracted phpMyAdmin files')
+                subprocess.run(
+                    _priv_prefix() + ['chmod', '755', str(target_dir)],
+                    capture_output=True, timeout=5,
+                )
                 subprocess.run(
                     _priv_prefix() + ['chown', '-R', 'www-data:www-data', str(target_dir)],
                     capture_output=True, timeout=15,
@@ -2075,13 +2161,28 @@ ALLOW_SPECIAL_EMAIL_DOMAINS = ['local', 'localhost', 'test', 'invalid']
     # Ensure WSGI runner executes strictly inside pgAdmin4's own venv (never W3Panel's venv)
     pg_gunicorn = pg_dir / 'venv' / 'bin' / 'gunicorn'
     pg_pip = pg_dir / 'venv' / 'bin' / 'pip'
-    if not pg_gunicorn.exists() and pg_pip.exists():
-        subprocess.run(prefix + [str(pg_pip), 'install', '-q', 'gunicorn'], capture_output=True, text=True, timeout=120)
-
     pg_waitress = pg_dir / 'venv' / 'bin' / 'waitress-serve'
     pg_python = pg_dir / 'venv' / 'bin' / 'python'
+
+    def _has_pg_gunicorn_mod() -> bool:
+        if os.environ.get('W3PANEL_PGADMIN4_DIR') or not pg_python.exists():
+            return False
+        try:
+            chk = subprocess.run([str(pg_python), '-c', 'import gunicorn'], capture_output=True, timeout=5)
+            return chk.returncode == 0
+        except Exception:
+            return False
+
+    if not pg_gunicorn.exists() and not _has_pg_gunicorn_mod() and not os.environ.get('W3PANEL_PGADMIN4_DIR'):
+        if pg_pip.exists():
+            subprocess.run(prefix + [str(pg_pip), 'install', '-q', 'gunicorn'], capture_output=True, text=True, timeout=120)
+        elif shutil.which('apt-get'):
+            _run_apt_safe(['install', '-y', 'python3-gunicorn'], timeout=120)
+
     if pg_gunicorn.exists():
         exec_start = f"{pg_gunicorn} --workers 1 --threads 25 --bind 127.0.0.1:5050 pgAdmin4:app"
+    elif _has_pg_gunicorn_mod():
+        exec_start = f"{pg_python} -m gunicorn --workers 1 --threads 25 --bind 127.0.0.1:5050 pgAdmin4:app"
     elif pg_waitress.exists():
         exec_start = f"{pg_waitress} --listen=127.0.0.1:5050 --threads=25 pgAdmin4:app"
     else:
@@ -2141,6 +2242,8 @@ def ensure_pgadmin4_service_ready(admin_email: str = '') -> dict:
         try:
             unit_txt = unit_file.read_text(errors='ignore')
             if '/usr/local/w3panel/' in unit_txt or ('127.0.0.1:5050' not in unit_txt and 'pgAdmin4.py' not in unit_txt):
+                needs_rewrite = True
+            elif not os.environ.get('W3PANEL_PGADMIN4_DIR') and 'pgAdmin4.py' in unit_txt:
                 needs_rewrite = True
         except Exception:
             needs_rewrite = True

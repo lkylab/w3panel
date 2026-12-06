@@ -209,6 +209,7 @@ def admin_dashboard(request):
         os_name = f"{platform.system()} {platform.release()}"
 
     from services.webserver import get_active_webserver, get_webserver_ui_meta
+    setup_done = SystemSetting.get('initial_setup_completed', 'false') == 'true'
     active_ws = get_active_webserver()
     system = {
         'hostname': SystemSetting.get('server_hostname', '') or platform.node(),
@@ -218,8 +219,8 @@ def admin_dashboard(request):
         'python_version': platform.python_version(),
         'django_version': '4.2',
         'podman_version': _get_podman_version(),
-        'webserver': active_ws,
-        'webserver_meta': get_webserver_ui_meta(active_ws),
+        'webserver': active_ws if setup_done else '',
+        'webserver_meta': get_webserver_ui_meta(active_ws) if setup_done else None,
     }
     
     license_tier = SystemSetting.get('license_tier', 'free')

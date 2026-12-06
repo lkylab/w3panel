@@ -833,6 +833,7 @@ class DbAdminToolsIntegrationTests(TestCase):
                 res = install_phpmyadmin()
                 self.assertTrue(res['success'], res)
                 self.assertTrue((pma_dir / 'index.php').exists())
+                self.assertEqual(pma_dir.stat().st_mode & 0o777, 0o755)
                 self.assertTrue((pma_dir / 'libraries' / 'common.inc.php').exists())
                 self.assertTrue((pma_dir / 'tmp').is_dir())
                 self.assertFalse((pma_dir / 'phpMyAdmin-5.2.3-all-languages').exists())
@@ -869,3 +870,72 @@ class DbAdminToolsIntegrationTests(TestCase):
                 conf_after = (sites_avail / 'w3panel-dbtools.conf').read_text()
                 self.assertNotIn('location ^~ /phpmyadmin', conf_after)
                 self.assertIn('location ^~ /pgadmin4/', conf_after)
+
+    def test_pgadmin4_static_direct_gzip_etag_and_proxy_compression_forwarding(self):
+        """pgAdmin 4 static assets are served directly with gzip/ETag/304, and proxy forwards Accept-Encoding/Content-Encoding."""
+        import gzip
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pg4_dir = root / 'pgadmin4'
+            sysd_dir = root / 'systemd'
+            static_js = pg4_dir / 'web' / 'pgadmin' / 'static' / 'js' / 'generated'
+            static_js.mkdir(parents=True)
+            (pg4_dir / 'web' / 'pgAdmin4.py').write_text('# stub')
+            bundle_payload = ('console.log("pgadmin4");\n' * 100).encode('utf-8')
+            (static_js / 'app.bundle.js').write_bytes(bundle_payload)
+            (root / 'secret.txt').write_text('outside-static')
+            sysd_dir.mkdir()
+            (sysd_dir / 'pgadmin4.service').write_text('[Service]\n')
+
+            c_adm, adm_extra = self._login('dbadmin', '/login/', '12087')
+
+            with patch.dict(os.environ, {'W3PANEL_PGADMIN4_DIR': str(pg4_dir), 'W3PANEL_SYSTEMD_DIR': str(sysd_dir)}), \
+                 patch('services.database.manager.is_postgresql_installed', return_value=True), \
+                 patch('services.database.manager.http.client.HTTPConnection') as mock_http:
+                r_js = c_adm.get(
+                    '/pgadmin4/static/js/generated/app.bundle.js',
+                    HTTP_ACCEPT_ENCODING='gzip, deflate, br',
+                    **adm_extra,
+                )
+                self.assertEqual(r_js.status_code, 200)
+                self.assertEqual(r_js['Content-Encoding'], 'gzip')
+                self.assertIn('max-age=86400', r_js['Cache-Control'])
+                self.assertEqual(gzip.decompress(r_js.content), bundle_payload)
+                mock_http.assert_not_called()
+
+                etag = r_js['ETag']
+                r_304 = c_adm.get(
+                    '/pgadmin4/static/js/generated/app.bundle.js',
+                    HTTP_IF_NONE_MATCH=etag,
+                    **adm_extra,
+                )
+                self.assertEqual(r_304.status_code, 304)
+                mock_http.assert_not_called()
+
+                # Traversal must not read outside static root; falls through to upstream (which returns 404/502)
+                mock_http.side_effect = ConnectionRefusedError('no backend')
+                r_trav = c_adm.get('/pgadmin4/static/../../../secret.txt', **adm_extra)
+                self.assertNotIn(b'outside-static', r_trav.content)
+
+                # Dynamic API responses forward Accept-Encoding and preserve Content-Encoding
+                class _FakeHeaders(list):
+                    def get_all(self, name):
+                        return [v for k, v in self if k.lower() == name.lower()]
+
+                gz_json = gzip.compress(b'{"prefs":true}')
+                api_resp = MagicMock(
+                    status=200,
+                    headers=_FakeHeaders([('Content-Type', 'application/json'), ('Content-Encoding', 'gzip')]),
+                )
+                api_resp.read.return_value = gz_json
+                api_resp.getheaders.return_value = api_resp.headers
+                api_conn = MagicMock()
+                api_conn.getresponse.return_value = api_resp
+                mock_http.side_effect = None
+                mock_http.return_value = api_conn
+
+                r_api = c_adm.get('/pgadmin4/preferences/get_all', HTTP_ACCEPT_ENCODING='gzip, br', **adm_extra)
+                self.assertEqual(r_api.status_code, 200)
+                self.assertEqual(r_api['Content-Encoding'], 'gzip')
+                self.assertEqual(r_api.content, gz_json)
+                self.assertEqual(api_conn.request.call_args.kwargs['headers']['Accept-Encoding'], 'gzip, br')

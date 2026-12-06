@@ -864,6 +864,46 @@ class AuthAndRoleTests(TestCase):
             res_bad = subprocess.run(['bash', '-c', wrapper], env=bad_env, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(res_bad.returncode, 0)
 
+            # Prompt must wait for explicit user input (no -t timeout)
+            self.assertNotIn(' -t ', install_src[p_start:p_end])
+            import pty
+            tty_wrapper = (
+                "info() { :; }\nwarn() { echo \"WARN:$*\"; }\ndie() { echo \"$*\" >&2; exit 1; }\n"
+                f"PANEL_USER=w3panel\nPKG_MGR=apt-get\nVENV_DIR={tmp_path}\n"
+                f"{install_src[p_start:p_end]}\n"
+                "echo \"SELECTED:$ADMIN_USER\"\n"
+            )
+            master_fd, slave_fd = pty.openpty()
+            try:
+                proc = subprocess.Popen(
+                    ['bash', '-c', tty_wrapper],
+                    stdin=slave_fd,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    start_new_session=True,
+                    env={'PATH': f"{bin_dir}:/usr/bin:/bin", 'HOME': str(tmp_path)},
+                )
+                os.close(slave_fd)
+                os.write(master_fd, b'admin\nmyop\n')
+                out_chunks = []
+                while True:
+                    try:
+                        chunk = os.read(master_fd, 1024)
+                        if not chunk:
+                            break
+                        out_chunks.append(chunk.decode('utf-8', errors='replace'))
+                    except OSError:
+                        break
+                proc.wait(timeout=10)
+                tty_out = ''.join(out_chunks)
+                self.assertEqual(proc.returncode, 0, tty_out)
+                self.assertIn('SELECTED:myop', tty_out)
+            finally:
+                try:
+                    os.close(master_fd)
+                except OSError:
+                    pass
+
 
 
 

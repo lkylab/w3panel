@@ -77,7 +77,7 @@ class AdminHeaderTests(TestCase):
         self.assertIsNotNone(match, f'<{tag}> element not found in HTML')
         return match.group(0)
 
-    def test_header_shows_server_details_and_dynamic_version_without_w3host_manager(self):
+    def test_header_shows_logo_server_details_and_dynamic_version(self):
         expected_ver = get_panel_version()
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}):
             for path in ('/dashboard/', '/users/'):
@@ -87,11 +87,10 @@ class AdminHeaderTests(TestCase):
                 aside_html = self._extract_tag(html, 'aside')
                 header_html = self._extract_tag(html, 'header')
 
-                # Logo in sidebar keeps W3Host Manager
-                self.assertIn('W3Host Manager', aside_html)
+                # Logo is part of header, not duplicated in sidebar
+                self.assertIn('W3Host Manager', header_html)
+                self.assertNotIn('W3Host Manager', aside_html)
 
-                # Top header removes W3Host Manager and displays WHM-style server details + dynamic version
-                self.assertNotIn('W3Host Manager', header_html)
                 self.assertIn('whm-node.example.com', header_html)
                 self.assertIn('203.0.113.42', header_html)
                 self.assertIn(f'W3Panel v{expected_ver}', header_html)
@@ -102,6 +101,38 @@ class AdminHeaderTests(TestCase):
             self.assertEqual(resp.status_code, 200)
             header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
             self.assertIn('W3Panel v2.5.1+cafe123', header_html)
+
+    def test_fresh_panel_before_wizard_shows_logo_and_hides_webserver_until_setup_complete(self):
+        SystemSetting.set('initial_setup_completed', 'false')
+        db_tools_stub = {
+            'mariadb_installed': False,
+            'postgresql_installed': False,
+            'phpmyadmin_installed': False,
+            'phpmyadmin_available': False,
+            'pgadmin4_installed': False,
+            'pgadmin4_available': False,
+            'pgadmin4_running': False,
+        }
+        with patch('services.database.get_db_admin_tools_status', return_value=db_tools_stub), \
+             patch('services.webserver.is_webserver_installed', return_value=False):
+            resp = self.client.get('/wizards/', SERVER_PORT='2087')
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        header_html = self._extract_tag(html, 'header')
+        self.assertIn('W3Host Manager', header_html)
+        self.assertNotIn('<aside', html)
+        self.assertNotIn('title="Web Server Engine:', header_html)
+        self.assertNotIn('>Nginx<', header_html)
+
+        SystemSetting.set('initial_setup_completed', 'true')
+        with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
+             patch('services.webserver.get_active_webserver', return_value='openlitespeed'):
+            resp_after = self.client.get('/dashboard/', SERVER_PORT='2087')
+        self.assertEqual(resp_after.status_code, 200)
+        header_after = self._extract_tag(resp_after.content.decode('utf-8'), 'header')
+        self.assertIn('W3Host Manager', header_after)
+        self.assertIn('title="Web Server Engine: OpenLiteSpeed"', header_after)
+        self.assertIn('OpenLiteSpeed', header_after)
 
     def test_header_shows_compact_system_info_icons(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
@@ -121,10 +152,11 @@ class AdminHeaderTests(TestCase):
             resp = self.client.get('/dashboard/', SERVER_PORT='2087')
         html = resp.content.decode('utf-8')
         header_html = self._extract_tag(html, 'header')
+        self.assertLess(header_html.index('W3Host Manager'), header_html.index('title="W3Panel Version"'))
         self.assertLess(header_html.index('title="W3Panel Version"'), header_html.index('title="Server Hostname:'))
         aside_html = self._extract_tag(html, 'aside')
         self.assertNotIn('v2.0', aside_html)
-        self.assertIn('W3Host Manager', aside_html)
+        self.assertNotIn('W3Host Manager', aside_html)
 
     def test_header_server_details_share_row_with_logout(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
