@@ -146,17 +146,28 @@ class BackupEngineTests(TestCase):
             })
             return 0, summary, ''
         if command == 'restore':
-            stage = Path(args[-1]) / 'tmp' / 'stage'
-            (stage / 'files' / 'alice.example.com').mkdir(parents=True, exist_ok=True)
+            target_idx = args.index('--target') + 1
+            target_root = Path(args[target_idx])
+            includes = [args[i + 1] for i, v in enumerate(args) if v == '--include' and i + 1 < len(args)]
+            meta_dir = target_root / (str(self.root).lstrip('/')) / 'backups' / '.restic-stage' / 'alice' / 'alice.example.com'
+            meta_dir.mkdir(parents=True, exist_ok=True)
             manifest = {
                 'format': 'w3panel-backup-v1',
                 'owner': 'alice',
                 'scope': 'website',
-                'websites': [{'domain': 'alice.example.com'}],
-                'includes': {'files': True},
+                'websites': [{'domain': 'alice.example.com', 'doc_root': str(self.doc_root_a)}],
+                'includes': {'files': True, 'databases': False, 'emails': False, 'ssl_dns': False},
+                'restic_paths': {
+                    'meta_stage': str(self.root / 'backups' / '.restic-stage' / 'alice' / 'alice.example.com'),
+                    'sites': {'alice.example.com': str(self.doc_root_a)},
+                    'maildirs': {},
+                },
             }
-            (stage / 'w3panel_backup.json').write_text(json.dumps(manifest))
-            (stage / 'files' / 'alice.example.com' / 'index.html').write_text('<h1>Alice Site</h1>')
+            (meta_dir / 'w3panel_backup.json').write_text(json.dumps(manifest))
+            if not includes or any(str(self.doc_root_a) in inc for inc in includes):
+                restored_doc = target_root / str(self.doc_root_a).lstrip('/')
+                restored_doc.mkdir(parents=True, exist_ok=True)
+                (restored_doc / 'index.html').write_text('<h1>Alice Site</h1>')
             return 0, 'restored', ''
         if command == 'forget':
             return 0, '', ''
@@ -620,17 +631,30 @@ class BackupEngineTests(TestCase):
         self.assertEqual(bk.file_path, '')
         self.assertEqual(bk.size_bytes, 1234)
         repo, _ = _restic_repo_location(dest, self.user_a)
-        self.assertEqual(repo, 's3:s3.us-east-1.amazonaws.com/restic-backups/w3panel-restic')
+        self.assertEqual(repo, 's3:s3.us-east-1.amazonaws.com/restic-backups/w3panel/w3panel-restic')
         self.assertEqual(bk.restic_repo, repo)
         self.assertTrue(any(c[0] == 'init' for c in calls))
         backup_call = next(c for c in calls if c[0] == 'backup')
         self.assertIn('--group-by', backup_call)
         self.assertIn('host', backup_call)
+        self.assertIn(str(self.doc_root_a), backup_call)
 
-        from services.backup import manifest_from_backup_record
+        from services.backup import manifest_from_backup_record, restore_backup_record
         manifest = manifest_from_backup_record(bk)
         self.assertEqual(manifest['backup_mode'], 'incremental')
         self.assertEqual(manifest['owner'], 'alice')
+        self.assertEqual(manifest['restic_paths']['sites']['alice.example.com'], str(self.doc_root_a))
+
+        # Direct component restore from Restic without tar round-trip
+        (self.doc_root_a / 'index.html').write_text('WIPED')
+        with patch('services.backup.manager._run_restic', side_effect=fake_run), \
+             patch('services.webserver.manager.reload_webserver', return_value=True):
+            res_summary = restore_backup_record(
+                bk, target_owner=self.user_a, restore_files=True,
+                restore_databases=False, restore_emails=False, restore_ssl_dns=False,
+            )
+        self.assertEqual(res_summary['websites_restored'], 1)
+        self.assertEqual((self.doc_root_a / 'index.html').read_text(), '<h1>Alice Site</h1>')
 
         with patch('services.backup.manager._run_restic', side_effect=fake_run), \
              tempfile.TemporaryDirectory() as tmp_dir:
@@ -649,32 +673,40 @@ class BackupEngineTests(TestCase):
             owner=self.user_a, name='Restic SFTP', dest_type='sftp',
             sftp_host='sftp.example.com', sftp_port=2222, sftp_user='bkuser',
             sftp_password='SftpSecret', sftp_path='/srv/restic',
+            restic_password='CustomResticPassphrase!',
         )
         repo, _ = _restic_repo_location(sftp_dest, self.user_a)
-        self.assertEqual(repo, 'sftp://bkuser@sftp.example.com:2222/srv/restic/w3panel-restic')
+        self.assertEqual(repo, 'sftp://bkuser@sftp.example.com:2222//srv/restic/w3panel-restic')
 
         with patch('services.backup.manager.shutil.which', return_value='/usr/bin/sshpass'):
             cfg = _restic_repo_config(sftp_dest, self.user_a)
         try:
             self.assertEqual(cfg['env'].get('SSHPASS'), 'SftpSecret')
-            self.assertTrue(any('sftp.command=sshpass -e ssh' in str(o) for o in cfg['options']))
+            sftp_cmd_opt = next(o for o in cfg['options'] if str(o).startswith('sftp.command='))
+            self.assertIn('sshpass -e ssh -p 2222', sftp_cmd_opt)
+            self.assertIn('bkuser@sftp.example.com', sftp_cmd_opt)
+            self.assertIn('-s sftp', sftp_cmd_opt)
             pw_file = Path(cfg['env']['RESTIC_PASSWORD_FILE'])
             self.assertTrue(pw_file.is_file())
             self.assertEqual(pw_file.stat().st_mode & 0o777, 0o600)
-            self.assertNotIn('SftpSecret', pw_file.read_text())
+            self.assertEqual(pw_file.read_text().strip(), 'CustomResticPassphrase!')
         finally:
             for p in cfg['cleanup']:
                 p.unlink(missing_ok=True)
 
+        # Auto-generated repo key persists independently of SECRET_KEY changes
         compatible = BackupDestination.objects.create(
             owner=self.user_a, name='Restic MinIO', dest_type='s3_compatible',
             s3_bucket='bk', s3_endpoint='https://minio.example.test',
             s3_access_key='MINIOKEY', s3_secret_key='MiniOSecret', s3_region='us-east-1',
+            s3_prefix='srv1',
         )
         repo, _ = _restic_repo_location(compatible, self.user_a)
-        self.assertEqual(repo, 's3:https://minio.example.test/bk/w3panel-restic')
+        self.assertEqual(repo, 's3:https://minio.example.test/bk/srv1/w3panel-restic')
         cfg = _restic_repo_config(compatible, self.user_a)
         try:
+            first_pw = Path(cfg['env']['RESTIC_PASSWORD_FILE']).read_text().strip()
+            self.assertTrue(len(first_pw) >= 20)
             self.assertEqual(cfg['env'].get('AWS_ACCESS_KEY_ID'), 'MINIOKEY')
             self.assertEqual(cfg['env'].get('AWS_SECRET_ACCESS_KEY'), 'MiniOSecret')
             self.assertEqual(cfg['env'].get('AWS_DEFAULT_REGION'), 'us-east-1')
@@ -682,6 +714,60 @@ class BackupEngineTests(TestCase):
         finally:
             for p in cfg['cleanup']:
                 p.unlink(missing_ok=True)
+
+        with self.settings(SECRET_KEY='completely-different-secret-key'):
+            cfg2 = _restic_repo_config(compatible, self.user_a)
+            try:
+                self.assertEqual(Path(cfg2['env']['RESTIC_PASSWORD_FILE']).read_text().strip(), first_pw)
+            finally:
+                for p in cfg2['cleanup']:
+                    p.unlink(missing_ok=True)
+
+    def test_batched_restic_retention_pruning_and_mode_isolation(self):
+        dest = BackupDestination.objects.create(
+            owner=self.user_a, name='BatchS3', dest_type='s3',
+            s3_bucket='restic-backups', s3_region='us-east-1',
+            s3_access_key='AK', s3_secret_key='SK',
+        )
+        old_inc1 = Backup.objects.create(
+            owner=self.user_a, website=self.site_a, destination=dest,
+            name='inc1', backup_mode='incremental', engine='restic', restic_snapshot='snap0001',
+        )
+        old_inc2 = Backup.objects.create(
+            owner=self.user_a, website=self.site_a, destination=dest,
+            name='inc2', backup_mode='incremental', engine='restic', restic_snapshot='snap0002',
+        )
+        old_full = Backup.objects.create(
+            owner=self.user_a, website=self.site_a, destination=dest,
+            name='full_old.tar.gz', backup_mode='full', engine='tar',
+        )
+        cutoff_dt = timezone.now() - timedelta(days=10)
+        Backup.objects.filter(id__in=[old_inc1.id, old_inc2.id, old_full.id]).update(created_at=cutoff_dt)
+
+        sched = BackupSchedule.objects.create(
+            owner=self.user_a, website=self.site_a, destination=dest,
+            name='IncSched', frequency='daily', backup_mode='incremental', retention_days=7,
+        )
+
+        calls = []
+
+        def track_restic(args, d, u, timeout=900):
+            calls.append(list(args))
+            return self._fake_restic_run(args, d, u, timeout)
+
+        with patch('services.backup.manager._run_restic', side_effect=track_restic), \
+             patch('services.backup.manager.subprocess.run', side_effect=self._mock_dump_run):
+            res = run_due_backup_schedules(force=True, schedule_id=sched.id)
+
+        self.assertEqual(res['executed'], 1)
+        self.assertEqual(res['pruned'], 2)
+        forget_calls = [c for c in calls if c[0] == 'forget']
+        self.assertEqual(len(forget_calls), 1)
+        self.assertIn('snap0001', forget_calls[0])
+        self.assertIn('snap0002', forget_calls[0])
+        self.assertIn('--prune', forget_calls[0])
+        # Full-mode backup must NOT be pruned by an incremental schedule
+        self.assertTrue(Backup.objects.filter(id=old_full.id).exists())
 
     def test_backup_mode_in_manual_and_scheduled_views(self):
         dest = BackupDestination.objects.create(

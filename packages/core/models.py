@@ -529,6 +529,7 @@ class BackupDestination(models.Model):
     s3_access_key = models.CharField(max_length=255, blank=True, default='')
     s3_secret_key = models.CharField(max_length=512, blank=True, default='')
     s3_prefix = models.CharField(max_length=512, blank=True, default='')
+    restic_password = models.CharField(max_length=255, blank=True, default='')
     is_active = models.BooleanField(default=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=64, blank=True, default='')

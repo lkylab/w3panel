@@ -1723,6 +1723,7 @@ def user_backup_destinations(request):
             return redirect('user_backup_destinations')
 
         dest_type = request.POST.get('dest_type', 'sftp').strip()
+        restic_password = request.POST.get('restic_password', '').strip()
         if dest_type not in ('sftp', 's3', 's3_compatible'):
             messages.error(request, 'Only SFTP or S3 remote destinations are permitted for client accounts.')
             return redirect('user_backup_destinations')
@@ -1738,6 +1739,7 @@ def user_backup_destinations(request):
                 s3_access_key=request.POST.get('s3_access_key', '').strip(),
                 s3_secret_key=request.POST.get('s3_secret_key', ''),
                 s3_prefix=request.POST.get('s3_prefix', '').strip(),
+                restic_password=restic_password,
             )
             ok, err = validate_s3_destination(dest)
             if not ok:
@@ -1762,6 +1764,7 @@ def user_backup_destinations(request):
             sftp_password=request.POST.get('sftp_password', ''),
             sftp_private_key=request.POST.get('sftp_private_key', '').strip(),
             sftp_path=request.POST.get('sftp_path', '/backups').strip() or '/backups',
+            restic_password=restic_password,
         )
         messages.success(request, f'SFTP destination added: {name}')
         return redirect('user_backup_destinations')

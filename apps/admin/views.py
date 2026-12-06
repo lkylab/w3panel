@@ -5328,6 +5328,7 @@ def admin_backup_destinations(request):
 
         name = request.POST.get('name', '').strip()
         dest_type = request.POST.get('dest_type', 'local').strip()
+        restic_password = request.POST.get('restic_password', '').strip()
         if not name or dest_type not in ('local', 'sftp', 's3', 's3_compatible'):
             messages.error(request, 'Destination name and valid type are required.')
             return redirect('admin_backup_destinations')
@@ -5343,6 +5344,7 @@ def admin_backup_destinations(request):
                 name=name,
                 dest_type='local',
                 local_path=normalized_or_err,
+                restic_password=restic_password,
             )
             messages.success(request, f'Local destination added: {name}')
         elif dest_type in ('s3', 's3_compatible'):
@@ -5356,6 +5358,7 @@ def admin_backup_destinations(request):
                 s3_access_key=request.POST.get('s3_access_key', '').strip(),
                 s3_secret_key=request.POST.get('s3_secret_key', ''),
                 s3_prefix=request.POST.get('s3_prefix', '').strip(),
+                restic_password=restic_password,
             )
             ok, err = validate_s3_destination(dest)
             if not ok:
@@ -5378,6 +5381,7 @@ def admin_backup_destinations(request):
                 sftp_password=request.POST.get('sftp_password', ''),
                 sftp_private_key=request.POST.get('sftp_private_key', '').strip(),
                 sftp_path=request.POST.get('sftp_path', '/backups').strip() or '/backups',
+                restic_password=restic_password,
             )
             messages.success(request, f'SFTP destination added: {name}')
         return redirect('admin_backup_destinations')

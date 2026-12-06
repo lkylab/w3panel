@@ -11,6 +11,7 @@ import logging
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import tarfile
@@ -569,17 +570,51 @@ def _restic_repo_location(destination, user) -> tuple[str, str]:
         remote_dir = (destination.sftp_path or '/backups').strip().rstrip('/') or '/backups'
         if not remote_dir.startswith('/') or not _is_safe_remote_path(remote_dir):
             raise ValueError('SFTP Restic repository path must be an absolute safe path.')
-        repo = f'sftp://{remote_user}@{host}:{port}{remote_dir}/{_RESTIC_REPO_NAME}'
+        abs_rel = remote_dir.lstrip('/')
+        repo_path = f'{abs_rel}/{_RESTIC_REPO_NAME}' if abs_rel else _RESTIC_REPO_NAME
+        repo = f'sftp://{remote_user}@{host}:{port}//{repo_path}'
         return repo, f'sftp:{destination.id}'
     if destination.dest_type in _S3_TYPES:
         cfg = _validate_s3_fields(destination)
         bucket = cfg['bucket']
         region = cfg['client_kwargs']['region_name']
+        prefix = cfg['prefix']
+        repo_subpath = f'{prefix}/{_RESTIC_REPO_NAME}' if prefix else _RESTIC_REPO_NAME
         if destination.dest_type == 's3':
-            return f's3:s3.{region}.amazonaws.com/{bucket}/{_RESTIC_REPO_NAME}', f's3:{destination.id}'
+            return f's3:s3.{region}.amazonaws.com/{bucket}/{repo_subpath}', f's3:{destination.id}'
         endpoint = cfg['client_kwargs']['endpoint_url']
-        return f's3:{endpoint}/{bucket}/{_RESTIC_REPO_NAME}', f's3:{destination.id}'
+        return f's3:{endpoint}/{bucket}/{repo_subpath}', f's3:{destination.id}'
     raise ValueError('Unsupported Restic destination type.')
+
+
+def _resolve_restic_password(destination, user, password_key: str) -> str:
+    """Resolve or persist a unique repository passphrase independent of SECRET_KEY."""
+    if destination is not None:
+        custom = (getattr(destination, 'restic_password', '') or '').strip()
+        if custom:
+            return custom
+        if getattr(destination, 'pk', None):
+            generated = secrets.token_urlsafe(32)
+            destination.restic_password = generated
+            destination.save(update_fields=['restic_password'])
+            return generated
+    else:
+        try:
+            from packages.core.models import SystemSetting
+            key = f'restic_local_key:{user.username}'
+            stored = SystemSetting.get(key, '').strip()
+            if not stored:
+                stored = secrets.token_urlsafe(32)
+                SystemSetting.set(key, stored, description='Restic local repository key')
+            return stored
+        except Exception:
+            pass
+
+    return hmac.new(
+        settings.SECRET_KEY.encode('utf-8'),
+        f'w3panel-restic:{password_key}'.encode('utf-8'),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def _restic_repo_config(destination, user) -> dict:
@@ -595,6 +630,9 @@ def _restic_repo_config(destination, user) -> dict:
     if destination is not None and destination.dest_type == 'sftp':
         key_text = (destination.sftp_private_key or '').strip()
         password = destination.sftp_password or ''
+        host = (destination.sftp_host or '').strip()
+        remote_user = (destination.sftp_user or '').strip()
+        port = int(destination.sftp_port or 22)
         if key_text:
             kf = tempfile.NamedTemporaryFile('w', suffix='.key', delete=False)
             kf.write(key_text + '\n')
@@ -607,8 +645,11 @@ def _restic_repo_config(destination, user) -> dict:
             if not shutil.which('sshpass'):
                 raise ValueError('sshpass is required for Restic SFTP password authentication.')
             env['SSHPASS'] = password
-            options += ['-o', 'sftp.command=sshpass -e ssh -o StrictHostKeyChecking=accept-new '
-                              '-o ConnectTimeout=15 -o ServerAliveInterval=60']
+            target = shlex_quote(f'{remote_user}@{host}')
+            options += ['-o', (
+                f'sftp.command=sshpass -e ssh -p {port} -o StrictHostKeyChecking=accept-new '
+                f'-o ConnectTimeout=15 -o ServerAliveInterval=60 {target} -s sftp'
+            )]
     elif destination is not None and destination.dest_type == 's3_compatible':
         options += ['-o', 's3.bucket-lookup=path']
     if destination is not None and destination.dest_type in _S3_TYPES:
@@ -618,13 +659,9 @@ def _restic_repo_config(destination, user) -> dict:
             env['AWS_ACCESS_KEY_ID'] = cfg['client_kwargs']['aws_access_key_id']
             env['AWS_SECRET_ACCESS_KEY'] = cfg['client_kwargs']['aws_secret_access_key']
 
-    password = hmac.new(
-        settings.SECRET_KEY.encode('utf-8'),
-        f'w3panel-restic:{password_key}'.encode('utf-8'),
-        hashlib.sha256,
-    ).hexdigest()
+    repo_pw = _resolve_restic_password(destination, user, password_key)
     pf = tempfile.NamedTemporaryFile('w', suffix='.pw', delete=False)
-    pf.write(password + '\n')
+    pf.write(repo_pw + '\n')
     pf.close()
     os.chmod(pf.name, 0o600)
     cleanup.append(Path(pf.name))
@@ -722,7 +759,12 @@ def _restic_error(err: str, out: str) -> str:
 def _run_restic(args, destination, user, timeout: int = 900) -> tuple[int, str, str]:
     """Run a Restic command in list form; return (returncode, stdout, stderr)."""
     cfg = _restic_repo_config(destination, user)
-    cmd = [_restic_binary(), '-r', cfg['repo']] + cfg['options'] + list(args)
+    base_cmd = [_restic_binary(), '-r', cfg['repo']] + cfg['options'] + list(args)
+    if os.geteuid() != 0 and _has_sudo() and args and args[0] in ('backup', 'restore'):
+        preserve = 'RESTIC_PASSWORD_FILE,RESTIC_CACHE_DIR,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_DEFAULT_REGION,SSHPASS'
+        cmd = ['sudo', '-n', f'--preserve-env={preserve}'] + base_cmd
+    else:
+        cmd = base_cmd
     try:
         res = subprocess.run(cmd, env=cfg['env'], capture_output=True, text=True, timeout=timeout)
         return res.returncode, (res.stdout or '').strip(), (res.stderr or '').strip()
@@ -745,13 +787,19 @@ def _restic_ensure_repo(destination, user) -> None:
         raise RuntimeError(f'Restic repository init failed: {_restic_error(err, out)}')
 
 
-def _backup_to_restic(destination, user, stage: Path, scope: str) -> tuple[str, str, int]:
-    """Create a deduplicated Restic snapshot of a staged tree; return (snapshot id, repo, bytes added)."""
+def _backup_to_restic(destination, user, paths: list[str] | Path, scope: str) -> tuple[str, str, int]:
+    """Create a deduplicated Restic snapshot of one or more paths; return (snapshot id, repo, bytes added)."""
     _restic_ensure_repo(destination, user)
-    rc, out, err = _run_restic([
-        'backup', '--group-by', 'host', '-H', user.username,
-        '--tag', 'w3panel', '--tag', scope, '--json', str(stage),
-    ], destination, user, timeout=1800)
+    target_paths = [str(paths)] if isinstance(paths, (str, Path)) else [str(p) for p in paths if str(p)]
+    rc, out, err = _run_restic(
+        [
+            'backup', '--group-by', 'host', '-H', user.username,
+            '--tag', 'w3panel', '--tag', scope, '--json',
+        ] + target_paths,
+        destination,
+        user,
+        timeout=1800,
+    )
     if rc != 0:
         raise RuntimeError(f'Restic backup failed: {_restic_error(err, out)}')
     snapshot_id = ''
@@ -774,24 +822,40 @@ def _backup_to_restic(destination, user, stage: Path, scope: str) -> tuple[str, 
     return snapshot_id, repo, data_added
 
 
-def _restic_restore(destination, user, snapshot_id: str, target: Path) -> Path:
+def _restic_restore(
+    destination,
+    user,
+    snapshot_id: str,
+    target: Path,
+    include_paths: list[str] | None = None,
+) -> Path:
     if not snapshot_id or not _SAFE_NAME_RE.match(snapshot_id):
         raise ValueError('Invalid Restic snapshot ID.')
     target.mkdir(parents=True, exist_ok=True)
-    rc, out, err = _run_restic(['restore', snapshot_id, '--target', str(target)], destination, user)
+    args = ['restore', snapshot_id, '--target', str(target)]
+    for inc in (include_paths or []):
+        if inc:
+            args.extend(['--include', inc])
+    rc, out, err = _run_restic(args, destination, user)
     if rc != 0:
         raise RuntimeError(f'Restic restore failed: {_restic_error(err, out)}')
     return target
 
 
-def _restic_forget(destination, user, snapshot_id: str) -> bool:
-    if not snapshot_id or not _SAFE_NAME_RE.match(snapshot_id):
+def _restic_forget_batch(destination, user, snapshot_ids: list[str]) -> bool:
+    """Forget one or more snapshots in a single pass and prune unreferenced packs."""
+    valid_ids = [sid for sid in snapshot_ids if sid and _SAFE_NAME_RE.match(sid)]
+    if not valid_ids:
         return False
-    rc, out, err = _run_restic(['forget', snapshot_id, '--prune'], destination, user)
+    rc, out, err = _run_restic(['forget'] + valid_ids + ['--prune'], destination, user)
     if rc != 0:
-        logger.error('Restic forget failed for %s: %s', snapshot_id, _restic_error(err, out))
+        logger.error('Restic forget failed for %s: %s', ','.join(valid_ids), _restic_error(err, out))
         return False
     return True
+
+
+def _restic_forget(destination, user, snapshot_id: str) -> bool:
+    return _restic_forget_batch(destination, user, [snapshot_id])
 
 
 def _find_restic_tree_root(target: Path) -> Path:
@@ -802,6 +866,67 @@ def _find_restic_tree_root(target: Path) -> Path:
         if 'w3panel_backup.json' in files and not Path(root).is_symlink():
             return Path(root)
     return target
+
+
+def _restored_abs_path(restore_root: Path, orig_abs: str) -> Path | None:
+    """Resolve an original absolute path inside a restic --target extraction root safely."""
+    rel = (orig_abs or '').lstrip('/')
+    if not rel or not is_safe_relpath(rel):
+        return None
+    cand = (restore_root / rel).resolve()
+    root_res = restore_root.resolve()
+    if cand != root_res and root_res not in cand.parents:
+        return None
+    return cand
+
+
+def _pack_restic_restore_as_archive(restore_root: Path, manifest: dict, out_file: Path) -> None:
+    """Pack a restored Restic snapshot (direct-path or staged layout) into standard tar.gz."""
+    tree_root = _find_restic_tree_root(restore_root)
+    restic_paths = manifest.get('restic_paths') or {}
+
+    with tempfile.TemporaryDirectory() as pack_tmp:
+        pack_dir = Path(pack_tmp)
+        meta_file = tree_root / 'w3panel_backup.json'
+        if meta_file.is_file():
+            shutil.copy2(meta_file, pack_dir / 'w3panel_backup.json')
+        else:
+            (pack_dir / 'w3panel_backup.json').write_text(json.dumps(manifest, indent=2))
+
+        for sec in ('databases', 'ssl'):
+            sec_src = tree_root / sec
+            if sec_src.is_dir():
+                _copy_tree_no_symlinks(sec_src, pack_dir / sec)
+
+        # Files section: support both direct doc_root capture and legacy staged files/
+        sites_map = restic_paths.get('sites') or {}
+        if (tree_root / 'files').is_dir():
+            _copy_tree_no_symlinks(tree_root / 'files', pack_dir / 'files')
+        elif sites_map:
+            for domain, orig_doc in sites_map.items():
+                src = _restored_abs_path(restore_root, orig_doc)
+                if src and src.is_dir():
+                    _copy_tree_no_symlinks(src, pack_dir / 'files' / domain)
+
+        # Vmail section: support both direct maildir capture and legacy staged vmail/
+        maildirs_map = restic_paths.get('maildirs') or {}
+        if (tree_root / 'vmail').is_dir():
+            _copy_tree_no_symlinks(tree_root / 'vmail', pack_dir / 'vmail')
+        elif maildirs_map:
+            for email, orig_maildir in maildirs_map.items():
+                if '@' not in email:
+                    continue
+                local_part, dom = email.split('@', 1)
+                src = _restored_abs_path(restore_root, orig_maildir)
+                if src and src.is_dir():
+                    _copy_tree_no_symlinks(src, pack_dir / 'vmail' / dom / local_part)
+
+        with tarfile.open(out_file, 'w:gz') as tar:
+            tar.add(pack_dir / 'w3panel_backup.json', arcname='w3panel_backup.json')
+            for section in ('files', 'databases', 'vmail', 'ssl'):
+                sec_dir = pack_dir / section
+                if sec_dir.exists():
+                    tar.add(sec_dir, arcname=section)
 
 
 def _pack_stage_as_archive(stage_root: Path, out_file: Path) -> None:
@@ -903,6 +1028,7 @@ def create_backup(
         archive_name = f'{archive_path.stem.removesuffix(".tar")}_{timestamp}_{os.getpid()}.tar.gz'
         archive_path = target_dir / archive_name
 
+    stage_base = get_backup_base_dir() / '.restic-stage' / user.username / slug
     manifest = {
         'format': 'w3panel-backup-v1',
         'created_at': timezone.now().isoformat(),
@@ -923,9 +1049,21 @@ def create_backup(
         'ssl_certs': [],
         'warnings': [],
     }
+    restic_paths: dict = {'meta_stage': '', 'sites': {}, 'maildirs': {}}
+    restic_input_paths: list[str] = []
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        stage = Path(tmp_dir)
+        if backup_mode == 'incremental':
+            stage = stage_base
+            if stage.exists():
+                for sub in ('databases', 'ssl'):
+                    shutil.rmtree(stage / sub, ignore_errors=True)
+                (stage / 'w3panel_backup.json').unlink(missing_ok=True)
+            stage.mkdir(parents=True, exist_ok=True)
+            restic_paths['meta_stage'] = str(stage)
+            restic_input_paths.append(str(stage))
+        else:
+            stage = Path(tmp_dir)
 
         # 1. Website metadata & files
         for site in sites:
@@ -944,8 +1082,12 @@ def create_backup(
             if include_files:
                 src_doc = Path(doc_root_str)
                 if src_doc.exists():
-                    dst_doc = stage / 'files' / site.domain
-                    _copy_tree_no_symlinks(src_doc, dst_doc)
+                    if backup_mode == 'incremental':
+                        restic_paths['sites'][site.domain] = doc_root_str
+                        restic_input_paths.append(doc_root_str)
+                    else:
+                        dst_doc = stage / 'files' / site.domain
+                        _copy_tree_no_symlinks(src_doc, dst_doc)
                 else:
                     manifest['warnings'].append(f'Document root not found for {site.domain}: {doc_root_str}')
 
@@ -1008,7 +1150,6 @@ def create_backup(
                 mbox_qs = mbox_qs.filter(domain=website.domain)
                 fwd_qs = fwd_qs.filter(domain=website.domain)
             elif site_domains:
-                # Include all user mailboxes even on secondary mail domains owned by user
                 pass
 
             vmail_base = _get_vmail_base()
@@ -1016,16 +1157,21 @@ def create_backup(
                 local_part = mbox.email.split('@', 1)[0] if '@' in mbox.email else mbox.email
                 maildir_rel = f'vmail/{mbox.domain}/{local_part}'
                 src_maildir = vmail_base / mbox.domain / local_part
-                copied = 0
+                has_maildir = False
                 if src_maildir.exists():
-                    copied = _copy_tree_no_symlinks(src_maildir, stage / maildir_rel)
+                    if backup_mode == 'incremental':
+                        restic_paths['maildirs'][mbox.email] = str(src_maildir)
+                        restic_input_paths.append(str(src_maildir))
+                        has_maildir = True
+                    else:
+                        has_maildir = _copy_tree_no_symlinks(src_maildir, stage / maildir_rel) > 0 or src_maildir.exists()
                 manifest['mailboxes'].append({
                     'email': mbox.email,
                     'local_part': local_part,
                     'domain': mbox.domain,
                     'quota_mb': mbox.quota_mb,
                     'is_active': bool(mbox.is_active),
-                    'maildir_rel': maildir_rel if copied > 0 or src_maildir.exists() else '',
+                    'maildir_rel': maildir_rel if has_maildir else '',
                 })
 
             for fwd in fwd_qs.order_by('source'):
@@ -1035,6 +1181,9 @@ def create_backup(
                     'domain': fwd.domain,
                     'is_active': bool(fwd.is_active),
                 })
+
+        if backup_mode == 'incremental':
+            manifest['restic_paths'] = restic_paths
 
         # Write manifest file
         manifest_path = stage / 'w3panel_backup.json'
@@ -1048,7 +1197,9 @@ def create_backup(
         stored_local_path = ''
 
         if backup_mode == 'incremental':
-            restic_snapshot, restic_repo, size_bytes = _backup_to_restic(destination, user, stage, scope)
+            restic_snapshot, restic_repo, size_bytes = _backup_to_restic(
+                destination, user, restic_input_paths, scope
+            )
             remote_path = restic_repo
             engine = 'restic'
         else:
@@ -1218,6 +1369,294 @@ def _safe_extract_members(tar: tarfile.TarFile, members: list[tarfile.TarInfo], 
                 shutil.copyfileobj(src_fh, out_fh)
 
 
+def _verify_tenant_ownership(manifest: dict, owner, target_owner) -> None:
+    """Reject cross-tenant overwrites before touching disk or databases."""
+    from packages.core.models import Database, EmailForwarder, Mailbox, Website
+
+    is_admin_actor = (target_owner is None) or (getattr(owner, 'role', '') == 'admin')
+    if is_admin_actor:
+        return
+    for site_meta in manifest.get('websites', []):
+        domain = site_meta.get('domain', '').strip().lower()
+        if domain and Website.objects.filter(domain=domain).exclude(owner=owner).exists():
+            raise PermissionError(f'Domain {domain} belongs to another user.')
+    for db_meta in manifest.get('databases', []):
+        db_name = db_meta.get('name', '').strip()
+        if db_name and Database.objects.filter(name=db_name).exclude(owner=owner).exists():
+            raise PermissionError(f'Database {db_name} belongs to another user.')
+    for mbox_meta in manifest.get('mailboxes', []):
+        email = mbox_meta.get('email', '').strip().lower()
+        if email and Mailbox.objects.filter(email=email).exclude(owner=owner).exists():
+            raise PermissionError(f'Mailbox {email} belongs to another user.')
+    for fwd_meta in manifest.get('forwarders', []):
+        src_email = fwd_meta.get('source', '').strip().lower()
+        if src_email and EmailForwarder.objects.filter(source=src_email).exclude(owner=owner).exists():
+            raise PermissionError(f'Forwarder {src_email} belongs to another user.')
+
+
+def _resolve_owner(manifest: dict, target_owner):
+    from packages.core.models import User
+
+    if target_owner is not None:
+        return target_owner
+    owner_username = manifest.get('owner', '')
+    owner = User.objects.filter(username=owner_username).first()
+    if owner is None:
+        raise ValueError(f'Backup owner account "{owner_username}" not found; select a target account.')
+    return owner
+
+
+def _apply_restored_tree(
+    manifest: dict,
+    extract_dir: Path,
+    owner,
+    restore_files: bool = True,
+    restore_databases: bool = True,
+    restore_emails: bool = True,
+    restore_ssl_dns: bool = True,
+    restic_restore_root: Path | None = None,
+) -> dict:
+    """Apply websites, files, databases, emails, SSL & DNS from an extracted or restic tree."""
+    from packages.core.models import (
+        Database,
+        DNSRecord,
+        EmailForwarder,
+        Mailbox,
+        Website,
+    )
+
+    summary = {
+        'websites_restored': 0,
+        'databases_restored': 0,
+        'mailboxes_restored': 0,
+        'forwarders_restored': 0,
+        'ssl_restored': 0,
+        'dns_restored': 0,
+        'warnings': list(manifest.get('warnings', [])),
+    }
+
+    restic_paths = manifest.get('restic_paths') or {}
+    restic_sites = restic_paths.get('sites') or {}
+    restic_maildirs = restic_paths.get('maildirs') or {}
+    site_objects: dict[str, Website] = {}
+
+    with tempfile.TemporaryDirectory() as safe_stage_tmp:
+        safe_stage_root = Path(safe_stage_tmp)
+
+        # 1. Restore websites & files
+        for site_meta in manifest.get('websites', []):
+            domain = (site_meta.get('domain') or '').strip().lower()
+            if not domain:
+                continue
+            framework = site_meta.get('framework') or 'none'
+            php_version = site_meta.get('php_version') or '8.3'
+            default_doc_root = str(get_doc_root(owner.username, domain, framework))
+
+            existing_site = Website.objects.filter(domain=domain).first()
+            if existing_site is None:
+                site_obj = Website.objects.create(
+                    owner=owner,
+                    domain=domain,
+                    doc_root=default_doc_root,
+                    php_version=php_version,
+                    framework=framework,
+                    ssl_enabled=bool(site_meta.get('ssl_enabled', False)) if restore_ssl_dns else False,
+                    proxy_real_ip=bool(site_meta.get('proxy_real_ip', False)),
+                    port=site_meta.get('port') or 3000,
+                    app_entrypoint=site_meta.get('app_entrypoint') or 'app.js',
+                )
+            else:
+                site_obj = existing_site
+                if restore_files:
+                    site_obj.framework = framework
+                    site_obj.php_version = php_version
+                    if not site_obj.doc_root:
+                        site_obj.doc_root = default_doc_root
+                    site_obj.save()
+
+            site_objects[domain] = site_obj
+
+            if restore_files:
+                staged_site_files = extract_dir / 'files' / domain
+                if not staged_site_files.is_dir() and restic_restore_root is not None and domain in restic_sites:
+                    direct_src = _restored_abs_path(restic_restore_root, restic_sites[domain])
+                    if direct_src and direct_src.is_dir():
+                        clean_dst = safe_stage_root / 'files' / domain
+                        _copy_tree_no_symlinks(direct_src, clean_dst)
+                        staged_site_files = clean_dst
+                dest_doc_root = Path(site_obj.doc_root or default_doc_root)
+                if staged_site_files.is_dir():
+                    commit_staged_dir(staged_site_files, dest_doc_root, owner=f'{owner.username}:{owner.username}')
+                try:
+                    create_vhost(site_obj)
+                except Exception as e:
+                    summary['warnings'].append(f'Vhost sync note for {domain}: {e}')
+                summary['websites_restored'] += 1
+
+        # Legacy fallback files (`home/`) if manifest had no websites
+        if restore_files and not manifest.get('websites'):
+            legacy_home = extract_dir / 'home'
+            if legacy_home.is_dir():
+                dest_home = Path(os.environ.get('W3PANEL_USERS_BASE_DIR', '/home')) / owner.username
+                commit_staged_dir(legacy_home, dest_home, owner=f'{owner.username}:{owner.username}')
+                summary['websites_restored'] += 1
+
+        # 2. Restore databases
+        if restore_databases:
+            for db_meta in manifest.get('databases', []):
+                db_name = (db_meta.get('name') or '').strip()
+                db_type = db_meta.get('db_type') or 'mariadb'
+                db_user = (db_meta.get('db_user') or db_name).strip()
+                dump_rel = (db_meta.get('dump_file') or '').strip()
+                if not db_name:
+                    continue
+                try:
+                    _validate_db_identifier(db_name, 'database name')
+                    _validate_db_identifier(db_user, 'database user')
+                except ValueError as e:
+                    summary['warnings'].append(f'Skipped invalid DB entry {db_name}: {e}')
+                    continue
+
+                db_obj = Database.objects.filter(name=db_name).first()
+                if db_obj is None:
+                    create_database(db_name, db_user, generate_secure_password(), db_type=db_type)
+                    db_obj = Database.objects.create(
+                        owner=owner,
+                        name=db_name,
+                        db_type=db_type,
+                        db_user=db_user,
+                    )
+                else:
+                    create_database(db_name, db_obj.db_user or db_user, generate_secure_password(), db_type=db_type)
+
+                if dump_rel and is_safe_relpath(dump_rel):
+                    sql_file = extract_dir / dump_rel
+                    if sql_file.is_file():
+                        ok, err = _import_database_sql(db_name, db_type, sql_file)
+                        if not ok:
+                            summary['warnings'].append(f'SQL import warning for {db_name}: {err}')
+                summary['databases_restored'] += 1
+
+        # 3. Restore emails (Mailboxes, Forwarders, Maildir)
+        if restore_emails:
+            vmail_base = _get_vmail_base()
+            for mbox_meta in manifest.get('mailboxes', []):
+                email = (mbox_meta.get('email') or '').strip().lower()
+                if '@' not in email:
+                    continue
+                domain = mbox_meta.get('domain') or email.split('@', 1)[1]
+                local_part = mbox_meta.get('local_part') or email.split('@', 1)[0]
+                quota_mb = int(mbox_meta.get('quota_mb') or 1024)
+
+                if not Mailbox.objects.filter(email=email).exists():
+                    create_mailbox(email, password=generate_secure_password(), quota_mb=quota_mb)
+                    Mailbox.objects.create(
+                        owner=owner,
+                        email=email,
+                        domain=domain,
+                        quota_mb=quota_mb,
+                        is_active=bool(mbox_meta.get('is_active', True)),
+                    )
+                staged_maildir = None
+                maildir_rel = (mbox_meta.get('maildir_rel') or '').strip()
+                if maildir_rel and is_safe_relpath(maildir_rel) and (extract_dir / maildir_rel).is_dir():
+                    staged_maildir = extract_dir / maildir_rel
+                elif restic_restore_root is not None and email in restic_maildirs:
+                    direct_mdir = _restored_abs_path(restic_restore_root, restic_maildirs[email])
+                    if direct_mdir and direct_mdir.is_dir():
+                        clean_mdir = safe_stage_root / 'vmail' / domain / local_part
+                        _copy_tree_no_symlinks(direct_mdir, clean_mdir)
+                        staged_maildir = clean_mdir
+                if staged_maildir and staged_maildir.is_dir():
+                    commit_staged_dir(
+                        staged_maildir,
+                        vmail_base / domain / local_part,
+                        owner='vmail:vmail',
+                    )
+                summary['mailboxes_restored'] += 1
+
+            for fwd_meta in manifest.get('forwarders', []):
+                src_email = (fwd_meta.get('source') or '').strip().lower()
+                dst_email = (fwd_meta.get('destination') or '').strip()
+                domain = fwd_meta.get('domain') or (src_email.split('@', 1)[1] if '@' in src_email else '')
+                if not src_email or not dst_email:
+                    continue
+                fwd_obj, created = EmailForwarder.objects.get_or_create(
+                    source=src_email,
+                    defaults={
+                        'owner': owner,
+                        'destination': dst_email,
+                        'domain': domain,
+                        'is_active': bool(fwd_meta.get('is_active', True)),
+                    },
+                )
+                if not created:
+                    fwd_obj.destination = dst_email
+                    fwd_obj.is_active = bool(fwd_meta.get('is_active', True))
+                    fwd_obj.save()
+                try:
+                    create_mail_alias(src_email, [d.strip() for d in dst_email.split(',') if d.strip()])
+                except Exception:
+                    pass
+                summary['forwarders_restored'] += 1
+
+        # 4. Restore SSL & DNS
+        if restore_ssl_dns:
+            ssl_dir = _get_ssl_dir()
+            for ssl_meta in manifest.get('ssl_certs', []):
+                domain = (ssl_meta.get('domain') or '').strip().lower()
+                cert_rel = (ssl_meta.get('cert_rel') or '').strip()
+                key_rel = (ssl_meta.get('key_rel') or '').strip()
+                if not domain or not is_safe_relpath(cert_rel) or not is_safe_relpath(key_rel):
+                    continue
+                c_src = extract_dir / cert_rel
+                k_src = extract_dir / key_rel
+                if c_src.is_file() and k_src.is_file():
+                    cert_dst = ssl_dir / f'{domain}.crt'
+                    key_dst = ssl_dir / f'{domain}.key'
+                    _write_privileged_file(cert_dst, c_src.read_text(errors='replace'))
+                    _write_privileged_file(key_dst, k_src.read_text(errors='replace'))
+                    try:
+                        os.chmod(key_dst, 0o600)
+                    except Exception:
+                        pass
+                    site_obj = site_objects.get(domain) or Website.objects.filter(domain=domain, owner=owner).first()
+                    if site_obj:
+                        site_obj.ssl_enabled = True
+                        site_obj.save()
+                        try:
+                            create_vhost(site_obj, ssl_cert=str(cert_dst), ssl_key=str(key_dst))
+                        except Exception:
+                            pass
+                    summary['ssl_restored'] += 1
+
+            dns_domains_touched: set[str] = set()
+            for dns_meta in manifest.get('dns_records', []):
+                domain = (dns_meta.get('domain') or '').strip().lower()
+                site_obj = site_objects.get(domain) or Website.objects.filter(domain=domain, owner=owner).first()
+                if not site_obj:
+                    continue
+                DNSRecord.objects.get_or_create(
+                    domain=site_obj,
+                    record_type=dns_meta.get('record_type', 'A'),
+                    name=dns_meta.get('name', '@'),
+                    value=dns_meta.get('value', ''),
+                    defaults={
+                        'ttl': int(dns_meta.get('ttl') or 3600),
+                        'priority': dns_meta.get('priority'),
+                    },
+                )
+                dns_domains_touched.add(domain)
+                summary['dns_restored'] += 1
+
+            for dom in dns_domains_touched:
+                site_obj = site_objects.get(dom) or Website.objects.filter(domain=dom).first()
+                if site_obj:
+                    export_zone_file(dom, site_obj.dns_records.all())
+
+    return summary
+
+
 def restore_backup(
     archive_path: Path,
     target_owner=None,
@@ -1230,54 +1669,9 @@ def restore_backup(
     Restore websites, files, databases, emails, SSL certificates, and DNS records from an archive.
     Enforces zip-slip/symlink rejection and cross-tenant ownership isolation.
     """
-    from packages.core.models import (
-        Database,
-        DNSRecord,
-        EmailForwarder,
-        Mailbox,
-        User,
-        Website,
-    )
-
     manifest = inspect_backup_archive(archive_path)
-
-    if target_owner is not None:
-        owner = target_owner
-    else:
-        owner_username = manifest.get('owner', '')
-        owner = User.objects.filter(username=owner_username).first()
-        if owner is None:
-            raise ValueError(f'Backup owner account "{owner_username}" not found; select a target account.')
-
-    # Cross-tenant ownership checks BEFORE mutating disk or DB
-    is_admin_actor = (target_owner is None) or (getattr(owner, 'role', '') == 'admin')
-    if not is_admin_actor:
-        for site_meta in manifest.get('websites', []):
-            domain = site_meta.get('domain', '').strip().lower()
-            if domain and Website.objects.filter(domain=domain).exclude(owner=owner).exists():
-                raise PermissionError(f'Domain {domain} belongs to another user.')
-        for db_meta in manifest.get('databases', []):
-            db_name = db_meta.get('name', '').strip()
-            if db_name and Database.objects.filter(name=db_name).exclude(owner=owner).exists():
-                raise PermissionError(f'Database {db_name} belongs to another user.')
-        for mbox_meta in manifest.get('mailboxes', []):
-            email = mbox_meta.get('email', '').strip().lower()
-            if email and Mailbox.objects.filter(email=email).exclude(owner=owner).exists():
-                raise PermissionError(f'Mailbox {email} belongs to another user.')
-        for fwd_meta in manifest.get('forwarders', []):
-            src_email = fwd_meta.get('source', '').strip().lower()
-            if src_email and EmailForwarder.objects.filter(source=src_email).exclude(owner=owner).exists():
-                raise PermissionError(f'Forwarder {src_email} belongs to another user.')
-
-    summary = {
-        'websites_restored': 0,
-        'databases_restored': 0,
-        'mailboxes_restored': 0,
-        'forwarders_restored': 0,
-        'ssl_restored': 0,
-        'dns_restored': 0,
-        'warnings': list(manifest.get('warnings', [])),
-    }
+    owner = _resolve_owner(manifest, target_owner)
+    _verify_tenant_ownership(manifest, owner, target_owner)
 
     tar, zst_tmp = open_tar_with_zst(archive_path)
     try:
@@ -1285,208 +1679,15 @@ def restore_backup(
         with tempfile.TemporaryDirectory() as tmp_dir:
             extract_dir = Path(tmp_dir)
             _safe_extract_members(tar, members, extract_dir)
-
-            site_objects: dict[str, Website] = {}
-
-            # 1. Restore websites & files
-            for site_meta in manifest.get('websites', []):
-                domain = (site_meta.get('domain') or '').strip().lower()
-                if not domain:
-                    continue
-                framework = site_meta.get('framework') or 'none'
-                php_version = site_meta.get('php_version') or '8.3'
-                default_doc_root = str(get_doc_root(owner.username, domain, framework))
-
-                existing_site = Website.objects.filter(domain=domain).first()
-                if existing_site is None:
-                    site_obj = Website.objects.create(
-                        owner=owner,
-                        domain=domain,
-                        doc_root=default_doc_root,
-                        php_version=php_version,
-                        framework=framework,
-                        ssl_enabled=bool(site_meta.get('ssl_enabled', False)) if restore_ssl_dns else False,
-                        proxy_real_ip=bool(site_meta.get('proxy_real_ip', False)),
-                        port=site_meta.get('port') or 3000,
-                        app_entrypoint=site_meta.get('app_entrypoint') or 'app.js',
-                    )
-                else:
-                    site_obj = existing_site
-                    if restore_files:
-                        site_obj.framework = framework
-                        site_obj.php_version = php_version
-                        if not site_obj.doc_root:
-                            site_obj.doc_root = default_doc_root
-                        site_obj.save()
-
-                site_objects[domain] = site_obj
-
-                if restore_files:
-                    staged_site_files = extract_dir / 'files' / domain
-                    dest_doc_root = Path(site_obj.doc_root or default_doc_root)
-                    if staged_site_files.is_dir():
-                        commit_staged_dir(staged_site_files, dest_doc_root, owner=f'{owner.username}:{owner.username}')
-                    try:
-                        create_vhost(site_obj)
-                    except Exception as e:
-                        summary['warnings'].append(f'Vhost sync note for {domain}: {e}')
-                    summary['websites_restored'] += 1
-
-            # Legacy fallback files (`home/`) if manifest had no websites
-            if restore_files and not manifest.get('websites'):
-                legacy_home = extract_dir / 'home'
-                if legacy_home.is_dir():
-                    dest_home = Path(os.environ.get('W3PANEL_USERS_BASE_DIR', '/home')) / owner.username
-                    commit_staged_dir(legacy_home, dest_home, owner=f'{owner.username}:{owner.username}')
-                    summary['websites_restored'] += 1
-
-            # 2. Restore databases
-            if restore_databases:
-                for db_meta in manifest.get('databases', []):
-                    db_name = (db_meta.get('name') or '').strip()
-                    db_type = db_meta.get('db_type') or 'mariadb'
-                    db_user = (db_meta.get('db_user') or db_name).strip()
-                    dump_rel = (db_meta.get('dump_file') or '').strip()
-                    if not db_name:
-                        continue
-                    try:
-                        _validate_db_identifier(db_name, 'database name')
-                        _validate_db_identifier(db_user, 'database user')
-                    except ValueError as e:
-                        summary['warnings'].append(f'Skipped invalid DB entry {db_name}: {e}')
-                        continue
-
-                    db_obj = Database.objects.filter(name=db_name).first()
-                    if db_obj is None:
-                        create_database(db_name, db_user, generate_secure_password(), db_type=db_type)
-                        db_obj = Database.objects.create(
-                            owner=owner,
-                            name=db_name,
-                            db_type=db_type,
-                            db_user=db_user,
-                        )
-                    else:
-                        create_database(db_name, db_obj.db_user or db_user, generate_secure_password(), db_type=db_type)
-
-                    if dump_rel and is_safe_relpath(dump_rel):
-                        sql_file = extract_dir / dump_rel
-                        if sql_file.is_file():
-                            ok, err = _import_database_sql(db_name, db_type, sql_file)
-                            if not ok:
-                                summary['warnings'].append(f'SQL import warning for {db_name}: {err}')
-                    summary['databases_restored'] += 1
-
-            # 3. Restore emails (Mailboxes, Forwarders, Maildir)
-            if restore_emails:
-                vmail_base = _get_vmail_base()
-                for mbox_meta in manifest.get('mailboxes', []):
-                    email = (mbox_meta.get('email') or '').strip().lower()
-                    if '@' not in email:
-                        continue
-                    domain = mbox_meta.get('domain') or email.split('@', 1)[1]
-                    local_part = mbox_meta.get('local_part') or email.split('@', 1)[0]
-                    quota_mb = int(mbox_meta.get('quota_mb') or 1024)
-
-                    if not Mailbox.objects.filter(email=email).exists():
-                        create_mailbox(email, password=generate_secure_password(), quota_mb=quota_mb)
-                        Mailbox.objects.create(
-                            owner=owner,
-                            email=email,
-                            domain=domain,
-                            quota_mb=quota_mb,
-                            is_active=bool(mbox_meta.get('is_active', True)),
-                        )
-                    maildir_rel = (mbox_meta.get('maildir_rel') or '').strip()
-                    if maildir_rel and is_safe_relpath(maildir_rel):
-                        staged_maildir = extract_dir / maildir_rel
-                        if staged_maildir.is_dir():
-                            commit_staged_dir(
-                                staged_maildir,
-                                vmail_base / domain / local_part,
-                                owner='vmail:vmail',
-                            )
-                    summary['mailboxes_restored'] += 1
-
-                for fwd_meta in manifest.get('forwarders', []):
-                    src_email = (fwd_meta.get('source') or '').strip().lower()
-                    dst_email = (fwd_meta.get('destination') or '').strip()
-                    domain = fwd_meta.get('domain') or (src_email.split('@', 1)[1] if '@' in src_email else '')
-                    if not src_email or not dst_email:
-                        continue
-                    fwd_obj, created = EmailForwarder.objects.get_or_create(
-                        source=src_email,
-                        defaults={
-                            'owner': owner,
-                            'destination': dst_email,
-                            'domain': domain,
-                            'is_active': bool(fwd_meta.get('is_active', True)),
-                        },
-                    )
-                    if not created:
-                        fwd_obj.destination = dst_email
-                        fwd_obj.is_active = bool(fwd_meta.get('is_active', True))
-                        fwd_obj.save()
-                    try:
-                        create_mail_alias(src_email, [d.strip() for d in dst_email.split(',') if d.strip()])
-                    except Exception:
-                        pass
-                    summary['forwarders_restored'] += 1
-
-            # 4. Restore SSL & DNS
-            if restore_ssl_dns:
-                ssl_dir = _get_ssl_dir()
-                for ssl_meta in manifest.get('ssl_certs', []):
-                    domain = (ssl_meta.get('domain') or '').strip().lower()
-                    cert_rel = (ssl_meta.get('cert_rel') or '').strip()
-                    key_rel = (ssl_meta.get('key_rel') or '').strip()
-                    if not domain or not is_safe_relpath(cert_rel) or not is_safe_relpath(key_rel):
-                        continue
-                    c_src = extract_dir / cert_rel
-                    k_src = extract_dir / key_rel
-                    if c_src.is_file() and k_src.is_file():
-                        cert_dst = ssl_dir / f'{domain}.crt'
-                        key_dst = ssl_dir / f'{domain}.key'
-                        _write_privileged_file(cert_dst, c_src.read_text(errors='replace'))
-                        _write_privileged_file(key_dst, k_src.read_text(errors='replace'))
-                        try:
-                            os.chmod(key_dst, 0o600)
-                        except Exception:
-                            pass
-                        site_obj = site_objects.get(domain) or Website.objects.filter(domain=domain, owner=owner).first()
-                        if site_obj:
-                            site_obj.ssl_enabled = True
-                            site_obj.save()
-                            try:
-                                create_vhost(site_obj, ssl_cert=str(cert_dst), ssl_key=str(key_dst))
-                            except Exception:
-                                pass
-                        summary['ssl_restored'] += 1
-
-                dns_domains_touched: set[str] = set()
-                for dns_meta in manifest.get('dns_records', []):
-                    domain = (dns_meta.get('domain') or '').strip().lower()
-                    site_obj = site_objects.get(domain) or Website.objects.filter(domain=domain, owner=owner).first()
-                    if not site_obj:
-                        continue
-                    DNSRecord.objects.get_or_create(
-                        domain=site_obj,
-                        record_type=dns_meta.get('record_type', 'A'),
-                        name=dns_meta.get('name', '@'),
-                        value=dns_meta.get('value', ''),
-                        defaults={
-                            'ttl': int(dns_meta.get('ttl') or 3600),
-                            'priority': dns_meta.get('priority'),
-                        },
-                    )
-                    dns_domains_touched.add(domain)
-                    summary['dns_restored'] += 1
-
-                for dom in dns_domains_touched:
-                    site_obj = site_objects.get(dom) or Website.objects.filter(domain=dom).first()
-                    if site_obj:
-                        export_zone_file(dom, site_obj.dns_records.all())
-
-        return summary
+            return _apply_restored_tree(
+                manifest,
+                extract_dir,
+                owner,
+                restore_files=restore_files,
+                restore_databases=restore_databases,
+                restore_emails=restore_emails,
+                restore_ssl_dns=restore_ssl_dns,
+            )
     finally:
         tar.close()
         if zst_tmp is not None:
@@ -1498,9 +1699,8 @@ def materialize_backup_file(backup_obj, temp_dir: Path) -> Path:
     if backup_obj.engine == 'restic' and backup_obj.restic_snapshot:
         restore_dir = temp_dir / 'restic_restore'
         _restic_restore(backup_obj.destination, backup_obj.owner, backup_obj.restic_snapshot, restore_dir)
-        tree_root = _find_restic_tree_root(restore_dir)
         out_file = temp_dir / (backup_obj.name or 'backup.tar.gz')
-        _pack_stage_as_archive(tree_root, out_file)
+        _pack_restic_restore_as_archive(restore_dir, manifest_from_backup_record(backup_obj), out_file)
         return out_file
     if backup_obj.file_path:
         p = Path(backup_obj.file_path)
@@ -1523,7 +1723,56 @@ def restore_backup_record(
     restore_emails: bool = True,
     restore_ssl_dns: bool = True,
 ) -> dict:
-    """Restore directly from a Backup DB record (local, SFTP or S3 archives)."""
+    """Restore directly from a Backup DB record (restic direct-include, local, SFTP, or S3)."""
+    if backup_obj.engine == 'restic' and backup_obj.restic_snapshot:
+        manifest = manifest_from_backup_record(backup_obj)
+        owner = _resolve_owner(manifest, target_owner)
+        _verify_tenant_ownership(manifest, owner, target_owner)
+
+        restic_paths = manifest.get('restic_paths') or {}
+        include_paths: list[str] = []
+        meta_stage = restic_paths.get('meta_stage', '')
+        if meta_stage:
+            include_paths.append(f'{meta_stage}/w3panel_backup.json')
+            if restore_databases:
+                include_paths.append(f'{meta_stage}/databases')
+            if restore_ssl_dns:
+                include_paths.append(f'{meta_stage}/ssl')
+            if restore_files:
+                for p in (restic_paths.get('sites') or {}).values():
+                    include_paths.append(p)
+            if restore_emails:
+                for p in (restic_paths.get('maildirs') or {}).values():
+                    include_paths.append(p)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            restore_dir = Path(tmp_dir) / 'restic_restore'
+            _restic_restore(
+                backup_obj.destination,
+                backup_obj.owner,
+                backup_obj.restic_snapshot,
+                restore_dir,
+                include_paths=include_paths or None,
+            )
+            tree_root = _find_restic_tree_root(restore_dir)
+            meta_file = tree_root / 'w3panel_backup.json'
+            if meta_file.is_file():
+                try:
+                    manifest = json.loads(meta_file.read_text())
+                    _verify_tenant_ownership(manifest, owner, target_owner)
+                except (ValueError, TypeError):
+                    pass
+            return _apply_restored_tree(
+                manifest,
+                tree_root,
+                owner,
+                restore_files=restore_files,
+                restore_databases=restore_databases,
+                restore_emails=restore_emails,
+                restore_ssl_dns=restore_ssl_dns,
+                restic_restore_root=restore_dir,
+            )
+
     with tempfile.TemporaryDirectory() as tmp_dir:
         local_archive = materialize_backup_file(backup_obj, Path(tmp_dir))
         return restore_backup(
@@ -1639,10 +1888,26 @@ def run_due_backup_schedules(now=None, force: bool = False, schedule_id: int | N
 
             if sched.retention_days > 0:
                 cutoff = now - timedelta(days=sched.retention_days)
-                old_qs = Backup.objects.filter(owner=sched.owner, created_at__lt=cutoff)
+                old_qs = Backup.objects.filter(
+                    owner=sched.owner,
+                    backup_mode=sched.backup_mode,
+                    destination=sched.destination,
+                    created_at__lt=cutoff,
+                )
                 if sched.website_id:
                     old_qs = old_qs.filter(website_id=sched.website_id)
-                for old_bk in list(old_qs):
+                old_list = list(old_qs)
+                restic_expired = [b for b in old_list if b.engine == 'restic' and b.restic_snapshot]
+                tar_expired = [b for b in old_list if not (b.engine == 'restic' and b.restic_snapshot)]
+
+                if restic_expired:
+                    snap_ids = [b.restic_snapshot for b in restic_expired]
+                    _restic_forget_batch(sched.destination, sched.owner, snap_ids)
+                    for old_bk in restic_expired:
+                        old_bk.delete()
+                        pruned += 1
+
+                for old_bk in tar_expired:
                     delete_backup(old_bk)
                     pruned += 1
         except Exception as e:
