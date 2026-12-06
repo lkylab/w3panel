@@ -7,26 +7,18 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-slate-900">Domains & Hosted Applications</h2>
-            <p class="text-xs text-slate-500">Manage virtual hosts, document roots, PHP versions, and SSL certificates</p>
-        </div>
+        <h2 class="text-lg font-bold text-slate-900">Domains</h2>
         <a href="{% url 'user_website_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#ff6c2c] hover:bg-[#e0561b] text-white rounded-lg text-xs font-bold uppercase tracking-wider transition shadow-sm">
             <i class="ti ti-plus text-sm"></i> Create a New Domain
         </a>
     </div>
 
     {% if not is_nginx_installed %}
-    <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-            <div class="size-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-lg shrink-0">
-                <i class="ti ti-alert-triangle"></i>
-            </div>
-            <div>
-                <h4 class="text-xs font-bold text-amber-900">{{ webserver_meta.label|default:"Web" }} Server is Inactive</h4>
-                <p class="text-xs text-amber-700 mt-0.5">Your domains and configurations are preserved, but require the server administrator to install or start {{ webserver_meta.label|default:"the web server" }} via Service Manager.</p>
-            </div>
+    <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-center gap-3">
+        <div class="size-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-lg shrink-0">
+            <i class="ti ti-alert-triangle"></i>
         </div>
+        <h4 class="text-xs font-bold text-amber-900">{{ webserver_meta.label|default:"Web" }} Server is Inactive</h4>
     </div>
     {% endif %}
 
@@ -117,7 +109,6 @@
                                 <i class="ti ti-world"></i>
                             </div>
                             <p class="text-sm font-medium text-slate-600">No domains configured yet</p>
-                            <p class="text-xs text-slate-400 mt-1">Click "Create a New Domain" to host your first website on {{ webserver_meta.label|default:"this server" }}.</p>
                             <a href="{% url 'user_website_create' %}" class="inline-flex items-center gap-1.5 mt-4 px-4 py-2 bg-[#ff6c2c] hover:bg-[#e0561b] text-white rounded-lg text-xs font-bold uppercase tracking-wider transition">
                                 <i class="ti ti-plus"></i> Create a New Domain
                             </a>

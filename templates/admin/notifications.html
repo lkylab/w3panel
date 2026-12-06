@@ -7,10 +7,7 @@
 {% block content %}
 <div class="max-w-3xl mx-auto space-y-6">
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-gray-900">System Notifications</h2>
-            <p class="text-xs text-gray-500">Security warnings, incident alerts, and administrative updates</p>
-        </div>
+        <h2 class="text-lg font-bold text-gray-900">System Notifications</h2>
         <form method="post" class="inline">
             {% csrf_token %}
             <input type="hidden" name="action" value="mark_all_read">

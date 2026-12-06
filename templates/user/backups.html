@@ -7,10 +7,7 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-slate-900">Account Backups</h2>
-            <p class="text-xs text-slate-500">Create snapshots of your public web files and database schemas</p>
-        </div>
+        <h2 class="text-lg font-bold text-slate-900">Account Backups</h2>
         <form method="post" class="inline">
             {% csrf_token %}
             <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">

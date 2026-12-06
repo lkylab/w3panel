@@ -7,10 +7,7 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-gray-900">Mail Queue</h2>
-            <p class="text-xs text-gray-500">Monitor outgoing Postfix delivery queue and deferred emails</p>
-        </div>
+        <h2 class="text-lg font-bold text-gray-900">Mail Queue</h2>
         <div class="flex items-center gap-2">
             <form method="post" action="{% url 'admin_email_queue_flush' %}" class="inline">
                 {% csrf_token %}
@@ -36,7 +33,6 @@
             <i class="ti ti-circle-check text-2xl"></i>
         </div>
         <h3 class="font-semibold text-gray-900 text-sm">Mail Queue is Empty</h3>
-        <p class="text-xs text-gray-400 mt-1">All outbound email messages have been processed and delivered.</p>
     </div>
     {% else %}
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">

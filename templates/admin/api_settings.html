@@ -7,10 +7,7 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-gray-900">API Access & Tokens</h2>
-            <p class="text-xs text-gray-500">Manage Bearer API access tokens for remote panel automation</p>
-        </div>
+        <h2 class="text-lg font-bold text-gray-900">API Access & Tokens</h2>
         <form method="post" class="inline">
             {% csrf_token %}
             <input type="hidden" name="action" value="generate_token">

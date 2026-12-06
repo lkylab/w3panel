@@ -8,12 +8,9 @@
 <div class="space-y-6">
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-            <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <i class="ti ti-terminal-2 text-blue-600"></i> Web Terminal & SSH Shell
-            </h2>
-            <p class="text-xs text-slate-500">Interactive web shell console and remote SSH credentials</p>
-        </div>
+        <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <i class="ti ti-terminal-2 text-blue-600"></i> Web Terminal & SSH Shell
+        </h2>
         <div class="flex items-center gap-2">
             {% if shell_enabled %}
             <span class="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-semibold">
@@ -28,20 +25,11 @@
     </div>
 
     {% if not shell_enabled %}
-    <!-- Shell Access Disabled Notice -->
-    <div class="rounded-2xl border border-amber-200 bg-amber-50/60 p-6 flex flex-col sm:flex-row items-start gap-4">
-        <div class="size-12 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-2xl shrink-0">
+    <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-5 flex items-center gap-4">
+        <div class="size-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-xl shrink-0">
             <i class="ti ti-lock"></i>
         </div>
-        <div class="space-y-1.5">
-            <h3 class="text-sm font-bold text-amber-900">SSH & Terminal Access Is Disabled</h3>
-            <p class="text-xs text-amber-800 leading-relaxed max-w-2xl">
-                Interactive shell execution is currently restricted for your tenant account. If you require command-line access for Composer, Git, NPM, or WP-CLI development, please contact your server administrator to enable Terminal permissions.
-            </p>
-            <div class="pt-2">
-                <span class="text-[11px] font-mono text-amber-700 bg-amber-100/70 px-2.5 py-1 rounded">Default POSIX Shell: /bin/false (Jailed)</span>
-            </div>
-        </div>
+        <h3 class="text-sm font-bold text-amber-900">SSH & Terminal Access Is Disabled</h3>
     </div>
     {% else %}
 

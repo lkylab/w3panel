@@ -54,10 +54,7 @@
                         <div class="size-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-base">
                             <i class="ti ti-settings"></i>
                         </div>
-                        <div>
-                            <h3 class="font-bold text-slate-900 text-sm">Site Configuration</h3>
-                            <p class="text-xs text-slate-400">Framework settings, daemon port, and runtime configuration</p>
-                        </div>
+                        <h3 class="font-bold text-slate-900 text-sm">Site Configuration</h3>
                     </div>
                     <span class="text-xs font-semibold uppercase tracking-wider px-2 py-1 rounded bg-slate-100 text-slate-600">
                         {{ site.framework|upper }}
@@ -84,12 +81,10 @@
                         <div>
                             <label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Internal Port</label>
                             <input type="number" name="port" value="{{ site.port|default:3000 }}" required class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-800 outline-none focus:border-blue-600">
-                            <span class="text-[11px] text-slate-400">{{ webserver_meta.label|default:"Web server" }} proxies incoming traffic to this port</span>
                         </div>
                         <div>
                             <label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1">Application Entrypoint</label>
                             <input type="text" name="app_entrypoint" value="{{ site.app_entrypoint|default:'app.js' }}" placeholder="app.js or server.js" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono text-slate-800 outline-none focus:border-blue-600">
-                            <span class="text-[11px] text-slate-400">Script executed by supervisor</span>
                         </div>
                     </div>
 
@@ -133,10 +128,7 @@
                         <div class="size-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-base">
                             <i class="ti ti-cpu"></i>
                         </div>
-                        <div>
-                            <h3 class="font-bold text-slate-900 text-sm">Daemon Supervisor (Systemd)</h3>
-                            <p class="text-xs text-slate-400">Lightweight native process management & auto-restart</p>
-                        </div>
+                        <h3 class="font-bold text-slate-900 text-sm">Daemon Supervisor</h3>
                     </div>
                     <div class="flex items-center gap-2">
                         {% if app_status.is_running %}
@@ -202,10 +194,7 @@
                         <div class="size-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-base">
                             <i class="ti ti-rocket"></i>
                         </div>
-                        <div>
-                            <h3 class="font-bold text-slate-900 text-sm">Atomic Deployments</h3>
-                            <p class="text-xs text-slate-400">Zero-downtime symlink swapping & instant rollback</p>
-                        </div>
+                        <h3 class="font-bold text-slate-900 text-sm">Atomic Deployments</h3>
                     </div>
                 </div>
 
@@ -284,18 +273,12 @@
                     <div class="size-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center text-base">
                         <i class="ti ti-shield-check"></i>
                     </div>
-                    <div>
                         <h3 class="font-bold text-slate-900 text-sm">Security & Headers</h3>
-                        <p class="text-xs text-slate-400">Defense-in-depth protection and real-IP mapping</p>
-                    </div>
                 </div>
 
                 <div class="space-y-2.5 text-xs">
                     <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                        <div>
-                            <span class="font-semibold text-slate-800">Reverse Proxy Client IP</span>
-                            <p class="text-[11px] text-slate-400">Restores genuine visitor IPs behind Cloudflare / Proxy</p>
-                        </div>
+                        <span class="font-semibold text-slate-800">Reverse Proxy Client IP</span>
                         <form method="post" action="{% url 'user_website_toggle_proxy' site.id %}">
                             {% csrf_token %}
                             {% if site.proxy_real_ip %}
@@ -308,15 +291,6 @@
                             </button>
                             {% endif %}
                         </form>
-                    </div>
-
-                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 space-y-1 text-[11px]">
-                        <div class="flex items-center gap-1 text-emerald-700 font-semibold">
-                            <i class="ti ti-check"></i> Defense-in-Depth Security Active
-                        </div>
-                        <div>• X-Frame-Options SAMEORIGIN</div>
-                        <div>• Sensitive files (.env, .git, composer.json) blocked with 404</div>
-                        <div>• Static assets cached for 30 days without disk access logging</div>
                     </div>
                 </div>
             </div>

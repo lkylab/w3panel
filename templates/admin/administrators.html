@@ -7,10 +7,7 @@
 {% block content %}
 <div class="space-y-6" x-data="{ showModal: false, username: '', email: '', password: '', showPassword: false, generatePassword() { const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+'; let pass = ''; for (let i = 0; i < 16; i++) pass += chars.charAt(Math.floor(Math.random() * chars.length)); this.password = pass; } }">
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-gray-900">System Administrators</h2>
-            <p class="text-xs text-gray-500">Root-level staff accounts with full server management access (port 2087)</p>
-        </div>
+        <h2 class="text-lg font-bold text-gray-900">System Administrators</h2>
         <button type="button" @click="showModal = true" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
             <i class="ti ti-shield-plus text-base"></i> Add Administrator
         </button>
@@ -35,10 +32,6 @@
                             <i class="ti ti-x text-lg"></i>
                         </button>
                     </div>
-
-                    <p class="text-xs text-slate-500">
-                        Create a staff account with full root server administration access on port 2087.
-                    </p>
 
                     <div>
                         <label class="block text-xs font-semibold uppercase tracking-wider text-slate-700">Admin Username *</label>

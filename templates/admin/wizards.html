@@ -21,7 +21,6 @@
                 <i class="ti ti-wand text-blue-600"></i>
                 Initial Server Setup Wizard
             </h2>
-            <p class="text-xs text-gray-500 mt-0.5">Automated provisioning for core server networking, web server, database, mail, and FTP stacks.</p>
         </div>
         {% if initial_completed %}
         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto">
@@ -99,10 +98,7 @@
                     <div class="size-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl">
                         <i class="ti ti-world"></i>
                     </div>
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Step 1: Host Identity & Nameservers</h3>
-                        <p class="text-xs text-gray-500">Configure your primary server hostname (FQDN), IP, and default nameserver glue</p>
-                    </div>
+                    <h3 class="text-base font-bold text-gray-900">Step 1: Host Identity & Nameservers</h3>
                 </div>
             </div>
 
@@ -111,14 +107,12 @@
                     <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Server Hostname (FQDN) *</label>
                     <input type="text" name="server_hostname" value="{{ hostname }}" required placeholder="server1.example.com"
                            class="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 font-mono outline-none focus:border-blue-600">
-                    <p class="mt-1 text-[11px] text-gray-400">Must be a fully qualified domain name pointing to this server.</p>
                 </div>
 
                 <div>
                     <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Primary Public / Shared IP *</label>
                     <input type="text" name="server_ip" value="{{ server_ip }}" required placeholder="192.0.2.1"
                            class="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 font-mono outline-none focus:border-blue-600">
-                    <p class="mt-1 text-[11px] text-gray-400">Auto-detected public address used for newly hosted websites and DNS A records.</p>
                 </div>
             </div>
 
@@ -140,7 +134,6 @@
                 <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Administrator Alert Email *</label>
                 <input type="email" name="admin_email" value="{{ admin_email }}" required placeholder="admin@example.com"
                        class="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-blue-600">
-                <p class="mt-1 text-[11px] text-gray-400">Used for system alerts, daemon crashes, and disk threshold notifications.</p>
             </div>
         </div>
 
@@ -151,10 +144,7 @@
                     <div class="size-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">
                         <i class="ti ti-world-upload"></i>
                     </div>
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Step 2: Web Server Selection & PHP Runtime</h3>
-                        <p class="text-xs text-gray-500">Select the HTTP daemon that will serve user websites and applications</p>
-                    </div>
+                    <h3 class="text-base font-bold text-gray-900">Step 2: Web Server Selection</h3>
                 </div>
             </div>
 
@@ -237,12 +227,7 @@
                     <div class="size-10 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center text-xl">
                         <i class="ti ti-brand-php"></i>
                     </div>
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Step 3: PHP Runtimes Selection</h3>
-                        <p class="text-xs text-gray-500">
-                            Choose which <span x-text="webserver === 'openlitespeed' ? 'LSPHP (LSAPI)' : 'PHP-FPM'">PHP</span> versions to install and set the default runtime
-                        </p>
-                    </div>
+                    <h3 class="text-base font-bold text-gray-900">Step 3: PHP Runtimes Selection</h3>
                 </div>
             </div>
 
@@ -292,10 +277,7 @@
                     <div class="size-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xl">
                         <i class="ti ti-database"></i>
                     </div>
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Step 4: Relational Database Engines</h3>
-                        <p class="text-xs text-gray-500">Configure MariaDB (MySQL-compatible) and PostgreSQL SQL servers</p>
-                    </div>
+                    <h3 class="text-base font-bold text-gray-900">Step 4: Relational Database Engines</h3>
                 </div>
             </div>
 
@@ -305,10 +287,7 @@
                     <div class="flex items-center justify-between">
                         <label class="flex items-center gap-3 cursor-pointer">
                             <input type="checkbox" name="enable_mariadb" value="1" x-model="mariadb" class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                            <div>
-                                <span class="font-bold text-gray-900 text-sm">MariaDB Database Server (Default MySQL)</span>
-                                <p class="text-xs text-gray-500">High-performance relational engine powering WordPress, Laravel, and standard web apps.</p>
-                            </div>
+                            <span class="font-bold text-gray-900 text-sm">MariaDB Database Server</span>
                         </label>
                         {% if stack_status.db_mariadb.installed %}
                         <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
@@ -322,16 +301,11 @@
                     </div>
 
                     <!-- MariaDB Low-RAM Tuning Toggle -->
-                    <div x-show="mariadb" class="pt-3 border-t border-gray-100 flex items-start gap-3 bg-emerald-50/40 p-3 rounded-lg border border-emerald-200/60">
-                        <input type="checkbox" name="tune_mariadb" value="1" x-model="tune_mariadb" id="tune_mariadb" class="size-4 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 border-gray-300">
-                        <div>
-                            <label for="tune_mariadb" class="text-xs font-bold text-emerald-900 cursor-pointer flex items-center gap-1">
-                                <i class="ti ti-bolt text-emerald-600"></i> Enable MariaDB Low-RAM Memory Tuning (Recommended)
-                            </label>
-                            <p class="text-[11px] text-emerald-700 mt-0.5">
-                                Applies skip-name-resolve, optimizes innodb_buffer_pool_size (128MB), and turns performance_schema=OFF. Prevents out-of-memory kills on VPS servers.
-                            </p>
-                        </div>
+                    <div x-show="mariadb" class="pt-3 border-t border-gray-100 flex items-center gap-3 bg-emerald-50/40 p-3 rounded-lg border border-emerald-200/60">
+                        <input type="checkbox" name="tune_mariadb" value="1" x-model="tune_mariadb" id="tune_mariadb" class="size-4 rounded text-emerald-600 focus:ring-emerald-500 border-gray-300">
+                        <label for="tune_mariadb" class="text-xs font-bold text-emerald-900 cursor-pointer flex items-center gap-1">
+                            <i class="ti ti-bolt text-emerald-600"></i> Enable MariaDB Low-RAM Tuning (Recommended)
+                        </label>
                     </div>
 
                     <input type="hidden" name="enable_phpmyadmin" value="1" :value="mariadb ? '1' : '0'">
@@ -342,10 +316,7 @@
                     <div class="flex items-center justify-between">
                         <label class="flex items-center gap-3 cursor-pointer">
                             <input type="checkbox" name="enable_postgresql" value="1" x-model="postgresql" class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                            <div>
-                                <span class="font-bold text-gray-900 text-sm">PostgreSQL Object-Relational Database</span>
-                                <p class="text-xs text-gray-500">Advanced enterprise SQL engine for complex datasets and modern frameworks.</p>
-                            </div>
+                            <span class="font-bold text-gray-900 text-sm">PostgreSQL Database Server</span>
                         </label>
                         {% if stack_status.db_postgresql.installed %}
                         <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
@@ -370,10 +341,7 @@
                     <div class="size-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center text-xl">
                         <i class="ti ti-mail"></i>
                     </div>
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Step 5: Mail Server Stack & Deliverability</h3>
-                        <p class="text-xs text-gray-500">Configure outbound SMTP mail transfer (Postfix) and incoming IMAP/POP3 (Dovecot)</p>
-                    </div>
+                    <h3 class="text-base font-bold text-gray-900">Step 5: Mail Server Stack</h3>
                 </div>
             </div>
 
@@ -381,10 +349,7 @@
                 <div class="flex items-center justify-between">
                     <label class="flex items-center gap-3 cursor-pointer">
                         <input type="checkbox" name="enable_mail" value="1" x-model="mail" class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                        <div>
-                            <span class="font-bold text-gray-900 text-sm">Postfix (SMTP) & Dovecot (IMAP/POP3) Stack</span>
-                            <p class="text-xs text-gray-500">Enables hosted tenant mailboxes, webmail clients, and virtual Maildir routing.</p>
-                        </div>
+                        <span class="font-bold text-gray-900 text-sm">Postfix (SMTP) & Dovecot (IMAP/POP3)</span>
                     </label>
                     {% if stack_status.mail_postfix.installed %}
                     <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
@@ -431,20 +396,14 @@
                     <div class="size-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-xl">
                         <i class="ti ti-folder"></i>
                     </div>
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Step 6: File Transfer Protocol (FTP) Stack</h3>
-                        <p class="text-xs text-gray-500">Provide secure virtual user FTP/FTPS connections for remote file management</p>
-                    </div>
+                    <h3 class="text-base font-bold text-gray-900">Step 6: FTP Stack</h3>
                 </div>
             </div>
 
             <div class="p-5 rounded-xl border border-gray-200 bg-white flex items-center justify-between">
                 <label class="flex items-center gap-3 cursor-pointer">
                     <input type="checkbox" name="enable_ftp" value="1" x-model="ftp" class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                    <div>
-                        <span class="font-bold text-gray-900 text-sm">Pure-FTPd Virtual User Server</span>
-                        <p class="text-xs text-gray-500">Isolated chroot jail per user account with passive port range 30000:31000.</p>
-                    </div>
+                    <span class="font-bold text-gray-900 text-sm">Pure-FTPd Virtual User Server</span>
                 </label>
                 {% if stack_status.ftp_pureftpd.installed %}
                 <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
@@ -465,10 +424,7 @@
                     <div class="size-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl">
                         <i class="ti ti-shield-check"></i>
                     </div>
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Step 7: Security Baseline & Confirmation</h3>
-                        <p class="text-xs text-gray-500">Review selected server parameters and apply initial server provisioning</p>
-                    </div>
+                    <h3 class="text-base font-bold text-gray-900">Step 7: Security Baseline & Confirmation</h3>
                 </div>
             </div>
 
@@ -477,10 +433,7 @@
                 <div class="flex items-center justify-between">
                     <label class="flex items-center gap-3 cursor-pointer">
                         <input type="checkbox" name="enable_ufw" value="1" x-model="ufw" class="size-4 rounded text-blue-600 focus:ring-blue-500 border-gray-300">
-                        <div>
-                            <span class="font-bold text-gray-900 text-sm">Automated UFW Firewall Baseline Protection</span>
-                            <p class="text-xs text-gray-500">Enforce default DENY on incoming traffic and auto-open selected hosting ports.</p>
-                        </div>
+                        <span class="font-bold text-gray-900 text-sm">UFW Firewall Baseline</span>
                     </label>
                     <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
                         <i class="ti ti-circle-check"></i> Active
@@ -488,21 +441,10 @@
                 </div>
 
                 <div class="p-3 bg-slate-50 rounded-lg text-xs text-slate-700 space-y-1 font-mono">
-                    <div class="font-bold font-sans text-slate-800 text-[11px]">Ports to be automatically permitted:</div>
                     <div class="text-[11px] text-slate-600">Core: 22 (SSH), 80/443 (HTTP/HTTPS), 2087 (Host Manager), 2083 (Client Portal)</div>
                     <div x-show="mail" class="text-[11px] text-purple-700">Mail: 25, 587, 465 (SMTP), 993, 995 (IMAP/POP3)</div>
-                    <div x-show="ftp" class="text-[11px] text-orange-700">FTP: 21, 30000:31000 (Passive Range)</div>
+                    <div x-show="ftp" class="text-[11px] text-orange-700">FTP: 21, 30000:31000</div>
                 </div>
-            </div>
-
-            <!-- Summary Box -->
-            <div class="p-4 rounded-xl border border-blue-200 bg-blue-50/40 text-xs text-slate-700 space-y-2">
-                <div class="font-bold text-blue-900 text-sm flex items-center gap-1.5">
-                    <i class="ti ti-info-circle"></i> Ready to Provision
-                </div>
-                <p>
-                    Clicking <strong>"Complete Server Setup"</strong> will save your networking defaults, configure the selected web, database, mail, and FTP stacks, optimize daemon performance, and finalize the server foundation.
-                </p>
             </div>
         </div>
 

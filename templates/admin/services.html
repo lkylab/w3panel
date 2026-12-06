@@ -7,10 +7,7 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-            <h2 class="text-lg font-bold text-slate-900">Service Manager</h2>
-            <p class="text-xs text-slate-500">Installed server daemons, live status, and service controls</p>
-        </div>
+        <h2 class="text-lg font-bold text-slate-900">Service Manager</h2>
         {% if db_tuning.tuned %}
         <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
             <i class="ti ti-bolt text-emerald-600"></i> MariaDB Low-RAM Tuning Active
@@ -27,7 +24,6 @@
                 </div>
                 <div class="min-w-0">
                     <h3 class="font-semibold text-gray-900 text-sm truncate">{{ s.display }}</h3>
-                    <p class="text-xs text-gray-400 truncate">{{ s.desc }}</p>
                     <div class="flex items-center gap-1.5 mt-1">
                         {% if s.status == 'running' %}
                         <span class="size-2 rounded-full bg-emerald-500 animate-pulse"></span>

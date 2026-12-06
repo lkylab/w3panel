@@ -17,40 +17,27 @@
                 <h3 class="font-bold text-xs uppercase tracking-wider text-slate-700 flex items-center gap-2">
                     <i class="ti ti-world text-blue-600 text-sm"></i> Domains
                 </h3>
-                <span class="text-[11px] text-slate-400 font-mono">{{ websites_count }} configured</span>
             </div>
             <div class="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <!-- Domains / Websites -->
                 <a href="/websites/" class="p-3 rounded-xl hover:bg-blue-50/60 dark:hover:bg-blue-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-world-www"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Domains</div>
-                        <div class="text-[11px] text-slate-400 truncate">Manage websites</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Domains</div>
                 </a>
 
-                <!-- Add Domain -->
                 <a href="/websites/create/" class="p-3 rounded-xl hover:bg-emerald-50/60 dark:hover:bg-emerald-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-plus"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Create Website</div>
-                        <div class="text-[11px] text-slate-400 truncate">Add new domain</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Create Website</div>
                 </a>
 
-                <!-- Zone Editor -->
                 <a href="/dns/" class="p-3 rounded-xl hover:bg-indigo-50/60 dark:hover:bg-indigo-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-dns"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Zone Editor</div>
-                        <div class="text-[11px] text-slate-400 truncate">DNS records (A/CNAME)</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Zone Editor</div>
                 </a>
             </div>
         </div>
@@ -61,63 +48,44 @@
                 <h3 class="font-bold text-xs uppercase tracking-wider text-slate-700 flex items-center gap-2">
                     <i class="ti ti-database text-emerald-600 text-sm"></i> Databases
                 </h3>
-                <span class="text-[11px] text-slate-400 font-mono">{{ databases_count }} active</span>
             </div>
             <div class="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <!-- MariaDB / MySQL Databases -->
                 <a href="/databases/" class="p-3 rounded-xl hover:bg-emerald-50/60 dark:hover:bg-emerald-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-database"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">MySQL Databases</div>
-                        <div class="text-[11px] text-slate-400 truncate">MariaDB SQL engine</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">MySQL Databases</div>
                 </a>
 
-                <!-- PostgreSQL Databases -->
                 <a href="/databases/" class="p-3 rounded-xl hover:bg-blue-50/60 dark:hover:bg-blue-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-database-import"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">PostgreSQL</div>
-                        <div class="text-[11px] text-slate-400 truncate">PostgreSQL databases</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">PostgreSQL</div>
                 </a>
 
-                <!-- Database Users -->
                 <a href="/databases/" class="p-3 rounded-xl hover:bg-purple-50/60 dark:hover:bg-purple-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-users"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Database Users</div>
-                        <div class="text-[11px] text-slate-400 truncate">Privileges & passwords</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Database Users</div>
                 </a>
 
                 {% if db_tools.phpmyadmin_available %}
                 <a href="{{ db_tools.phpmyadmin_url }}" target="_blank" class="p-3 rounded-xl hover:bg-emerald-50/60 dark:hover:bg-emerald-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-table"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">phpMyAdmin</div>
-                        <div class="text-[11px] text-slate-400 truncate">MariaDB / MySQL UI</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">phpMyAdmin</div>
                 </a>
                 {% endif %}
 
                 {% if db_tools.pgadmin4_available %}
                 <a href="{{ db_tools.pgadmin4_url }}" target="_blank" class="p-3 rounded-xl hover:bg-blue-50/60 dark:hover:bg-blue-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-brand-databricks"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">pgAdmin 4</div>
-                        <div class="text-[11px] text-slate-400 truncate">PostgreSQL UI</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">pgAdmin 4</div>
                 </a>
                 {% endif %}
             </div>
@@ -129,40 +97,27 @@
                 <h3 class="font-bold text-xs uppercase tracking-wider text-slate-700 flex items-center gap-2">
                     <i class="ti ti-mail text-indigo-600 text-sm"></i> Email
                 </h3>
-                <span class="text-[11px] text-slate-400 font-mono">{{ mailboxes_count }} active</span>
             </div>
             <div class="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <!-- Email Accounts -->
                 <a href="/emails/" class="p-3 rounded-xl hover:bg-indigo-50/60 dark:hover:bg-indigo-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-mail"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Email Accounts</div>
-                        <div class="text-[11px] text-slate-400 truncate">Manage mailboxes</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Email Accounts</div>
                 </a>
 
-                <!-- Email Forwarders -->
                 <a href="/emails/" class="p-3 rounded-xl hover:bg-blue-50/60 dark:hover:bg-blue-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-arrow-forward-up"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Forwarders</div>
-                        <div class="text-[11px] text-slate-400 truncate">Email routing & aliases</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Forwarders</div>
                 </a>
 
-                <!-- Webmail Launcher -->
                 <a href="/webmail/" target="_blank" rel="noopener noreferrer" class="p-3 rounded-xl hover:bg-purple-50/60 dark:hover:bg-purple-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-brand-chrome"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Webmail</div>
-                        <div class="text-[11px] text-slate-400 truncate">SnappyMail client</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Webmail</div>
                 </a>
             </div>
         </div>
@@ -175,26 +130,25 @@
                 </h3>
             </div>
             <div class="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <!-- File Manager -->
                 <a href="/filemanager/" target="_blank" rel="noopener noreferrer" class="p-3 rounded-xl hover:bg-amber-50/60 dark:hover:bg-amber-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-amber-50 text-amber-600 group-hover:bg-amber-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-amber-50 text-amber-600 group-hover:bg-amber-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-folder"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">W3File Manager</div>
-                        <div class="text-[11px] text-slate-400 truncate">Upload & code editor</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">File Manager</div>
                 </a>
 
-                <!-- Document Root -->
-                <a href="/filemanager/" target="_blank" rel="noopener noreferrer" class="p-3 rounded-xl hover:bg-slate-100/70 dark:hover:bg-slate-800/60 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-slate-100 text-slate-600 group-hover:bg-slate-800 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
-                        <i class="ti ti-folder-check"></i>
+                <a href="/backups/" class="p-3 rounded-xl hover:bg-slate-100/70 dark:hover:bg-slate-800/60 transition flex items-center gap-3 group">
+                    <div class="size-9 rounded-lg bg-slate-100 text-slate-600 group-hover:bg-slate-800 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                        <i class="ti ti-archive"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">public_html</div>
-                        <div class="text-[11px] text-slate-400 truncate">Primary web root</div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Backups</div>
+                </a>
+
+                <a href="/ftp/" class="p-3 rounded-xl hover:bg-blue-50/60 dark:hover:bg-blue-500/10 transition flex items-center gap-3 group">
+                    <div class="size-9 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                        <i class="ti ti-upload"></i>
                     </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">FTP Accounts</div>
                 </a>
             </div>
         </div>
@@ -207,48 +161,32 @@
                 </h3>
             </div>
             <div class="p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <!-- SSL Certificates -->
                 <a href="/ssl/" class="p-3 rounded-xl hover:bg-purple-50/60 dark:hover:bg-purple-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-lock"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">SSL / TLS</div>
-                        <div class="text-[11px] text-slate-400 truncate">Let's Encrypt</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">SSL / TLS</div>
                 </a>
 
-                <!-- MultiPHP INI -->
                 <a href="/php/" class="p-3 rounded-xl hover:bg-indigo-50/60 dark:hover:bg-indigo-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-brand-php"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">MultiPHP INI</div>
-                        <div class="text-[11px] text-slate-400 truncate">PHP settings & ver</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">MultiPHP INI</div>
                 </a>
 
-                <!-- Cron Jobs -->
                 <a href="/cron/" class="p-3 rounded-xl hover:bg-orange-50/60 dark:hover:bg-orange-500/10 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-orange-50 text-[#ff6c2c] group-hover:bg-[#ff6c2c] group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-orange-50 text-[#ff6c2c] group-hover:bg-[#ff6c2c] group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-clock"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Cron Jobs</div>
-                        <div class="text-[11px] text-slate-400 truncate">Scheduled tasks</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Cron Jobs</div>
                 </a>
 
-                <!-- Terminal -->
                 <a href="/terminal/" class="p-3 rounded-xl hover:bg-slate-100/70 dark:hover:bg-slate-800/60 transition flex items-center gap-3 group">
-                    <div class="size-10 rounded-lg bg-slate-100 text-slate-700 group-hover:bg-slate-800 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
+                    <div class="size-9 rounded-lg bg-slate-100 text-slate-700 group-hover:bg-slate-800 group-hover:text-white flex items-center justify-center text-lg transition shrink-0">
                         <i class="ti ti-terminal-2"></i>
                     </div>
-                    <div class="min-w-0">
-                        <div class="text-xs font-bold text-slate-800 truncate">Terminal</div>
-                        <div class="text-[11px] text-slate-400 truncate">Command line shell</div>
-                    </div>
+                    <div class="text-xs font-bold text-slate-800 truncate">Terminal</div>
                 </a>
             </div>
         </div>

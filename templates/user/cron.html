@@ -8,18 +8,14 @@
 <div class="space-y-6">
     <!-- Header -->
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-slate-900">Cron Jobs</h2>
-            <p class="text-xs text-slate-500">Automate recurring commands, background scripts, and scheduled maintenance tasks</p>
-        </div>
+        <h2 class="text-lg font-bold text-slate-900">Cron Jobs</h2>
     </div>
 
     <!-- Add New Cron Job Card -->
     <div class="bg-white rounded-xl border border-slate-200/80 p-6 shadow-sm">
-        <h3 class="font-bold text-slate-900 mb-2 text-sm flex items-center gap-2">
+        <h3 class="font-bold text-slate-900 mb-5 text-sm flex items-center gap-2">
             <i class="ti ti-clock-plus text-[#ff6c2c]"></i> Add New Cron Job
         </h3>
-        <p class="text-xs text-slate-500 mb-5">Select a common schedule preset or configure custom cron intervals.</p>
 
         <form method="post" action="{% url 'user_cron' %}" class="space-y-5" id="cronForm">
             {% csrf_token %}
@@ -145,7 +141,6 @@
                                 <i class="ti ti-clock"></i>
                             </div>
                             <p class="font-medium text-slate-600">No scheduled cron jobs</p>
-                            <p class="text-xs text-slate-400 mt-0.5">Use the form above to schedule recurring tasks or command executions.</p>
                         </td>
                     </tr>
                     {% endfor %}

@@ -20,10 +20,6 @@
                     <i class="ti ti-users"></i>
                 </div>
             </div>
-            <div class="mt-3 text-xs text-blue-600 font-semibold flex items-center gap-1">
-                <span>Manage in List Accounts</span>
-                <i class="ti ti-arrow-right text-[11px]"></i>
-            </div>
         </a>
 
         <!-- Hosting Packages -->
@@ -37,10 +33,6 @@
                     <i class="ti ti-package"></i>
                 </div>
             </div>
-            <div class="mt-3 text-xs text-emerald-600 font-semibold flex items-center gap-1">
-                <span>Manage Packages & Quotas</span>
-                <i class="ti ti-arrow-right text-[11px]"></i>
-            </div>
         </a>
 
         <!-- Databases -->
@@ -53,10 +45,6 @@
                 <div class="size-12 rounded-xl bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center text-xl transition shadow-xs">
                     <i class="ti ti-database"></i>
                 </div>
-            </div>
-            <div class="mt-3 text-xs text-indigo-600 font-semibold flex items-center gap-1">
-                <span>MariaDB & PostgreSQL</span>
-                <i class="ti ti-arrow-right text-[11px]"></i>
             </div>
         </a>
 
@@ -73,10 +61,6 @@
                     <i class="ti ti-server-cog"></i>
                 </div>
             </div>
-            <div class="mt-3 text-xs text-amber-600 font-semibold flex items-center gap-1">
-                <span>Open Service Manager</span>
-                <i class="ti ti-arrow-right text-[11px]"></i>
-            </div>
         </a>
     </div>
 
@@ -92,7 +76,6 @@
                     <i class="ti ti-users"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">List Accounts</span>
-                <span class="text-[11px] text-slate-400">View accounts & W3Client</span>
             </a>
 
             <!-- Create a New Account -->
@@ -101,7 +84,6 @@
                     <i class="ti ti-user-plus"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">Create Account</span>
-                <span class="text-[11px] text-slate-400">Provision new tenant</span>
             </a>
 
             <!-- Service Manager -->
@@ -110,7 +92,6 @@
                     <i class="ti ti-server-cog"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">Service Manager</span>
-                <span class="text-[11px] text-slate-400">{{ system.webserver_meta.label|default:"Nginx" }}, MariaDB, Postgres</span>
             </a>
 
             <!-- Hosting Packages -->
@@ -119,7 +100,6 @@
                     <i class="ti ti-package"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">Hosting Packages</span>
-                <span class="text-[11px] text-slate-400">Manage quotas & limits</span>
             </a>
 
             <!-- Terminal -->
@@ -128,7 +108,6 @@
                     <i class="ti ti-terminal-2"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">Terminal Console</span>
-                <span class="text-[11px] text-slate-400">Root diagnostic shell</span>
             </a>
 
             {% if db_tools.phpmyadmin_available %}
@@ -137,7 +116,6 @@
                     <i class="ti ti-table"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">phpMyAdmin</span>
-                <span class="text-[11px] text-slate-400">MariaDB / MySQL UI</span>
             </a>
             {% endif %}
 
@@ -147,7 +125,6 @@
                     <i class="ti ti-brand-databricks"></i>
                 </div>
                 <span class="text-xs font-bold text-slate-800">pgAdmin 4</span>
-                <span class="text-[11px] text-slate-400">PostgreSQL Web UI</span>
             </a>
             {% endif %}
         </div>

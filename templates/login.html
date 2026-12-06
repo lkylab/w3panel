@@ -127,23 +127,18 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                     <span class="bg-[#ff6c2c] text-white font-black text-sm px-2.5 py-1 rounded-md tracking-wider shadow-sm uppercase">W3Host</span>
                     <span class="font-bold tracking-tight text-2xl text-white">Manager</span>
                 </div>
-                <p class="text-xs font-medium text-slate-300">Server Infrastructure &amp; Administrator Console</p>
             </div>
 
             <div class="relative space-y-5">
-                <p class="text-xl font-black leading-snug tracking-tight text-white">
-                    Own your server.<br>
-                    <span class="text-[#a5b4fc]">Run the entire stack.</span>
-                </p>
                 <ul class="space-y-2.5 text-sm login-brand-feature">
-                    <li class="flex items-center gap-3"><i class="ti ti-server-cog text-base shrink-0 w-5"></i> Nginx, MariaDB &amp; PostgreSQL control</li>
-                    <li class="flex items-center gap-3"><i class="ti ti-file-text text-base shrink-0 w-5"></i> VirtualHosts, DNS editor &amp; SSL</li>
-                    <li class="flex items-center gap-3"><i class="ti ti-building-community text-base shrink-0 w-5"></i> Reseller &amp; account provisioning</li>
-                    <li class="flex items-center gap-3"><i class="ti ti-shield-lock text-base shrink-0 w-5"></i> Firewall, 2FA &amp; audit trail</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-server-cog text-base shrink-0 w-5"></i> Nginx, MariaDB &amp; PostgreSQL</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-file-text text-base shrink-0 w-5"></i> VirtualHosts, DNS &amp; SSL</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-building-community text-base shrink-0 w-5"></i> Accounts &amp; Packages</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-shield-lock text-base shrink-0 w-5"></i> Firewall, 2FA &amp; Logs</li>
                 </ul>
             </div>
 
-            <p class="relative text-[11px] text-slate-400">W3Panel v2.0 — Dedicated Hosting</p>
+            <p class="relative text-[11px] text-slate-400">W3Host Manager</p>
         </div>
 
         {# -------- RIGHT: Login form (left-aligned) -------- #}
@@ -158,12 +153,10 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                         <span class="bg-[#ff6c2c] text-white font-black text-sm px-2.5 py-1 rounded-md tracking-wider uppercase">W3Host</span>
                         <span class="font-bold tracking-tight text-2xl login-title">Manager</span>
                     </div>
-                    <p class="text-xs login-subtitle">Server Infrastructure &amp; Administrator Console</p>
                 </div>
 
                 <div class="login-card border py-8 px-7 shadow-2xl rounded-2xl">
-                    <h2 class="text-xl font-bold tracking-tight login-title">Sign in to console</h2>
-                    <p class="text-xs login-subtitle mt-1">Enter your administrator credentials below.</p>
+                    <h2 class="text-xl font-bold tracking-tight login-title">Sign in</h2>
 
                     {% if error %}
                     <div class="mt-5 rounded-xl login-error p-3.5 flex items-start gap-3">
@@ -215,10 +208,7 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                     </form>
 
                     <div class="mt-6 border-t footer-border pt-4 text-center">
-                        <p class="text-xs login-link-text">
-                            Need client website access?
-                            <a href="javascript:void(0)" onclick="window.location.href = window.location.protocol + '//' + window.location.hostname + (window.location.port == '12087' ? ':12083' : ':2083') + '/login/';" class="text-[#ff6c2c] hover:underline font-bold">Log in to W3Client Portal</a>
-                        </p>
+                        <a href="javascript:void(0)" onclick="window.location.href = window.location.protocol + '//' + window.location.hostname + (window.location.port == '12087' ? ':12083' : ':2083') + '/login/';" class="text-xs text-[#ff6c2c] hover:underline font-bold">W3Client Portal</a>
                     </div>
                 </div>
             </div>
@@ -245,23 +235,18 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                     <span class="bg-[#ff6c2c] text-white font-black text-sm px-2.5 py-1 rounded-md tracking-wider shadow-sm uppercase">W3Client</span>
                     <span class="font-bold tracking-tight text-2xl text-white">Portal</span>
                 </div>
-                <p class="text-xs font-medium text-slate-300">Web Hosting &amp; Websites Control Panel • Port 2083</p>
             </div>
 
             <div class="relative space-y-5">
-                <p class="text-xl font-black leading-snug tracking-tight text-white">
-                    Your websites.<br>
-                    <span class="text-[#a5b4fc]">Under your control.</span>
-                </p>
                 <ul class="space-y-2.5 text-sm login-brand-feature">
-                    <li class="flex items-center gap-3"><i class="ti ti-world text-base shrink-0 w-5"></i> Websites, domains &amp; SSL certificates</li>
-                    <li class="flex items-center gap-3"><i class="ti ti-database text-base shrink-0 w-5"></i> MariaDB &amp; PostgreSQL databases</li>
-                    <li class="flex items-center gap-3"><i class="ti ti-folder text-base shrink-0 w-5"></i> Full file manager with editor</li>
-                    <li class="flex items-center gap-3"><i class="ti ti-mail text-base shrink-0 w-5"></i> Emails, FTP, cron &amp; backups</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-world text-base shrink-0 w-5"></i> Domains &amp; SSL</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-database text-base shrink-0 w-5"></i> MariaDB &amp; PostgreSQL</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-folder text-base shrink-0 w-5"></i> File Manager</li>
+                    <li class="flex items-center gap-3"><i class="ti ti-mail text-base shrink-0 w-5"></i> Email, FTP &amp; Backups</li>
                 </ul>
             </div>
 
-            <p class="relative text-[11px] text-slate-400">W3Panel v2.0 — Managed Hosting (Port 2083)</p>
+            <p class="relative text-[11px] text-slate-400">W3Client Portal • Port 2083</p>
         </div>
 
         {# -------- RIGHT: Login form (left-aligned) -------- #}
@@ -276,12 +261,10 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                         <span class="bg-[#ff6c2c] text-white font-black text-sm px-2.5 py-1 rounded-md tracking-wider uppercase">W3Client</span>
                         <span class="font-bold tracking-tight text-2xl login-title">Portal</span>
                     </div>
-                    <p class="text-xs login-subtitle">Web Hosting &amp; Websites Control Panel (Port 2083)</p>
                 </div>
 
                 <div class="login-card border py-8 px-7 shadow-2xl rounded-2xl">
-                    <h2 class="text-xl font-bold tracking-tight login-title">Sign in to panel</h2>
-                    <p class="text-xs login-subtitle mt-1">Enter your account credentials below.</p>
+                    <h2 class="text-xl font-bold tracking-tight login-title">Sign in</h2>
 
                     {% if error %}
                     <div class="mt-5 rounded-xl login-error p-3.5 flex items-start gap-3">
@@ -333,10 +316,7 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                     </form>
 
                     <div class="mt-6 border-t footer-border pt-4 text-center">
-                        <p class="text-xs login-link-text">
-                            Server Administrator?
-                            <a href="javascript:void(0)" onclick="window.location.href = window.location.protocol + '//' + window.location.hostname + (window.location.port == '12083' ? ':12087' : ':2087') + '/login/';" class="text-[#ff6c2c] hover:underline font-bold">Access W3Host Manager</a>
-                        </p>
+                        <a href="javascript:void(0)" onclick="window.location.href = window.location.protocol + '//' + window.location.hostname + (window.location.port == '12083' ? ':12087' : ':2087') + '/login/';" class="text-xs text-[#ff6c2c] hover:underline font-bold">W3Host Manager</a>
                     </div>
                 </div>
             </div>

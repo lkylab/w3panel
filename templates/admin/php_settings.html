@@ -24,10 +24,12 @@
                 <i class="ti ti-versions text-blue-600"></i>
                 MultiPHP Manager & INI Editor
             </h2>
-            <p class="text-xs text-slate-500 mt-0.5">Manage system default PHP, provision PHP runtimes, switch per-domain PHP versions, and tune php.ini directives</p>
         </div>
 
         <div class="flex items-center gap-2">
+            <a href="{% url 'admin_w3packager' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg border border-slate-300 transition shadow-xs">
+                <i class="ti ti-package text-sm"></i> W3Packager
+            </a>
             <form method="post" action="{% url 'admin_php_settings' %}" class="inline">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="reload_fpm">
@@ -44,24 +46,6 @@
                 </button>
             </form>
         </div>
-    </div>
-
-    <!-- W3Packager Callout Banner -->
-    <div class="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-blue-800/50">
-        <div class="flex items-center gap-3.5">
-            <div class="size-10 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-300 text-xl shrink-0">
-                <i class="ti ti-package"></i>
-            </div>
-            <div>
-                <div class="flex items-center gap-2">
-                    <h4 class="text-xs font-bold text-white uppercase tracking-wider">W3Packager — Software &amp; Stack Provisioner</h4>
-                </div>
-                <p class="text-xs text-blue-200/80 mt-0.5">Need to install additional PHP runtimes (8.1, 8.2, 8.4) or extensions (Redis, Imagick, Memcached)?</p>
-            </div>
-        </div>
-        <a href="{% url 'admin_w3packager' %}" class="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition shrink-0 shadow-sm">
-            <i class="ti ti-tool text-sm"></i> Launch W3Packager
-        </a>
     </div>
 
     <!-- Navigation Tabs -->
@@ -107,14 +91,11 @@
                 <div class="size-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl shrink-0">
                     <i class="ti ti-server-cog"></i>
                 </div>
-                <div>
-                    <div class="flex items-center gap-2">
-                        <h3 class="font-bold text-sm text-slate-800">System Default PHP Version</h3>
-                        <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold font-mono bg-blue-50 text-blue-700 border border-blue-200">
-                            PHP {{ default_php }}
-                        </span>
-                    </div>
-                    <p class="text-xs text-slate-500 mt-0.5">Global baseline PHP version inherited by newly created virtualhosts and accounts</p>
+                <div class="flex items-center gap-2">
+                    <h3 class="font-bold text-sm text-slate-800">System Default PHP Version</h3>
+                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold font-mono bg-blue-50 text-blue-700 border border-blue-200">
+                        PHP {{ default_php }}
+                    </span>
                 </div>
             </div>
 
@@ -312,13 +293,10 @@
         <div class="bg-white rounded-xl border border-slate-200/80 p-6 shadow-xs space-y-6">
             <!-- Header with Title, Mode Switcher (Basic vs Editor), and PHP Version selector -->
             <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-5 border-b border-slate-200 gap-4">
-                <div>
-                    <h3 class="font-bold text-sm text-slate-900 flex items-center gap-2">
-                        <i class="ti ti-adjustments-alt text-blue-600"></i>
-                        MultiPHP INI Editor
-                    </h3>
-                    <p class="text-xs text-slate-500 mt-0.5">Configure runtime limits via basic directives or directly view and edit full system php.ini</p>
-                </div>
+                <h3 class="font-bold text-sm text-slate-900 flex items-center gap-2">
+                    <i class="ti ti-adjustments-alt text-blue-600"></i>
+                    MultiPHP INI Editor
+                </h3>
 
                 <div class="flex flex-wrap items-center gap-3">
                     <!-- Mode Switcher: Basic vs Editor -->
@@ -396,7 +374,6 @@
                             </label>
                             <input type="text" name="memory_limit" x-model="iniMem" required placeholder="256M"
                                    class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:border-blue-600">
-                            <p class="text-[11px] text-slate-400">Maximum script memory allocation (e.g. 256M, 512M)</p>
                         </div>
 
                         <!-- upload_max_filesize -->
@@ -406,7 +383,6 @@
                             </label>
                             <input type="text" name="upload_max_filesize" x-model="iniUpload" required placeholder="64M"
                                    class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:border-blue-600">
-                            <p class="text-[11px] text-slate-400">Maximum single uploaded file size limit</p>
                         </div>
 
                         <!-- post_max_size -->
@@ -416,7 +392,6 @@
                             </label>
                             <input type="text" name="post_max_size" x-model="iniPost" required placeholder="64M"
                                    class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:border-blue-600">
-                            <p class="text-[11px] text-slate-400">Max size of POST request body (must be >= upload_max_filesize)</p>
                         </div>
 
                         <!-- max_execution_time -->
@@ -426,7 +401,6 @@
                             </label>
                             <input type="number" name="max_execution_time" x-model="iniExec" required placeholder="120"
                                    class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:border-blue-600">
-                            <p class="text-[11px] text-slate-400">Maximum execution timeout before termination</p>
                         </div>
 
                         <!-- max_input_time -->
@@ -436,7 +410,6 @@
                             </label>
                             <input type="number" name="max_input_time" x-model="iniInput" required placeholder="60"
                                    class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:border-blue-600">
-                            <p class="text-[11px] text-slate-400">Maximum time to parse input data (POST, GET)</p>
                         </div>
 
                         <!-- display_errors -->
@@ -445,15 +418,14 @@
                                 display_errors
                             </label>
                             <select name="display_errors" x-model="iniErrors" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 bg-white outline-none focus:border-blue-600">
-                                <option value="Off">Off (Production Secure - Recommended)</option>
-                                <option value="On">On (Development & Debugging Only)</option>
+                                <option value="Off">Off (Recommended)</option>
+                                <option value="On">On</option>
                             </select>
-                            <p class="text-[11px] text-slate-400">Controls whether PHP errors are printed to stdout</p>
                         </div>
                     </div>
 
                     <div class="pt-4 border-t border-slate-100 flex items-center justify-between">
-                        <span class="text-xs text-slate-400">Configuration is saved to <code class="font-mono text-slate-600">/etc/php/{{ selected_php }}/fpm/conf.d/20-w3panel-directives.ini</code></span>
+                        <code class="font-mono text-[11px] text-slate-400">/etc/php/{{ selected_php }}/fpm/conf.d/20-w3panel-directives.ini</code>
                         <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition shadow-xs flex items-center gap-2">
                             <i class="ti ti-device-floppy text-sm"></i>
                             Save PHP {{ selected_php }} Directives & Reload
@@ -538,11 +510,6 @@
                     <!-- Bottom Bar: Backup, Restore, Save -->
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
                         <div class="flex items-center gap-3">
-                            <span class="text-xs text-slate-500 flex items-center gap-1.5">
-                                <i class="ti ti-shield-check text-blue-600"></i>
-                                An automatic backup (<code class="font-mono text-slate-700">php.ini.bak</code>) is saved on every update.
-                            </span>
-
                             {% if has_bak %}
                             <button type="submit" form="restoreIniForm" onclick="return confirm('Restore php.ini from the last backup (.bak) file?')"
                                     class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold transition">
@@ -586,10 +553,7 @@
                     <div class="size-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">
                         <i class="ti ti-shield-check"></i>
                     </div>
-                    <div>
-                        <h3 class="text-sm font-bold text-slate-900">Enterprise High-Concurrency Performance Profile</h3>
-                        <p class="text-xs text-slate-500">Kernel socket backlogs, 1M file limits, OPcache JIT tracing, and tenant pool isolation</p>
-                    </div>
+                    <h3 class="text-sm font-bold text-slate-900">Enterprise High-Concurrency Performance Profile</h3>
                 </div>
 
                 {% if tuning_status.fully_tuned %}
@@ -657,30 +621,7 @@
                 </div>
             </div>
 
-            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2">
-                <div class="font-bold text-slate-800">What This Performance Profile Enforces:</div>
-                <ul class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
-                    <li class="flex items-center gap-2">
-                        <i class="ti ti-check text-emerald-600"></i>
-                        <span>High socket backlog (65,535) preventing dropped connections during traffic spikes</span>
-                    </li>
-                    <li class="flex items-center gap-2">
-                        <i class="ti ti-check text-emerald-600"></i>
-                        <span>TCP socket reuse (`tcp_tw_reuse`) to minimize TIME_WAIT socket exhaustion</span>
-                    </li>
-                    <li class="flex items-center gap-2">
-                        <i class="ti ti-check text-emerald-600"></i>
-                        <span>PHP JIT Tracing (Just-In-Time) compiler active for native code acceleration</span>
-                    </li>
-                    <li class="flex items-center gap-2">
-                        <i class="ti ti-check text-emerald-600"></i>
-                        <span>Isolated tenant Unix sockets with strict `open_basedir` security jailing</span>
-                    </li>
-                </ul>
-            </div>
-
-            <div class="flex items-center justify-between pt-2">
-                <span class="text-xs text-slate-400">Applies kernel parameters, security limits, and OPcache configurations to the underlying OS</span>
+            <div class="flex items-center justify-end pt-2">
                 <form method="post" action="{% url 'admin_php_settings' %}">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="apply_tuning">

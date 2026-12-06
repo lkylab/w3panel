@@ -7,10 +7,7 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex items-center justify-between">
-        <div>
-            <h2 class="text-lg font-bold text-gray-900">License Management</h2>
-            <p class="text-xs text-gray-500">Activate core tier licenses or manage server subscription</p>
-        </div>
+        <h2 class="text-lg font-bold text-gray-900">License Management</h2>
     </div>
 
     <!-- Active License Summary -->
@@ -22,7 +19,6 @@
                 </div>
                 <div>
                     <h3 class="font-bold text-gray-900 text-base">Current Tier: <span class="capitalize text-blue-600">{{ tier|default:'Free' }}</span></h3>
-                    <p class="text-xs text-gray-500">{% if license %}Valid & Active{% else %}Open-core free community edition{% endif %}</p>
                 </div>
             </div>
             <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold {% if tier == 'free' %}bg-slate-100 text-slate-700{% else %}bg-emerald-100 text-emerald-700{% endif %} capitalize">

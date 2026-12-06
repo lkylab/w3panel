@@ -27,7 +27,6 @@
                 <i class="ti ti-clock-play text-blue-600"></i>
                 Server Scheduled Tasks & Crontabs
             </h2>
-            <p class="text-xs text-slate-500 mt-0.5">Audit, schedule, and police automated background jobs across system daemons, root, and tenant user accounts</p>
         </div>
 
         <div class="flex items-center gap-2">
@@ -253,10 +252,7 @@
     <div x-show="tab === 'system'" class="space-y-5">
         <div class="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-xs">
             <div class="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
-                <div>
-                    <h3 class="font-bold text-xs uppercase tracking-wider text-slate-700">Parsed System Daemon Crontabs ({{ system_crontabs|length }})</h3>
-                    <p class="text-[11px] text-slate-400 mt-0.5">Automated schedules defined in /etc/crontab and /etc/cron.d/*</p>
-                </div>
+                <h3 class="font-bold text-xs uppercase tracking-wider text-slate-700">Parsed System Daemon Crontabs ({{ system_crontabs|length }})</h3>
             </div>
 
             <div class="overflow-x-auto">
@@ -393,10 +389,7 @@
                     <div class="size-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg">
                         <i class="ti ti-plus"></i>
                     </div>
-                    <div>
-                        <h3 class="font-bold text-slate-900 text-sm">Add Server Scheduled Task</h3>
-                        <p class="text-xs text-slate-500">Schedule a background command for root or any tenant user</p>
-                    </div>
+                    <h3 class="font-bold text-slate-900 text-sm">Add Server Scheduled Task</h3>
                 </div>
                 <button @click="addModal = false" class="text-slate-400 hover:text-slate-600 p-1"><i class="ti ti-x"></i></button>
             </div>
