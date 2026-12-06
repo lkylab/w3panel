@@ -121,7 +121,7 @@ if [[ "$PKG_MGR" == "apt-get" ]]; then
         python3 python3-venv python3-pip \
         git curl wget openssl \
         build-essential libssl-dev libffi-dev \
-        unzip jq \
+        unzip jq restic \
         ca-certificates lsb-release
     info "Configuring Ondřej Surý (packages.sury.org/php) Multi-PHP repository..."
     curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb

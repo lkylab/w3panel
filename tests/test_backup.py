@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import sys
 import tarfile
 import tempfile
 from datetime import timedelta
@@ -30,11 +31,15 @@ from services.backup import (
     delete_backup,
     inspect_backup_archive,
     is_safe_local_backup_dir,
+    materialize_backup_file,
     restore_backup,
     run_due_backup_schedules,
     sync_backup_cron,
+    test_s3_destination,
     test_sftp_destination,
+    validate_s3_destination,
 )
+from services.backup.manager import _restic_repo_config, _restic_repo_location, _s3_client
 
 
 class BackupEngineTests(TestCase):
@@ -119,6 +124,36 @@ class BackupEngineTests(TestCase):
         if stdout is not None:
             stdout.write(b'-- SQL DUMP OK\nCREATE TABLE t1 (id INT);\n')
         return MagicMock(returncode=0, stdout=b'', stderr=b'')
+
+    def _fake_restic_run(self, args, destination, user, timeout=900):
+        command = args[0]
+        if command == 'cat':
+            return 1, '', 'repository not found'
+        if command == 'init':
+            return 0, 'initialized', ''
+        if command == 'backup':
+            summary = json.dumps({
+                'message_type': 'summary',
+                'snapshot_id': 'abcdef1234567890',
+                'data_added': 1234,
+            })
+            return 0, summary, ''
+        if command == 'restore':
+            stage = Path(args[-1]) / 'tmp' / 'stage'
+            (stage / 'files' / 'alice.example.com').mkdir(parents=True, exist_ok=True)
+            manifest = {
+                'format': 'w3panel-backup-v1',
+                'owner': 'alice',
+                'scope': 'website',
+                'websites': [{'domain': 'alice.example.com'}],
+                'includes': {'files': True},
+            }
+            (stage / 'w3panel_backup.json').write_text(json.dumps(manifest))
+            (stage / 'files' / 'alice.example.com' / 'index.html').write_text('<h1>Alice Site</h1>')
+            return 0, 'restored', ''
+        if command == 'forget':
+            return 0, '', ''
+        return 0, '', ''
 
     def test_create_and_inspect_full_backup_skips_symlinks(self):
         with patch('services.backup.manager.subprocess.run', side_effect=self._mock_dump_run):
@@ -397,3 +432,287 @@ class BackupEngineTests(TestCase):
 
         delete_backup(bk)
         self.assertFalse(Backup.objects.filter(id=bk.id).exists())
+
+    def test_s3_destination_validation_and_in_process_credentials(self):
+        dest = BackupDestination.objects.create(
+            owner=self.user_a, name='AWS S3', dest_type='s3',
+            s3_bucket='w3panel-backups', s3_region='eu-west-1',
+            s3_access_key='AKIAEXAMPLE', s3_secret_key='SecretKeyValue',
+            s3_prefix='panel',
+        )
+        ok, err = validate_s3_destination(dest)
+        self.assertTrue(ok, err)
+
+        dest.s3_bucket = '../escape'
+        self.assertFalse(validate_s3_destination(dest)[0])
+        dest.s3_bucket = 'w3panel-backups'
+        dest.s3_secret_key = ''
+        self.assertFalse(validate_s3_destination(dest)[0])
+        dest.s3_secret_key = 'SecretKeyValue'
+        dest.s3_endpoint = 'file:///etc/passwd'
+        self.assertFalse(validate_s3_destination(dest)[0])
+        dest.s3_endpoint = ''
+
+        compatible = BackupDestination.objects.create(
+            owner=self.user_a, name='MinIO', dest_type='s3_compatible',
+            s3_bucket='backups', s3_endpoint='https://minio.example.test',
+        )
+        self.assertFalse(validate_s3_destination(compatible)[0])
+        compatible.s3_access_key = 'MINIOKEY'
+        compatible.s3_secret_key = 'MiniOSecret'
+        self.assertTrue(validate_s3_destination(compatible)[0])
+
+        fake_boto3 = MagicMock()
+        fake_config = MagicMock()
+        with patch.dict(sys.modules, {
+            'boto3': fake_boto3,
+            'botocore': MagicMock(),
+            'botocore.config': fake_config,
+        }):
+            _s3_client(dest)
+        kwargs = fake_boto3.client.call_args.kwargs
+        self.assertEqual(kwargs['aws_access_key_id'], 'AKIAEXAMPLE')
+        self.assertEqual(kwargs['aws_secret_access_key'], 'SecretKeyValue')
+        self.assertEqual(kwargs['region_name'], 'eu-west-1')
+        self.assertNotIn('endpoint_url', kwargs)
+        self.assertEqual(fake_config.Config.call_args.kwargs['signature_version'], 's3v4')
+
+        # Blank credentials fall back to boto3's default chain (IAM role / env).
+        fake_boto3.reset_mock()
+        dest.s3_access_key = ''
+        dest.s3_secret_key = ''
+        with patch.dict(sys.modules, {
+            'boto3': fake_boto3,
+            'botocore': MagicMock(),
+            'botocore.config': fake_config,
+        }):
+            _s3_client(dest)
+        kwargs = fake_boto3.client.call_args.kwargs
+        self.assertNotIn('aws_access_key_id', kwargs)
+        self.assertNotIn('aws_secret_access_key', kwargs)
+
+    def test_s3_backup_lifecycle_with_mocked_client(self):
+        dest = BackupDestination.objects.create(
+            owner=self.user_a, name='S3 Remote', dest_type='s3',
+            s3_bucket='w3panel-backups', s3_region='us-east-1',
+            s3_access_key='AKIAEXAMPLE', s3_secret_key='SecretKeyValue',
+            s3_prefix='panel/alice',
+        )
+        client = MagicMock()
+        stored = {}
+
+        def fake_upload(src, bucket, key):
+            stored['bytes'] = Path(src).read_bytes()
+            stored['key'] = key
+
+        def fake_download(bucket, key, dst):
+            Path(dst).write_bytes(stored['bytes'])
+
+        client.upload_file.side_effect = fake_upload
+        client.download_file.side_effect = fake_download
+
+        with patch('services.backup.manager._s3_client', return_value=client):
+            res = test_s3_destination(dest)
+        self.assertTrue(res['success'])
+        client.head_bucket.assert_called_once_with(Bucket='w3panel-backups')
+        self.assertEqual(dest.last_status, 'OK')
+        dest.refresh_from_db()
+        self.assertEqual(dest.last_status, 'OK')
+
+        with patch('services.backup.manager._s3_client', return_value=client), \
+             patch('services.backup.manager.subprocess.run', side_effect=self._mock_dump_run):
+            bk = create_backup(user=self.user_a, website=self.site_a, destination=dest)
+
+        self.assertEqual(bk.file_path, '')
+        self.assertEqual(bk.remote_path, 'panel/alice/' + bk.name)
+        self.assertEqual(stored['key'], bk.remote_path)
+        self.assertGreater(len(stored['bytes']), 50)
+        client.upload_file.assert_called_once()
+
+        with patch('services.backup.manager._s3_client', return_value=client), \
+             tempfile.TemporaryDirectory() as tmp_dir:
+            local = materialize_backup_file(bk, Path(tmp_dir))
+            manifest = inspect_backup_archive(local)
+        self.assertEqual(manifest['format'], 'w3panel-backup-v1')
+        client.download_file.assert_called_once_with('w3panel-backups', bk.remote_path, str(local))
+
+        client.delete_object.reset_mock()
+        with patch('services.backup.manager._s3_client', return_value=client):
+            self.assertTrue(delete_backup(bk))
+        client.delete_object.assert_called_once_with(Bucket='w3panel-backups', Key=bk.remote_path)
+        self.assertFalse(Backup.objects.filter(id=bk.id).exists())
+
+    def test_admin_and_user_s3_destination_views(self):
+        admin_client = Client()
+        admin_client.post('/login/', {'username': 'bkadmin', 'password': 'Pass123!'}, SERVER_PORT='2087')
+        admin_client.post('/backups/destinations/', {
+            'action': 'create', 'name': 'Admin S3', 'dest_type': 's3_compatible',
+            's3_bucket': 'admin-backups', 's3_region': 'us-east-1',
+            's3_endpoint': 'https://minio.example.test',
+            's3_access_key': 'ADMINKEY', 's3_secret_key': 'AdminSecret',
+            's3_prefix': 'admin',
+        }, SERVER_PORT='2087')
+        dest = BackupDestination.objects.get(name='Admin S3')
+        self.assertEqual(dest.dest_type, 's3_compatible')
+        page = admin_client.get('/backups/destinations/', SERVER_PORT='2087')
+        self.assertNotContains(page, 'AdminSecret')
+
+        with patch('services.backup.manager._s3_client', return_value=MagicMock()):
+            r_test = admin_client.post('/backups/destinations/', {
+                'action': 'test', 'destination_id': str(dest.id),
+            }, SERVER_PORT='2087', follow=True)
+        self.assertContains(r_test, 'S3 connection successful')
+
+        user_client = Client()
+        user_client.post('/user/login/', {'username': 'alice', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        user_client.post('/user/backups/destinations/', {
+            'action': 'create', 'name': 'BadS3', 'dest_type': 's3',
+            's3_bucket': 'somebucket', 's3_access_key': 'ONLYKEY',
+        }, SERVER_PORT='2083')
+        self.assertFalse(BackupDestination.objects.filter(name='BadS3').exists())
+
+        user_client.post('/user/backups/destinations/', {
+            'action': 'create', 'name': 'AliceS3', 'dest_type': 's3',
+            's3_bucket': 'alice-backups', 's3_region': 'us-east-1',
+            's3_access_key': 'USERKEY', 's3_secret_key': 'UserS3Secret',
+            's3_prefix': 'alice',
+        }, SERVER_PORT='2083')
+        user_dest = BackupDestination.objects.get(name='AliceS3')
+        self.assertEqual(user_dest.owner_id, self.user_a.id)
+        page = user_client.get('/user/backups/destinations/', SERVER_PORT='2083')
+        self.assertNotContains(page, 'UserS3Secret')
+        self.assertContains(page, 'AliceS3')
+
+        with patch('services.backup.manager._s3_client', return_value=MagicMock()):
+            r_test = user_client.post('/user/backups/destinations/', {
+                'action': 'test', 'destination_id': str(user_dest.id),
+            }, SERVER_PORT='2083', follow=True)
+        self.assertContains(r_test, 'S3 connection successful')
+
+    def test_incremental_backup_to_s3_with_mocked_restic(self):
+        dest = BackupDestination.objects.create(
+            owner=self.user_a, name='Restic S3', dest_type='s3',
+            s3_bucket='restic-backups', s3_region='us-east-1',
+            s3_access_key='AK', s3_secret_key='SK', s3_prefix='w3panel',
+        )
+        calls = []
+
+        def fake_run(args, destination, user, timeout=900):
+            calls.append(list(args))
+            return self._fake_restic_run(args, destination, user, timeout)
+
+        with patch('services.backup.manager._run_restic', side_effect=fake_run), \
+             patch('services.backup.manager.subprocess.run', side_effect=self._mock_dump_run):
+            bk = create_backup(
+                user=self.user_a, website=self.site_a, destination=dest, backup_mode='incremental'
+            )
+
+        self.assertEqual(bk.engine, 'restic')
+        self.assertEqual(bk.backup_mode, 'incremental')
+        self.assertEqual(bk.restic_snapshot, 'abcdef1234567890')
+        self.assertEqual(bk.file_path, '')
+        self.assertEqual(bk.size_bytes, 1234)
+        repo, _ = _restic_repo_location(dest, self.user_a)
+        self.assertEqual(repo, 's3:s3.us-east-1.amazonaws.com/restic-backups/w3panel-restic')
+        self.assertEqual(bk.restic_repo, repo)
+        self.assertTrue(any(c[0] == 'init' for c in calls))
+        backup_call = next(c for c in calls if c[0] == 'backup')
+        self.assertIn('--group-by', backup_call)
+        self.assertIn('host', backup_call)
+
+        from services.backup import manifest_from_backup_record
+        manifest = manifest_from_backup_record(bk)
+        self.assertEqual(manifest['backup_mode'], 'incremental')
+        self.assertEqual(manifest['owner'], 'alice')
+
+        with patch('services.backup.manager._run_restic', side_effect=fake_run), \
+             tempfile.TemporaryDirectory() as tmp_dir:
+            local = materialize_backup_file(bk, Path(tmp_dir))
+            restored = inspect_backup_archive(local)
+        self.assertEqual(restored['owner'], 'alice')
+        self.assertTrue(any(c[0] == 'restore' for c in calls))
+
+        with patch('services.backup.manager._run_restic', side_effect=fake_run):
+            self.assertTrue(delete_backup(bk))
+        self.assertTrue(any(c[0] == 'forget' and '--prune' in c for c in calls))
+        self.assertFalse(Backup.objects.filter(id=bk.id).exists())
+
+    def test_restic_repo_urls_and_0600_password_file(self):
+        sftp_dest = BackupDestination.objects.create(
+            owner=self.user_a, name='Restic SFTP', dest_type='sftp',
+            sftp_host='sftp.example.com', sftp_port=2222, sftp_user='bkuser',
+            sftp_password='SftpSecret', sftp_path='/srv/restic',
+        )
+        repo, _ = _restic_repo_location(sftp_dest, self.user_a)
+        self.assertEqual(repo, 'sftp://bkuser@sftp.example.com:2222/srv/restic/w3panel-restic')
+
+        with patch('services.backup.manager.shutil.which', return_value='/usr/bin/sshpass'):
+            cfg = _restic_repo_config(sftp_dest, self.user_a)
+        try:
+            self.assertEqual(cfg['env'].get('SSHPASS'), 'SftpSecret')
+            self.assertTrue(any('sftp.command=sshpass -e ssh' in str(o) for o in cfg['options']))
+            pw_file = Path(cfg['env']['RESTIC_PASSWORD_FILE'])
+            self.assertTrue(pw_file.is_file())
+            self.assertEqual(pw_file.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn('SftpSecret', pw_file.read_text())
+        finally:
+            for p in cfg['cleanup']:
+                p.unlink(missing_ok=True)
+
+        compatible = BackupDestination.objects.create(
+            owner=self.user_a, name='Restic MinIO', dest_type='s3_compatible',
+            s3_bucket='bk', s3_endpoint='https://minio.example.test',
+            s3_access_key='MINIOKEY', s3_secret_key='MiniOSecret', s3_region='us-east-1',
+        )
+        repo, _ = _restic_repo_location(compatible, self.user_a)
+        self.assertEqual(repo, 'https://minio.example.test/bk/w3panel-restic')
+        cfg = _restic_repo_config(compatible, self.user_a)
+        try:
+            self.assertEqual(cfg['env'].get('AWS_ACCESS_KEY_ID'), 'MINIOKEY')
+            self.assertEqual(cfg['env'].get('AWS_SECRET_ACCESS_KEY'), 'MiniOSecret')
+            self.assertEqual(cfg['env'].get('AWS_DEFAULT_REGION'), 'us-east-1')
+            self.assertIn('s3.bucket-lookup=path', cfg['options'])
+        finally:
+            for p in cfg['cleanup']:
+                p.unlink(missing_ok=True)
+
+    def test_backup_mode_in_manual_and_scheduled_views(self):
+        dest = BackupDestination.objects.create(
+            owner=self.user_a, name='Restic Dest', dest_type='s3',
+            s3_bucket='restic-backups', s3_region='us-east-1',
+            s3_access_key='AK', s3_secret_key='SK',
+        )
+        admin_client = Client()
+        admin_client.post('/login/', {'username': 'bkadmin', 'password': 'Pass123!'}, SERVER_PORT='2087')
+        with patch('services.backup.manager._run_restic', side_effect=self._fake_restic_run), \
+             patch('services.backup.manager.subprocess.run', side_effect=self._mock_dump_run):
+            admin_client.post('/backups/', {
+                'owner_id': str(self.user_a.id),
+                'website_id': str(self.site_a.id),
+                'destination_id': str(dest.id),
+                'backup_mode': 'incremental',
+                'include_files': 'on',
+            }, SERVER_PORT='2087')
+        manual = Backup.objects.get(owner=self.user_a, backup_mode='incremental')
+        self.assertEqual(manual.engine, 'restic')
+
+        user_client = Client()
+        user_client.post('/user/login/', {'username': 'alice', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        user_client.post('/user/backups/schedules/', {
+            'action': 'create',
+            'name': 'Hourly Incremental',
+            'destination_id': str(dest.id),
+            'frequency': 'daily',
+            'backup_mode': 'incremental',
+            'retention_days': '7',
+        }, SERVER_PORT='2083')
+        sched = BackupSchedule.objects.get(name='Hourly Incremental')
+        self.assertEqual(sched.backup_mode, 'incremental')
+
+        with patch('services.backup.manager._run_restic', side_effect=self._fake_restic_run), \
+             patch('services.backup.manager.subprocess.run', side_effect=self._mock_dump_run):
+            res = run_due_backup_schedules(force=True, schedule_id=sched.id)
+        self.assertEqual(res['executed'], 1)
+        self.assertTrue(Backup.objects.filter(
+            owner=self.user_a, backup_mode='incremental', engine='restic'
+        ).exclude(id=manual.id).exists())

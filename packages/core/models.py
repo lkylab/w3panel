@@ -510,6 +510,8 @@ class BackupDestination(models.Model):
     TYPE_CHOICES = [
         ('local', 'Local Directory'),
         ('sftp', 'SFTP Remote Server'),
+        ('s3', 'Amazon S3'),
+        ('s3_compatible', 'S3-Compatible Storage'),
     ]
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backup_destinations')
     name = models.CharField(max_length=120)
@@ -521,6 +523,12 @@ class BackupDestination(models.Model):
     sftp_password = models.CharField(max_length=255, blank=True, default='')
     sftp_private_key = models.TextField(blank=True, default='')
     sftp_path = models.CharField(max_length=512, blank=True, default='/backups')
+    s3_bucket = models.CharField(max_length=255, blank=True, default='')
+    s3_region = models.CharField(max_length=64, blank=True, default='us-east-1')
+    s3_endpoint = models.CharField(max_length=512, blank=True, default='')
+    s3_access_key = models.CharField(max_length=255, blank=True, default='')
+    s3_secret_key = models.CharField(max_length=512, blank=True, default='')
+    s3_prefix = models.CharField(max_length=512, blank=True, default='')
     is_active = models.BooleanField(default=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=64, blank=True, default='')
@@ -535,6 +543,10 @@ class BackupDestination(models.Model):
 
 
 class Backup(models.Model):
+    MODE_CHOICES = [
+        ('full', 'Full'),
+        ('incremental', 'Incremental'),
+    ]
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backups')
     website = models.ForeignKey(
         Website, on_delete=models.SET_NULL, null=True, blank=True, related_name='backups'
@@ -547,6 +559,10 @@ class Backup(models.Model):
     remote_path = models.CharField(max_length=512, blank=True, default='')
     size_bytes = models.BigIntegerField(default=0)
     backup_type = models.CharField(max_length=32, default='full')
+    backup_mode = models.CharField(max_length=16, choices=MODE_CHOICES, default='full')
+    engine = models.CharField(max_length=16, choices=[('tar', 'tar.gz'), ('restic', 'Restic')], default='tar')
+    restic_repo = models.CharField(max_length=255, blank=True, default='')
+    restic_snapshot = models.CharField(max_length=128, blank=True, default='')
     status = models.CharField(max_length=32, default='completed')
     manifest_json = models.TextField(blank=True, default='{}')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -564,6 +580,10 @@ class BackupSchedule(models.Model):
         ('daily', 'Daily'),
         ('weekly', 'Weekly'),
     ]
+    MODE_CHOICES = [
+        ('full', 'Full'),
+        ('incremental', 'Incremental'),
+    ]
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backup_schedules')
     website = models.ForeignKey(
         Website, on_delete=models.SET_NULL, null=True, blank=True, related_name='backup_schedules'
@@ -573,6 +593,7 @@ class BackupSchedule(models.Model):
     )
     name = models.CharField(max_length=120)
     frequency = models.CharField(max_length=16, choices=FREQUENCY_CHOICES, default='daily')
+    backup_mode = models.CharField(max_length=16, choices=MODE_CHOICES, default='full')
     retention_days = models.IntegerField(default=7)
     include_files = models.BooleanField(default=True)
     include_databases = models.BooleanField(default=True)

@@ -22,7 +22,7 @@
         <form method="post" action="{% url 'user_backup_schedules' %}" class="space-y-4">
             {% csrf_token %}
             <input type="hidden" name="action" value="create">
-            <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-6 gap-3">
                 <div>
                     <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Name</label>
                     <input type="text" name="name" required placeholder="Daily Backup" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
@@ -41,7 +41,7 @@
                     <select name="destination_id" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
                         <option value="">Local Storage</option>
                         {% for d in destinations %}
-                        <option value="{{ d.id }}">{{ d.name }} (SFTP)</option>
+                        <option value="{{ d.id }}">{{ d.name }} ({{ d.dest_type|upper }})</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -50,6 +50,13 @@
                     <select name="frequency" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
                         <option value="daily">Daily</option>
                         <option value="weekly">Weekly</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Mode</label>
+                    <select name="backup_mode" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                        <option value="full">Full</option>
+                        <option value="incremental">Incremental (Restic)</option>
                     </select>
                 </div>
                 <div>

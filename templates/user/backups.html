@@ -10,7 +10,7 @@
         <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Backup &amp; Restore</h2>
         <div class="flex items-center gap-2 text-xs font-medium">
             <a href="{% url 'user_backups' %}" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white">Backups</a>
-            <a href="{% url 'user_backup_destinations' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50">SFTP Destinations</a>
+            <a href="{% url 'user_backup_destinations' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50">Remote Destinations</a>
             <a href="{% url 'user_backup_schedules' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50">Schedules</a>
         </div>
     </div>
@@ -24,7 +24,7 @@
             <form method="post" action="{% url 'user_backups' %}" class="space-y-4">
                 {% csrf_token %}
                 <input type="hidden" name="scope_submitted" value="1">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                         <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Scope / Website</label>
                         <select name="website_id" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
@@ -39,8 +39,15 @@
                         <select name="destination_id" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
                             <option value="">Local Storage</option>
                             {% for d in destinations %}
-                            <option value="{{ d.id }}">{{ d.name }} (SFTP)</option>
+                            <option value="{{ d.id }}">{{ d.name }} ({{ d.dest_type|upper }})</option>
                             {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Mode</label>
+                        <select name="backup_mode" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                            <option value="full">Full</option>
+                            <option value="incremental">Incremental (Restic)</option>
                         </select>
                     </div>
                 </div>
@@ -111,8 +118,8 @@
                     {% for b in backups %}
                     <tr class="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition">
                         <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100 font-mono text-xs">{{ b.name }}</td>
-                        <td class="px-5 py-3 text-xs text-slate-600 dark:text-slate-300">{% if b.website %}{{ b.website.domain }}{% else %}Full Account{% endif %}</td>
-                        <td class="px-5 py-3 text-xs text-slate-600 dark:text-slate-300">{% if b.destination %}{{ b.destination.name }} (SFTP){% else %}Local{% endif %}</td>
+                        <td class="px-5 py-3 text-xs text-slate-600 dark:text-slate-300">{% if b.website %}{{ b.website.domain }}{% else %}Full Account{% endif %} <span class="ml-1 text-xs uppercase text-slate-400">{{ b.backup_mode }}</span></td>
+                        <td class="px-5 py-3 text-xs text-slate-600 dark:text-slate-300">{% if b.destination %}{{ b.destination.name }} ({{ b.destination.dest_type|upper }}){% else %}Local{% endif %}</td>
                         <td class="px-5 py-3 text-xs text-slate-500 dark:text-slate-400">{{ b.size_bytes|filesizeformat }}</td>
                         <td class="px-5 py-3 text-xs text-slate-500 dark:text-slate-400">{{ b.created_at|date:"M d, Y H:i" }}</td>
                         <td class="px-5 py-3 text-right space-x-1 whitespace-nowrap">

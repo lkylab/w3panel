@@ -1,8 +1,10 @@
 """
 W3Panel v2 — Comprehensive Backup, Restore, Destinations & Scheduling Engine
 Supports full-account & per-website archives (files, MariaDB/PostgreSQL, emails, SSL/DNS),
-safe archive inspection & zip-slip/symlink protection, local/SFTP destinations, and cron retention.
+safe archive inspection & zip-slip/symlink protection, local/SFTP/S3 destinations, and cron retention.
 """
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -13,7 +15,9 @@ import tarfile
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
+from django.conf import settings
 from django.utils import timezone
 
 from services.database.manager import (
@@ -46,6 +50,10 @@ _FORBIDDEN_LOCAL_PREFIXES = (
 _SAFE_HOST_RE = re.compile(r'^[A-Za-z0-9._:-]+$')
 _SAFE_USER_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 _SAFE_NAME_RE = re.compile(r'^[A-Za-z0-9._-]+$')
+_SAFE_S3_BUCKET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$')
+_SAFE_S3_REGION_RE = re.compile(r'^[A-Za-z0-9-]{1,64}$')
+_S3_TYPES = ('s3', 's3_compatible')
+_RESTIC_REPO_NAME = 'w3panel-restic'
 
 
 def get_backup_base_dir() -> Path:
@@ -382,6 +390,373 @@ def delete_from_sftp(destination, remote_path: str) -> bool:
     return ok
 
 
+def _validate_s3_fields(destination) -> dict:
+    """Validate S3 destination settings without network access and return client options."""
+    dest_type = (destination.dest_type or '').strip()
+    if dest_type not in _S3_TYPES:
+        raise ValueError('Invalid S3 destination type.')
+
+    bucket = (destination.s3_bucket or '').strip()
+    if not bucket or not _SAFE_S3_BUCKET_RE.match(bucket) or '..' in bucket:
+        raise ValueError('Invalid S3 bucket name.')
+
+    region = (destination.s3_region or '').strip() or 'us-east-1'
+    if not _SAFE_S3_REGION_RE.match(region):
+        raise ValueError('Invalid S3 region.')
+
+    prefix = (destination.s3_prefix or '').strip().strip('/')
+    if prefix and (len(prefix) > 400 or not _is_safe_remote_path(prefix)):
+        raise ValueError('Invalid S3 prefix.')
+
+    endpoint = (destination.s3_endpoint or '').strip().rstrip('/')
+    parsed = urlparse(endpoint) if endpoint else None
+    if dest_type == 's3_compatible':
+        if not endpoint:
+            raise ValueError('Endpoint URL is required for S3-compatible storage.')
+        if (parsed.scheme not in ('http', 'https') or not parsed.netloc
+                or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or any(ch in endpoint for ch in ('\x00', '\n', '\r', ' ', '\t'))):
+            raise ValueError('Invalid S3-compatible endpoint URL.')
+    elif endpoint and (parsed.scheme != 'https' or not parsed.netloc
+                       or parsed.username or parsed.password or parsed.query or parsed.fragment):
+        raise ValueError('Invalid S3 endpoint URL; use an https:// URL.')
+
+    access_key = (destination.s3_access_key or '').strip()
+    secret_key = destination.s3_secret_key or ''
+    if access_key or secret_key:
+        if not access_key or not secret_key:
+            raise ValueError('Both S3 access key and secret key are required.')
+    elif dest_type == 's3_compatible':
+        raise ValueError('S3-compatible storage requires an access key and secret key.')
+
+    client_kwargs = {'region_name': region}
+    if access_key:
+        # Credentials stay in-process; never expose them in subprocess arguments.
+        client_kwargs['aws_access_key_id'] = access_key
+        client_kwargs['aws_secret_access_key'] = secret_key
+    if endpoint:
+        client_kwargs['endpoint_url'] = endpoint
+    return {
+        'bucket': bucket,
+        'prefix': prefix,
+        'client_kwargs': client_kwargs,
+        'path_style': dest_type == 's3_compatible',
+    }
+
+
+def validate_s3_destination(destination) -> tuple[bool, str]:
+    """Return whether an S3 destination's stored settings are valid."""
+    try:
+        _validate_s3_fields(destination)
+        return True, ''
+    except ValueError as e:
+        return False, str(e)
+
+
+def _s3_client(destination):
+    """Build a boto3 S3 client with in-process credentials (lazy import keeps S3 optional)."""
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError as exc:
+        raise RuntimeError('boto3 is required for S3 backup destinations (see requirements.txt).') from exc
+
+    cfg = _validate_s3_fields(destination)
+    config_kwargs = {'signature_version': 's3v4', 'retries': {'max_attempts': 3}}
+    if cfg['path_style']:
+        config_kwargs['s3'] = {'addressing_style': 'path'}
+    return boto3.client('s3', config=Config(**config_kwargs), **cfg['client_kwargs'])
+
+
+def _s3_object_key(destination, filename: str) -> str:
+    """Build a validated S3 object key from the destination prefix and an archive filename."""
+    prefix = (destination.s3_prefix or '').strip().strip('/')
+    name = (filename or '').strip().strip('/')
+    if not _SAFE_NAME_RE.match(name):
+        raise ValueError('Unsafe S3 object name.')
+    key = f'{prefix}/{name}' if prefix else name
+    if not _is_safe_remote_path(key):
+        raise ValueError('Unsafe S3 object key.')
+    return key
+
+
+def _s3_error(exc) -> str:
+    return (str(exc) or exc.__class__.__name__).strip()[:250]
+
+
+def test_s3_destination(destination) -> dict:
+    """Verify S3 bucket access by writing and removing a small probe object."""
+    try:
+        cfg = _validate_s3_fields(destination)
+        client = _s3_client(destination)
+        probe = f'w3panel_test_{datetime.now().strftime("%Y%m%d%H%M%S")}_{os.getpid()}'
+        key = _s3_object_key(destination, probe)
+        client.head_bucket(Bucket=cfg['bucket'])
+        client.put_object(Bucket=cfg['bucket'], Key=key, Body=b'w3panel-s3-test')
+        client.delete_object(Bucket=cfg['bucket'], Key=key)
+        ok, msg = True, 'S3 connection successful'
+    except Exception as e:
+        ok, msg = False, _s3_error(e)
+    destination.last_tested_at = timezone.now()
+    destination.last_status = 'OK' if ok else f'Failed: {msg[:50]}'
+    destination.save(update_fields=['last_tested_at', 'last_status'])
+    return {'success': ok, 'message': msg}
+
+
+def upload_to_s3(destination, local_file: Path, remote_filename: str) -> str:
+    """Upload a local archive to an S3 bucket and return the stored object key."""
+    cfg = _validate_s3_fields(destination)
+    key = _s3_object_key(destination, remote_filename)
+    try:
+        _s3_client(destination).upload_file(str(local_file), cfg['bucket'], key)
+    except Exception as e:
+        raise RuntimeError(f'S3 upload failed: {_s3_error(e)}') from e
+    return key
+
+
+def download_from_s3(destination, remote_path: str, local_dest: Path) -> Path:
+    """Download an S3 object into local_dest and return the local path."""
+    cfg = _validate_s3_fields(destination)
+    key = (remote_path or '').strip().lstrip('/')
+    if not key or not _is_safe_remote_path(key):
+        raise ValueError('Unsafe S3 object key.')
+    local_dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _s3_client(destination).download_file(cfg['bucket'], key, str(local_dest))
+    except Exception as e:
+        raise RuntimeError(f'S3 download failed: {_s3_error(e)}') from e
+    if not local_dest.is_file():
+        raise RuntimeError('S3 download failed: no file was written.')
+    return local_dest
+
+
+def delete_from_s3(destination, remote_path: str) -> bool:
+    """Delete an object from an S3 bucket."""
+    cfg = _validate_s3_fields(destination)
+    key = (remote_path or '').strip().lstrip('/')
+    if not key or not _is_safe_remote_path(key):
+        return False
+    try:
+        _s3_client(destination).delete_object(Bucket=cfg['bucket'], Key=key)
+        return True
+    except Exception as e:
+        logger.error('S3 delete failed for %s: %s', key, _s3_error(e))
+        return False
+
+
+def _restic_repo_location(destination, user) -> tuple[str, str]:
+    """Return (Restic repository URL, password derivation key) for a backup destination."""
+    if destination is None:
+        return str(get_backup_base_dir() / user.username / _RESTIC_REPO_NAME), f'local:{user.username}'
+    if destination.dest_type == 'local':
+        ok, safe_or_err = is_safe_local_backup_dir(destination.local_path)
+        if not ok:
+            raise ValueError(safe_or_err)
+        return str(Path(safe_or_err) / user.username / _RESTIC_REPO_NAME), f'local:{destination.id}:{user.username}'
+    if destination.dest_type == 'sftp':
+        host = (destination.sftp_host or '').strip()
+        remote_user = (destination.sftp_user or '').strip()
+        port = int(destination.sftp_port or 22)
+        if not host or not _SAFE_HOST_RE.match(host):
+            raise ValueError('Invalid SFTP hostname for Restic.')
+        if not remote_user or not _SAFE_USER_RE.match(remote_user):
+            raise ValueError('Invalid SFTP username for Restic.')
+        if not (1 <= port <= 65535):
+            raise ValueError('Invalid SFTP port for Restic.')
+        remote_dir = (destination.sftp_path or '/backups').strip().rstrip('/') or '/backups'
+        if not remote_dir.startswith('/') or not _is_safe_remote_path(remote_dir):
+            raise ValueError('SFTP Restic repository path must be an absolute safe path.')
+        repo = f'sftp://{remote_user}@{host}:{port}{remote_dir}/{_RESTIC_REPO_NAME}'
+        return repo, f'sftp:{destination.id}'
+    if destination.dest_type in _S3_TYPES:
+        cfg = _validate_s3_fields(destination)
+        bucket = cfg['bucket']
+        region = cfg['client_kwargs']['region_name']
+        if destination.dest_type == 's3':
+            return f's3:s3.{region}.amazonaws.com/{bucket}/{_RESTIC_REPO_NAME}', f's3:{destination.id}'
+        endpoint = cfg['client_kwargs']['endpoint_url']
+        return f'{endpoint}/{bucket}/{_RESTIC_REPO_NAME}', f's3:{destination.id}'
+    raise ValueError('Unsupported Restic destination type.')
+
+
+def _restic_repo_config(destination, user) -> dict:
+    """Build a non-interactive Restic invocation; secrets stay in 0600 files or env."""
+    repo, password_key = _restic_repo_location(destination, user)
+    env = os.environ.copy()
+    env.pop('RESTIC_PASSWORD', None)
+    env.pop('RESTIC_PASSWORD_COMMAND', None)
+    env.pop('RESTIC_REPOSITORY', None)
+    options: list[str] = []
+    cleanup: list[Path] = []
+
+    if destination is not None and destination.dest_type == 'sftp':
+        key_text = (destination.sftp_private_key or '').strip()
+        password = destination.sftp_password or ''
+        if key_text:
+            kf = tempfile.NamedTemporaryFile('w', suffix='.key', delete=False)
+            kf.write(key_text + '\n')
+            kf.close()
+            os.chmod(kf.name, 0o600)
+            cleanup.append(Path(kf.name))
+            options += ['-o', f'sftp.args=-i {kf.name} -o StrictHostKeyChecking=accept-new '
+                              '-o ConnectTimeout=15 -o ServerAliveInterval=60']
+        elif password:
+            if not shutil.which('sshpass'):
+                raise ValueError('sshpass is required for Restic SFTP password authentication.')
+            env['SSHPASS'] = password
+            options += ['-o', 'sftp.command=sshpass -e ssh -o StrictHostKeyChecking=accept-new '
+                              '-o ConnectTimeout=15 -o ServerAliveInterval=60']
+    elif destination is not None and destination.dest_type == 's3_compatible':
+        options += ['-o', 's3.bucket-lookup=path']
+    if destination is not None and destination.dest_type in _S3_TYPES:
+        cfg = _validate_s3_fields(destination)
+        env['AWS_DEFAULT_REGION'] = cfg['client_kwargs']['region_name']
+        if cfg['client_kwargs'].get('aws_access_key_id'):
+            env['AWS_ACCESS_KEY_ID'] = cfg['client_kwargs']['aws_access_key_id']
+            env['AWS_SECRET_ACCESS_KEY'] = cfg['client_kwargs']['aws_secret_access_key']
+
+    password = hmac.new(
+        settings.SECRET_KEY.encode('utf-8'),
+        f'w3panel-restic:{password_key}'.encode('utf-8'),
+        hashlib.sha256,
+    ).hexdigest()
+    pf = tempfile.NamedTemporaryFile('w', suffix='.pw', delete=False)
+    pf.write(password + '\n')
+    pf.close()
+    os.chmod(pf.name, 0o600)
+    cleanup.append(Path(pf.name))
+    env['RESTIC_PASSWORD_FILE'] = pf.name
+    env['RESTIC_CACHE_DIR'] = str(get_backup_base_dir() / '.restic-cache')
+    return {'repo': repo, 'env': env, 'options': options, 'cleanup': cleanup}
+
+
+def _restic_binary() -> str:
+    binary = shutil.which('restic')
+    if not binary:
+        raise RuntimeError('The restic binary is required for incremental backups.')
+    return binary
+
+
+def _restic_error(err: str, out: str) -> str:
+    return (err or out or 'Restic command failed').strip()[:250]
+
+
+def _run_restic(args, destination, user, timeout: int = 900) -> tuple[int, str, str]:
+    """Run a Restic command in list form; return (returncode, stdout, stderr)."""
+    cfg = _restic_repo_config(destination, user)
+    cmd = [_restic_binary(), '-r', cfg['repo']] + cfg['options'] + list(args)
+    try:
+        res = subprocess.run(cmd, env=cfg['env'], capture_output=True, text=True, timeout=timeout)
+        return res.returncode, (res.stdout or '').strip(), (res.stderr or '').strip()
+    except Exception as e:
+        return 1, '', str(e)
+    finally:
+        for p in cfg['cleanup']:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _restic_ensure_repo(destination, user) -> None:
+    rc, _, _ = _run_restic(['cat', 'config'], destination, user, timeout=60)
+    if rc == 0:
+        return
+    rc, out, err = _run_restic(['init'], destination, user, timeout=120)
+    if rc != 0:
+        raise RuntimeError(f'Restic repository init failed: {_restic_error(err, out)}')
+
+
+def _backup_to_restic(destination, user, stage: Path, scope: str) -> tuple[str, str, int]:
+    """Create a deduplicated Restic snapshot of a staged tree; return (snapshot id, repo, bytes added)."""
+    _restic_ensure_repo(destination, user)
+    rc, out, err = _run_restic([
+        'backup', '--group-by', 'host', '-H', user.username,
+        '--tag', 'w3panel', '--tag', scope, '--json', str(stage),
+    ], destination, user, timeout=1800)
+    if rc != 0:
+        raise RuntimeError(f'Restic backup failed: {_restic_error(err, out)}')
+    snapshot_id = ''
+    data_added = 0
+    for line in out.splitlines():
+        try:
+            item = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if item.get('message_type') == 'summary':
+            snapshot_id = str(item.get('snapshot_id') or '')
+            try:
+                data_added = int(item.get('data_added') or 0)
+            except (TypeError, ValueError):
+                data_added = 0
+            break
+    if not snapshot_id:
+        raise RuntimeError('Restic backup returned no snapshot ID.')
+    repo, _ = _restic_repo_location(destination, user)
+    return snapshot_id, repo, data_added
+
+
+def _restic_restore(destination, user, snapshot_id: str, target: Path) -> Path:
+    if not snapshot_id or not _SAFE_NAME_RE.match(snapshot_id):
+        raise ValueError('Invalid Restic snapshot ID.')
+    target.mkdir(parents=True, exist_ok=True)
+    rc, out, err = _run_restic(['restore', snapshot_id, '--target', str(target)], destination, user)
+    if rc != 0:
+        raise RuntimeError(f'Restic restore failed: {_restic_error(err, out)}')
+    return target
+
+
+def _restic_forget(destination, user, snapshot_id: str) -> bool:
+    if not snapshot_id or not _SAFE_NAME_RE.match(snapshot_id):
+        return False
+    rc, out, err = _run_restic(['forget', snapshot_id, '--prune'], destination, user)
+    if rc != 0:
+        logger.error('Restic forget failed for %s: %s', snapshot_id, _restic_error(err, out))
+        return False
+    return True
+
+
+def _find_restic_tree_root(target: Path) -> Path:
+    """Locate the restored directory containing the W3Panel manifest."""
+    if (target / 'w3panel_backup.json').is_file():
+        return target
+    for root, _dirs, files in os.walk(target, followlinks=False):
+        if 'w3panel_backup.json' in files and not Path(root).is_symlink():
+            return Path(root)
+    return target
+
+
+def _pack_stage_as_archive(stage_root: Path, out_file: Path) -> None:
+    """Pack a staged/restored tree into the standard W3Panel tar.gz layout."""
+    with tarfile.open(out_file, 'w:gz') as tar:
+        manifest_file = stage_root / 'w3panel_backup.json'
+        if manifest_file.is_file():
+            tar.add(manifest_file, arcname='w3panel_backup.json')
+        for section in ('files', 'databases', 'vmail', 'ssl'):
+            sec_dir = stage_root / section
+            if sec_dir.is_dir():
+                tar.add(sec_dir, arcname=section)
+
+
+def manifest_from_backup_record(backup_obj) -> dict:
+    """Return a display-ready manifest from a Backup record without touching its archive."""
+    try:
+        manifest = json.loads(backup_obj.manifest_json or '{}')
+    except (ValueError, TypeError):
+        manifest = {}
+    for key in ('websites', 'databases', 'mailboxes', 'forwarders', 'dns_records', 'ssl_certs', 'warnings'):
+        manifest.setdefault(key, [])
+    manifest.setdefault('format', 'w3panel-backup-v1')
+    manifest.setdefault('owner', backup_obj.owner.username)
+    manifest.setdefault('scope', backup_obj.backup_type)
+    manifest['backup_mode'] = getattr(backup_obj, 'backup_mode', 'full')
+    manifest['has_files'] = bool(manifest['websites'])
+    manifest['has_databases'] = bool(manifest['databases'])
+    manifest['has_emails'] = bool(manifest['mailboxes'] or manifest['forwarders'])
+    manifest['has_ssl_dns'] = bool(manifest['ssl_certs'] or manifest['dns_records'])
+    return manifest
+
+
 def create_backup(
     user,
     website=None,
@@ -392,10 +767,12 @@ def create_backup(
     include_ssl_dns: bool = True,
     backup_name: str = '',
     database_ids: list[int] | None = None,
+    backup_mode: str = 'full',
 ):
     """
-    Create a comprehensive W3Panel backup archive (.tar.gz) for either a single Website
-    or an entire user account, optionally delivering it to a Local or SFTP BackupDestination.
+    Create a W3Panel backup for a Website or an entire account. Full mode writes a
+    standalone .tar.gz archive; incremental mode stores a deduplicated Restic snapshot
+    in the destination's repository.
     """
     from packages.core.models import (
         Backup,
@@ -406,6 +783,8 @@ def create_backup(
         Website,
     )
 
+    if backup_mode not in ('full', 'incremental'):
+        raise ValueError('Invalid backup mode.')
     if website is not None and website.owner_id != user.id and user.role != 'admin':
         raise PermissionError('Cannot back up a website owned by another user.')
 
@@ -583,24 +962,34 @@ def create_backup(
         manifest_path = stage / 'w3panel_backup.json'
         manifest_path.write_text(json.dumps(manifest, indent=2))
 
-        # Pack archive cleanly into temp file first, then place at destination
-        packed_tmp = stage / archive_name
-        with tarfile.open(packed_tmp, 'w:gz') as tar:
-            tar.add(manifest_path, arcname='w3panel_backup.json')
-            for section in ('files', 'databases', 'vmail', 'ssl'):
-                sec_dir = stage / section
-                if sec_dir.exists():
-                    tar.add(sec_dir, arcname=section)
-
-        size_bytes = packed_tmp.stat().st_size
+        engine = 'tar'
+        restic_repo = ''
+        restic_snapshot = ''
+        size_bytes = 0
         remote_path = ''
         stored_local_path = ''
 
-        if destination and destination.dest_type == 'sftp':
-            remote_path = upload_to_sftp(destination, packed_tmp, archive_name)
+        if backup_mode == 'incremental':
+            restic_snapshot, restic_repo, size_bytes = _backup_to_restic(destination, user, stage, scope)
+            remote_path = restic_repo
+            engine = 'restic'
         else:
-            shutil.move(str(packed_tmp), str(archive_path))
-            stored_local_path = str(archive_path)
+            # Pack archive cleanly into temp file first, then place at destination
+            packed_tmp = stage / archive_name
+            with tarfile.open(packed_tmp, 'w:gz') as tar:
+                tar.add(manifest_path, arcname='w3panel_backup.json')
+                for section in ('files', 'databases', 'vmail', 'ssl'):
+                    sec_dir = stage / section
+                    if sec_dir.exists():
+                        tar.add(sec_dir, arcname=section)
+            size_bytes = packed_tmp.stat().st_size
+            if destination and destination.dest_type in _S3_TYPES:
+                remote_path = upload_to_s3(destination, packed_tmp, archive_name)
+            elif destination and destination.dest_type == 'sftp':
+                remote_path = upload_to_sftp(destination, packed_tmp, archive_name)
+            else:
+                shutil.move(str(packed_tmp), str(archive_path))
+                stored_local_path = str(archive_path)
 
     status = 'completed'
     backup_obj = Backup.objects.create(
@@ -612,6 +1001,10 @@ def create_backup(
         remote_path=remote_path,
         size_bytes=size_bytes,
         backup_type=scope,
+        backup_mode=backup_mode,
+        engine=engine,
+        restic_repo=restic_repo,
+        restic_snapshot=restic_snapshot,
         status=status,
         manifest_json=json.dumps(manifest),
     )
@@ -1023,14 +1416,24 @@ def restore_backup(
 
 
 def materialize_backup_file(backup_obj, temp_dir: Path) -> Path:
-    """Return a local readable Path for a Backup record, fetching from SFTP if stored remotely."""
+    """Return a local readable Path for a Backup record, fetching from remote storage if needed."""
+    if backup_obj.engine == 'restic' and backup_obj.restic_snapshot:
+        restore_dir = temp_dir / 'restic_restore'
+        _restic_restore(backup_obj.destination, backup_obj.owner, backup_obj.restic_snapshot, restore_dir)
+        tree_root = _find_restic_tree_root(restore_dir)
+        out_file = temp_dir / (backup_obj.name or 'backup.tar.gz')
+        _pack_stage_as_archive(tree_root, out_file)
+        return out_file
     if backup_obj.file_path:
         p = Path(backup_obj.file_path)
         if p.is_file():
             return p
-    if backup_obj.destination and backup_obj.destination.dest_type == 'sftp' and backup_obj.remote_path:
+    if backup_obj.destination and backup_obj.remote_path:
         dest_file = temp_dir / (backup_obj.name or 'backup.tar.gz')
-        return download_from_sftp(backup_obj.destination, backup_obj.remote_path, dest_file)
+        if backup_obj.destination.dest_type in _S3_TYPES:
+            return download_from_s3(backup_obj.destination, backup_obj.remote_path, dest_file)
+        if backup_obj.destination.dest_type == 'sftp':
+            return download_from_sftp(backup_obj.destination, backup_obj.remote_path, dest_file)
     raise FileNotFoundError(f'Backup archive file not found for "{backup_obj.name}".')
 
 
@@ -1042,7 +1445,7 @@ def restore_backup_record(
     restore_emails: bool = True,
     restore_ssl_dns: bool = True,
 ) -> dict:
-    """Restore directly from a Backup DB record (supporting both local and SFTP archives)."""
+    """Restore directly from a Backup DB record (local, SFTP or S3 archives)."""
     with tempfile.TemporaryDirectory() as tmp_dir:
         local_archive = materialize_backup_file(backup_obj, Path(tmp_dir))
         return restore_backup(
@@ -1056,7 +1459,7 @@ def restore_backup_record(
 
 
 def delete_backup(backup_obj) -> bool:
-    """Delete backup archive from local disk and/or SFTP destination, then remove DB row."""
+    """Delete a backup archive from local disk and/or its remote destination, then the DB row."""
     if backup_obj.file_path:
         p = Path(backup_obj.file_path)
         try:
@@ -1066,8 +1469,13 @@ def delete_backup(backup_obj) -> bool:
             prefix = _priv_prefix()
             if prefix:
                 subprocess.run(prefix + ['rm', '-f', str(p)], capture_output=True, timeout=10)
-    if backup_obj.destination and backup_obj.destination.dest_type == 'sftp' and backup_obj.remote_path:
-        delete_from_sftp(backup_obj.destination, backup_obj.remote_path)
+    if backup_obj.engine == 'restic' and backup_obj.restic_snapshot:
+        _restic_forget(backup_obj.destination, backup_obj.owner, backup_obj.restic_snapshot)
+    elif backup_obj.destination and backup_obj.remote_path:
+        if backup_obj.destination.dest_type in _S3_TYPES:
+            delete_from_s3(backup_obj.destination, backup_obj.remote_path)
+        elif backup_obj.destination.dest_type == 'sftp':
+            delete_from_sftp(backup_obj.destination, backup_obj.remote_path)
     backup_obj.delete()
     return True
 
@@ -1144,6 +1552,7 @@ def run_due_backup_schedules(now=None, force: bool = False, schedule_id: int | N
                 include_databases=sched.include_databases,
                 include_emails=sched.include_emails,
                 include_ssl_dns=sched.include_ssl_dns,
+                backup_mode=sched.backup_mode,
             )
             sched.last_run_at = now
             sched.last_status = 'completed'

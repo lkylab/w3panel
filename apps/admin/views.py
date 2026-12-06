@@ -5062,6 +5062,9 @@ def admin_backups(request):
         include_databases = request.POST.get('include_databases') == 'on'
         include_emails = request.POST.get('include_emails') == 'on'
         include_ssl_dns = request.POST.get('include_ssl_dns') == 'on'
+        backup_mode = request.POST.get('backup_mode', 'full').strip()
+        if backup_mode not in ('full', 'incremental'):
+            backup_mode = 'full'
 
         website = None
         if website_id:
@@ -5083,6 +5086,7 @@ def admin_backups(request):
                 include_databases=include_databases,
                 include_emails=include_emails,
                 include_ssl_dns=include_ssl_dns,
+                backup_mode=backup_mode,
             )
             AuditLog.objects.create(
                 user=request.panel_user,
@@ -5147,11 +5151,13 @@ def admin_backup_download(request, backup_id):
 
 def admin_backup_inspect(request):
     """Inspect either an existing backup ID or uploaded archive and return manifest JSON."""
-    from services.backup import inspect_backup_archive, materialize_backup_file
+    from services.backup import inspect_backup_archive, manifest_from_backup_record, materialize_backup_file
 
     backup_id = request.GET.get('backup_id') or request.POST.get('backup_id')
     if backup_id:
         backup_obj = get_object_or_404(Backup, id=backup_id)
+        if backup_obj.engine == 'restic':
+            return JsonResponse({'success': True, 'manifest': manifest_from_backup_record(backup_obj)})
         try:
             with tempfile.TemporaryDirectory() as tmp_dir:
                 fp = materialize_backup_file(backup_obj, Path(tmp_dir))
@@ -5288,8 +5294,13 @@ def admin_backup_delete(request, backup_id):
 
 
 def admin_backup_destinations(request):
-    """Manage local and remote SFTP backup destinations (admin)."""
-    from services.backup import is_safe_local_backup_dir, test_sftp_destination
+    """Manage local, SFTP and S3 backup destinations (admin)."""
+    from services.backup import (
+        is_safe_local_backup_dir,
+        test_s3_destination,
+        test_sftp_destination,
+        validate_s3_destination,
+    )
 
     if request.method == 'POST':
         action = request.POST.get('action', 'create').strip()
@@ -5307,6 +5318,9 @@ def admin_backup_destinations(request):
                 dest.last_status = 'OK' if ok else 'Invalid path'
                 dest.save(update_fields=['last_tested_at', 'last_status'])
                 (messages.success if ok else messages.error)(request, f'Local path check: {res_msg}')
+            elif dest.dest_type in ('s3', 's3_compatible'):
+                res = test_s3_destination(dest)
+                (messages.success if res['success'] else messages.error)(request, res['message'])
             else:
                 res = test_sftp_destination(dest)
                 (messages.success if res['success'] else messages.error)(request, res['message'])
@@ -5314,7 +5328,7 @@ def admin_backup_destinations(request):
 
         name = request.POST.get('name', '').strip()
         dest_type = request.POST.get('dest_type', 'local').strip()
-        if not name or dest_type not in ('local', 'sftp'):
+        if not name or dest_type not in ('local', 'sftp', 's3', 's3_compatible'):
             messages.error(request, 'Destination name and valid type are required.')
             return redirect('admin_backup_destinations')
 
@@ -5331,6 +5345,24 @@ def admin_backup_destinations(request):
                 local_path=normalized_or_err,
             )
             messages.success(request, f'Local destination added: {name}')
+        elif dest_type in ('s3', 's3_compatible'):
+            dest = BackupDestination(
+                owner=request.panel_user,
+                name=name,
+                dest_type=dest_type,
+                s3_bucket=request.POST.get('s3_bucket', '').strip(),
+                s3_region=request.POST.get('s3_region', 'us-east-1').strip() or 'us-east-1',
+                s3_endpoint=request.POST.get('s3_endpoint', '').strip(),
+                s3_access_key=request.POST.get('s3_access_key', '').strip(),
+                s3_secret_key=request.POST.get('s3_secret_key', ''),
+                s3_prefix=request.POST.get('s3_prefix', '').strip(),
+            )
+            ok, err = validate_s3_destination(dest)
+            if not ok:
+                messages.error(request, err)
+                return redirect('admin_backup_destinations')
+            dest.save()
+            messages.success(request, f'S3 destination added: {name}')
         else:
             try:
                 port = int(request.POST.get('sftp_port') or 22)
@@ -5392,6 +5424,9 @@ def admin_backup_schedules(request):
         frequency = request.POST.get('frequency', 'daily').strip()
         if frequency not in ('daily', 'weekly'):
             frequency = 'daily'
+        backup_mode = request.POST.get('backup_mode', 'full').strip()
+        if backup_mode not in ('full', 'incremental'):
+            backup_mode = 'full'
         try:
             retention_days = max(1, min(365, int(request.POST.get('retention_days') or 7)))
         except ValueError:
@@ -5417,6 +5452,7 @@ def admin_backup_schedules(request):
             destination=destination,
             name=name,
             frequency=frequency,
+            backup_mode=backup_mode,
             retention_days=retention_days,
             include_files=request.POST.get('include_files') == 'on',
             include_databases=request.POST.get('include_databases') == 'on',

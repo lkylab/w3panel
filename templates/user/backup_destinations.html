@@ -7,54 +7,97 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">SFTP Destinations</h2>
+        <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Remote Destinations</h2>
         <div class="flex items-center gap-2 text-xs font-medium">
             <a href="{% url 'user_backups' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50">Backups</a>
-            <a href="{% url 'user_backup_destinations' %}" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white">SFTP Destinations</a>
+            <a href="{% url 'user_backup_destinations' %}" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white">Remote Destinations</a>
             <a href="{% url 'user_backup_schedules' %}" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50">Schedules</a>
         </div>
     </div>
 
     <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
         <h3 class="font-semibold text-slate-900 dark:text-slate-100 mb-4 text-sm flex items-center gap-2">
-            <i class="ti ti-server-2 text-blue-600"></i> Add SFTP Destination
+            <i class="ti ti-server-2 text-blue-600"></i> Add Remote Destination
         </h3>
         <form method="post" action="{% url 'user_backup_destinations' %}" class="space-y-4">
             {% csrf_token %}
             <input type="hidden" name="action" value="create">
-            <input type="hidden" name="dest_type" value="sftp">
-            <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                     <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Name</label>
-                    <input type="text" name="name" required placeholder="Offsite SFTP" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    <input type="text" name="name" required placeholder="Offsite Storage" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Host</label>
-                    <input type="text" name="sftp_host" required placeholder="sftp.example.com" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Port</label>
-                    <input type="number" name="sftp_port" value="22" min="1" max="65535" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Username</label>
-                    <input type="text" name="sftp_user" required class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Remote Path</label>
-                    <input type="text" name="sftp_path" value="/backups" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Type</label>
+                    <select name="dest_type" id="destTypeSelect" onchange="toggleDestFields()" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                        <option value="sftp">SFTP Remote Server</option>
+                        <option value="s3">Amazon S3</option>
+                        <option value="s3_compatible">S3-Compatible Storage</option>
+                    </select>
                 </div>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Password</label>
-                    <input type="password" name="sftp_password" autocomplete="new-password" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+            <div id="sftpFields" class="space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Host</label>
+                        <input type="text" name="sftp_host" required placeholder="sftp.example.com" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Port</label>
+                        <input type="number" name="sftp_port" value="22" min="1" max="65535" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Username</label>
+                        <input type="text" name="sftp_user" required class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Remote Path</label>
+                        <input type="text" name="sftp_path" value="/backups" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
                 </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Private Key (optional)</label>
-                    <textarea name="sftp_private_key" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 dark:text-slate-100 outline-none"></textarea>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Password</label>
+                        <input type="password" name="sftp_password" autocomplete="new-password" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Private Key (optional)</label>
+                        <textarea name="sftp_private_key" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 dark:text-slate-100 outline-none"></textarea>
+                    </div>
                 </div>
             </div>
+
+            <div id="s3Fields" class="hidden space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Bucket</label>
+                        <input type="text" name="s3_bucket" placeholder="w3panel-backups" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Region</label>
+                        <input type="text" name="s3_region" value="us-east-1" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Endpoint (S3-compatible)</label>
+                        <input type="text" name="s3_endpoint" placeholder="https://s3.example.com" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Prefix</label>
+                        <input type="text" name="s3_prefix" placeholder="w3panel" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Access Key</label>
+                        <input type="text" name="s3_access_key" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">Secret Key</label>
+                        <input type="password" name="s3_secret_key" autocomplete="new-password" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                    </div>
+                </div>
+            </div>
+
             <div class="flex justify-end">
                 <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
                     <i class="ti ti-plus"></i> Save Destination
@@ -78,7 +121,9 @@
                     {% for d in destinations %}
                     <tr class="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition">
                         <td class="px-5 py-3 font-medium text-slate-900 dark:text-slate-100">{{ d.name }}</td>
-                        <td class="px-5 py-3 font-mono text-xs text-slate-600 dark:text-slate-300">{{ d.sftp_user }}@{{ d.sftp_host }}:{{ d.sftp_port }}{{ d.sftp_path }}</td>
+                        <td class="px-5 py-3 font-mono text-xs text-slate-600 dark:text-slate-300">
+                            {% if d.dest_type == 'sftp' %}{{ d.sftp_user }}@{{ d.sftp_host }}:{{ d.sftp_port }}{{ d.sftp_path }}{% elif d.dest_type == 's3' %}s3://{{ d.s3_bucket }}{% if d.s3_prefix %}/{{ d.s3_prefix }}{% endif %}{% else %}{{ d.s3_endpoint }}/{{ d.s3_bucket }}{% if d.s3_prefix %}/{{ d.s3_prefix }}{% endif %}{% endif %}
+                        </td>
                         <td class="px-5 py-3 text-xs text-slate-500 dark:text-slate-400">{{ d.last_status|default:"-" }}</td>
                         <td class="px-5 py-3 text-right space-x-1">
                             <form method="post" action="{% url 'user_backup_destinations' %}" class="inline">
@@ -97,7 +142,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="4" class="px-5 py-8 text-center text-slate-400 text-sm">No SFTP destinations configured.</td>
+                        <td colspan="4" class="px-5 py-8 text-center text-slate-400 text-sm">No remote destinations configured.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -105,4 +150,18 @@
         </div>
     </div>
 </div>
+
+<script>
+function setDestFields(id, visible) {
+    const el = document.getElementById(id);
+    el.classList.toggle('hidden', !visible);
+    el.querySelectorAll('input, textarea, select').forEach(field => { field.disabled = !visible; });
+}
+function toggleDestFields() {
+    const val = document.getElementById('destTypeSelect').value;
+    setDestFields('sftpFields', val === 'sftp');
+    setDestFields('s3Fields', val === 's3' || val === 's3_compatible');
+}
+toggleDestFields();
+</script>
 {% endblock %}

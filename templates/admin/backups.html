@@ -23,7 +23,7 @@
             </h3>
             <form method="post" action="{% url 'admin_backups' %}" class="space-y-4">
                 {% csrf_token %}
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
                     <div>
                         <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Account</label>
                         <select name="owner_id" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
@@ -48,6 +48,13 @@
                             {% for d in destinations %}
                             <option value="{{ d.id }}">{{ d.name }} ({{ d.dest_type|upper }})</option>
                             {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600 dark:text-slate-400">Mode</label>
+                        <select name="backup_mode" class="mt-1 w-full rounded-lg border border-gray-300 dark:border-slate-700 px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-slate-100 outline-none">
+                            <option value="full">Full</option>
+                            <option value="incremental">Incremental (Restic)</option>
                         </select>
                     </div>
                 </div>
@@ -130,7 +137,8 @@
                     <tr class="hover:bg-gray-50/60 dark:hover:bg-slate-800/40 transition">
                         <td class="px-5 py-3 font-mono text-xs font-medium text-gray-900 dark:text-slate-100">{{ b.name }}</td>
                         <td class="px-5 py-3 text-xs text-gray-600 dark:text-slate-300">
-                            {{ b.owner.username }}{% if b.website %} / {{ b.website.domain }}{% else %} (Full){% endif %}
+                            {{ b.owner.username }}{% if b.website %} / {{ b.website.domain }}{% endif %}
+                            <span class="ml-1 text-xs uppercase text-gray-400 dark:text-slate-500">{{ b.backup_mode }}</span>
                         </td>
                         <td class="px-5 py-3 text-xs text-gray-600 dark:text-slate-300">
                             {% if b.destination %}{{ b.destination.name }} ({{ b.destination.dest_type|upper }}){% else %}Local{% endif %}
