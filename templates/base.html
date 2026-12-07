@@ -26,9 +26,14 @@
         var root = document.documentElement;
         root.classList.remove('dark', 'light');
         root.classList.add(theme);
-        var schemes = ['evergreen', 'ocean', 'violet', 'slate', 'classic'];
+        var schemes = ['slate', 'evergreen', 'ocean', 'violet', 'classic'];
+        var defaultScheme = 'slate';
+        if (localStorage.getItem('w3panel-scheme-default') !== defaultScheme) {
+            localStorage.setItem('w3panel-scheme', defaultScheme);
+            localStorage.setItem('w3panel-scheme-default', defaultScheme);
+        }
         var scheme = localStorage.getItem('w3panel-scheme');
-        if (schemes.indexOf(scheme) === -1) scheme = 'evergreen';
+        if (schemes.indexOf(scheme) === -1) scheme = defaultScheme;
         root.setAttribute('data-w3-scheme', scheme);
     })();
     </script>
