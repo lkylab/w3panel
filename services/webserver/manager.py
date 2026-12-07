@@ -53,6 +53,156 @@ def _get_ols_vhosts_dir() -> Path:
     return Path(os.environ.get('W3PANEL_OLS_VHOSTS_DIR', str(_get_ols_conf_dir() / 'vhosts')))
 
 
+def _get_ols_modules_dir() -> Path:
+    return Path(os.environ.get('W3PANEL_OLS_MODULES_DIR', str(_get_lsws_base_dir() / 'modules')))
+
+
+def _ols_htaccess_source_dir() -> Path:
+    return Path(__file__).resolve().parent / 'ols_htaccess'
+
+
+def build_ols_htaccess_module() -> tuple[bool, str]:
+    """Compile w3p_htaccess.so from bundled C++ LSIAPI sources."""
+    src_dir = _ols_htaccess_source_dir()
+    so_path = src_dir / 'w3p_htaccess.so'
+    if not (src_dir / 'Makefile').exists():
+        return False, f'Module source not found at {src_dir}'
+    if not shutil.which('make') or not shutil.which('g++'):
+        if so_path.exists():
+            return True, str(so_path)
+        return False, 'g++ and make are required to compile w3p_htaccess.so'
+    try:
+        res = subprocess.run(['make', '-C', str(src_dir), 'all'], capture_output=True, text=True, timeout=60)
+        if res.returncode == 0 and so_path.exists():
+            return True, str(so_path)
+        return False, (res.stderr or res.stdout or 'Build failed').strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def install_ols_htaccess_module(build_if_missing: bool = True) -> dict:
+    """Install compiled w3p_htaccess.so into OpenLiteSpeed modules directory."""
+    src_dir = _ols_htaccess_source_dir()
+    so_src = src_dir / 'w3p_htaccess.so'
+    if not so_src.exists() and build_if_missing:
+        ok, msg = build_ols_htaccess_module()
+        if not ok:
+            return {'success': False, 'error': msg}
+    if not so_src.exists():
+        return {'success': False, 'error': f'Compiled module not found at {so_src}'}
+
+    modules_dir = _get_ols_modules_dir()
+    target_so = modules_dir / 'w3p_htaccess.so'
+    try:
+        modules_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(so_src), str(target_so))
+        os.chmod(str(target_so), 0o755)
+        return {'success': True, 'module_path': str(target_so)}
+    except (PermissionError, OSError) as exc:
+        if os.geteuid() != 0 and _has_sudo():
+            try:
+                subprocess.run(['sudo', '-n', 'mkdir', '-p', str(modules_dir)], capture_output=True, timeout=5)
+                cp_res = subprocess.run(
+                    ['sudo', '-n', 'cp', str(so_src), str(target_so)],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if cp_res.returncode == 0:
+                    subprocess.run(['sudo', '-n', 'chmod', '755', str(target_so)], capture_output=True, timeout=5)
+                    return {'success': True, 'module_path': str(target_so)}
+                return {'success': False, 'error': cp_res.stderr or cp_res.stdout}
+            except Exception as e:
+                return {'success': False, 'error': str(e)}
+        return {'success': False, 'error': str(exc)}
+
+
+def get_ols_htaccess_module_status() -> dict:
+    """Return build, install, and httpd_config.conf registration status for w3p_htaccess."""
+    src_so = _ols_htaccess_source_dir() / 'w3p_htaccess.so'
+    installed_so = _get_ols_modules_dir() / 'w3p_htaccess.so'
+    httpd_conf = _get_ols_conf_dir() / 'httpd_config.conf'
+    enabled = False
+    if _path_exists_privileged(httpd_conf):
+        enabled = 'module w3p_htaccess' in _read_privileged_file(httpd_conf)
+    return {
+        'built': src_so.exists(),
+        'installed': _path_exists_privileged(installed_so),
+        'enabled': enabled,
+        'source_so': str(src_so),
+        'installed_so': str(installed_so),
+    }
+
+
+_RESTRICTED_PHP_USER_INI_KEYS = frozenset({
+    'open_basedir', 'disable_functions', 'disable_classes', 'extension',
+    'zend_extension', 'auto_prepend_file', 'auto_append_file', 'allow_url_include',
+    'doc_root', 'user_dir', 'sendmail_path', 'engine', 'cgi.force_redirect',
+    'session.save_path', 'upload_tmp_dir', 'user_ini.filename',
+})
+
+
+def sync_htaccess_php_user_ini(website) -> dict:
+    """
+    Sync safe php_value / php_flag directives from <doc_root>/.htaccess into <doc_root>/.user.ini
+    so OpenLiteSpeed LSPHP (with LSPHP_ENABLE_USER_INI=on) applies them per-directory.
+    """
+    import shlex
+
+    username = website.owner.username if website.owner else 'w3panel'
+    doc_root = Path(website.doc_root) if website.doc_root else get_doc_root(username, website.domain, website.framework)
+    htaccess_file = doc_root / '.htaccess'
+    user_ini_file = doc_root / '.user.ini'
+    begin_marker = '; BEGIN W3PANEL HTACCESS PHP'
+    end_marker = '; END W3PANEL HTACCESS PHP'
+
+    entries = {}
+    if _path_exists_privileged(htaccess_file):
+        raw = _read_privileged_file(htaccess_file)
+        for raw_line in raw.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith('#') or line.startswith('<'):
+                continue
+            try:
+                toks = shlex.split(line, comments=True)
+            except ValueError:
+                toks = line.split()
+            if len(toks) < 3:
+                continue
+            cmd = toks[0].lower()
+            if cmd not in ('php_value', 'php_flag'):
+                continue
+            key = toks[1].strip()
+            val = toks[2].replace('\r', '').replace('\n', '').strip()
+            if not re.match(r'^[A-Za-z0-9_.]+$', key):
+                continue
+            if key.lower() in _RESTRICTED_PHP_USER_INI_KEYS:
+                continue
+            if cmd == 'php_flag':
+                val = 'On' if val.lower() in ('on', '1', 'true', 'yes') else 'Off'
+            entries[key] = val
+
+    existing_ini = _read_privileged_file(user_ini_file) if _path_exists_privileged(user_ini_file) else ''
+    pattern = re.compile(rf"\n?{re.escape(begin_marker)}.*?{re.escape(end_marker)}\n?", flags=re.DOTALL)
+    cleaned = pattern.sub('\n', existing_ini).rstrip()
+
+    if not entries:
+        if begin_marker in existing_ini:
+            if cleaned.strip():
+                _write_privileged_file(user_ini_file, cleaned + '\n')
+            else:
+                _remove_privileged_file(user_ini_file)
+        return {'success': True, 'synced_count': 0}
+
+    block_lines = [begin_marker] + [f'{k} = {v}' for k, v in entries.items()] + [end_marker]
+    new_content = (cleaned + '\n\n' if cleaned else '') + '\n'.join(block_lines) + '\n'
+    ok = _write_privileged_file(user_ini_file, new_content)
+    if ok and _has_sudo() and username and username != 'w3panel':
+        try:
+            subprocess.run(['sudo', '-n', 'chown', f'{username}:{username}', str(user_ini_file)], capture_output=True, timeout=3)
+        except Exception:
+            pass
+    return {'success': ok, 'synced_count': len(entries), 'path': str(user_ini_file)}
+
+
 def is_webserver_installed(engine: str) -> bool:
     """Return True if the specified webserver binary is installed on the host."""
     eng = normalize_webserver_choice(engine)
@@ -911,6 +1061,11 @@ def create_vhost(website, ssl_cert: str = '', ssl_key: str = '', aliases: list =
                 ssl_cert=ssl_cert,
                 ssl_key=ssl_key,
             )
+        if framework != 'nodejs':
+            try:
+                sync_htaccess_php_user_ini(website)
+            except Exception as e:
+                logger.debug(f"Could not sync .user.ini for {domain}: {e}")
 
     else:
         vhost_config = _generate_nginx_config(
@@ -1533,6 +1688,7 @@ websocketProxy {{
   maxConns                35
   env                     PHP_LSAPI_CHILDREN=35
   env                     LSAPI_AVOID_FORK=200M
+  env                     LSPHP_ENABLE_USER_INI=on
   initTimeout             60
   retryTimeout            0
   persistConn             1
@@ -1715,6 +1871,22 @@ def _sync_openlitespeed_httpd_config(
 
     _upsert_ols_managed_block('W3PANEL MANAGED', "\n\n".join(managed_parts))
 
+    installed_so = _get_ols_modules_dir() / 'w3p_htaccess.so'
+    if _path_exists_privileged(installed_so):
+        mod_block = (
+            "module w3p_htaccess {\n"
+            "  ls_enabled              1\n"
+            "  htaccess_cache_ttl      2000\n"
+            "  htaccess_max_depth      16\n"
+            "}"
+        )
+        _upsert_ols_managed_block('W3PANEL HTACCESS MODULE', mod_block)
+    else:
+        httpd_conf = ols_conf_dir / 'httpd_config.conf'
+        existing_conf = _read_privileged_file(httpd_conf) if _path_exists_privileged(httpd_conf) else ''
+        if '# BEGIN W3PANEL HTACCESS MODULE' in existing_conf:
+            _upsert_ols_managed_block('W3PANEL HTACCESS MODULE', '')
+
 
 def ensure_webserver_configured(engine: str) -> dict:
     """Ensure required modules, permissions, and base config for the target web server."""
@@ -1733,8 +1905,11 @@ def ensure_webserver_configured(engine: str) -> dict:
     if eng == 'openlitespeed':
         if prefix is not None:
             subprocess.run(prefix + ['usermod', '-aG', 'www-data', 'nobody'], capture_output=True, timeout=5)
+        mod_res = install_ols_htaccess_module(build_if_missing=True)
+        if not mod_res.get('success'):
+            logger.debug(f"w3p_htaccess module install skipped: {mod_res.get('error')}")
         _sync_openlitespeed_httpd_config()
-        return {'success': True, 'webserver': 'openlitespeed'}
+        return {'success': True, 'webserver': 'openlitespeed', 'htaccess_module': mod_res}
 
     return {'success': True, 'webserver': 'nginx'}
 

@@ -33,6 +33,7 @@ class IsolatedWebserverEnvMixin:
             'W3PANEL_APACHE_CONF_DIR': str(root / 'apache2' / 'conf-enabled'),
             'W3PANEL_OLS_CONF_DIR': str(root / 'lsws' / 'conf'),
             'W3PANEL_OLS_VHOSTS_DIR': str(root / 'lsws' / 'conf' / 'vhosts'),
+            'W3PANEL_OLS_MODULES_DIR': str(root / 'lsws' / 'modules'),
             'W3PANEL_PHP_POOL_DIR': str(root / 'php'),
             'W3PANEL_SSL_DIR': str(root / 'ssl'),
         }
@@ -437,6 +438,7 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertLess(cmds.index('systemctl disable --now nginx'), cmds.index('systemctl enable --now lshttpd'))
         self.assertLess(cmds.index('systemctl disable --now apache2'), cmds.index('systemctl enable --now lshttpd'))
 
+    @patch('apps.admin.views.is_php_runtime_installed', return_value=False)
     @patch('services.webserver.switch_webserver', return_value={'success': True, 'webserver': 'openlitespeed'})
     @patch('services.webserver.install_openlitespeed_repo', return_value=(True, 'OLS repo ready'))
     @patch('apps.admin.views._stream_cmd', side_effect=lambda args: iter(['>> [SIMULATION] OK']))
@@ -445,7 +447,7 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
     @patch('apps.admin.views.get_installed_dpkg_packages', return_value=['nginx', 'php8.3-fpm'])
     @patch('apps.admin.views.get_available_apt_packages', return_value=['openlitespeed', 'apache2'])
     @patch('apps.admin.views.subprocess.run', return_value=MagicMock(returncode=0, stdout='active\n', stderr=''))
-    def test_w3packager_switches_webserver(self, mock_sub, mock_avail, mock_pkgs, mock_vers, mock_priv, mock_stream, mock_ols_repo, mock_switch):
+    def test_w3packager_switches_webserver(self, mock_sub, mock_avail, mock_pkgs, mock_vers, mock_priv, mock_stream, mock_ols_repo, mock_switch, mock_php_inst):
         self._login_as(self.admin)
         SystemSetting.set('webserver_choice', 'nginx')
 
@@ -557,3 +559,56 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
             with patch('services.webserver.manager.subprocess.run', return_value=MagicMock(returncode=2, stdout='[ERROR] bad config\n', stderr='')):
                 ok, _ = _test_webserver_config('openlitespeed')
                 self.assertFalse(ok)
+
+    def test_ols_htaccess_module_install_and_registration(self):
+        from services.webserver import (
+            install_ols_htaccess_module,
+            get_ols_htaccess_module_status,
+            ensure_webserver_configured,
+            create_vhost,
+            get_vhost_path,
+        )
+
+        SystemSetting.set('webserver_choice', 'openlitespeed')
+        inst = install_ols_htaccess_module(build_if_missing=True)
+        self.assertTrue(inst.get('success'), inst)
+        target_so = Path(self.env_dirs['W3PANEL_OLS_MODULES_DIR']) / 'w3p_htaccess.so'
+        self.assertTrue(target_so.exists())
+
+        with patch('services.webserver.manager._has_sudo', return_value=False):
+            ensure_webserver_configured('openlitespeed')
+        httpd_conf = (Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf').read_text()
+        self.assertIn('module w3p_htaccess {', httpd_conf)
+        self.assertIn('ls_enabled              1', httpd_conf)
+
+        st = get_ols_htaccess_module_status()
+        self.assertTrue(st['built'])
+        self.assertTrue(st['installed'])
+        self.assertTrue(st['enabled'])
+
+        with patch('services.webserver.manager.reload_webserver', return_value=True), \
+             patch('services.webserver.manager._has_sudo', return_value=False):
+            create_vhost(self.site)
+        vh_text = get_vhost_path('bobsite.test', 'openlitespeed').read_text()
+        self.assertIn('LSPHP_ENABLE_USER_INI=on', vh_text)
+
+    def test_sync_htaccess_php_user_ini_filters_restricted_directives(self):
+        from services.webserver import sync_htaccess_php_user_ini
+
+        doc_root = Path(self.site.doc_root)
+        (doc_root / '.user.ini').write_text('custom_user_setting = keepme\n')
+        (doc_root / '.htaccess').write_text(
+            'php_value memory_limit 512M\n'
+            'php_flag display_errors Off\n'
+            'php_value open_basedir /etc\n'
+            'php_admin_value disable_functions ""\n'
+        )
+        res = sync_htaccess_php_user_ini(self.site)
+        self.assertTrue(res['success'])
+        self.assertEqual(res['synced_count'], 2)
+        ini_text = (doc_root / '.user.ini').read_text()
+        self.assertIn('custom_user_setting = keepme', ini_text)
+        self.assertIn('memory_limit = 512M', ini_text)
+        self.assertIn('display_errors = Off', ini_text)
+        self.assertNotIn('open_basedir', ini_text)
+        self.assertNotIn('disable_functions', ini_text)
