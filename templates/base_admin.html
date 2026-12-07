@@ -4,17 +4,14 @@
 {% block title %}{% block page_title %}Dashboard{% endblock %} — W3Host Manager{% endblock %}
 
 {% block extra_css %}
-<script>
-tailwind.config = { darkMode: 'class' }
-</script>
-<script src="https://cdn.tailwindcss.com"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css">
+<link rel="stylesheet" href="{% static 'css/tailwind.css' %}">
+<link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}">
+<script defer src="{% static 'vendor/alpine/alpine.min.js' %}"></script>
 <style>[x-cloak]{display:none!important}</style>
 {% endblock %}
 
 {% block body %}
-<div x-data="{ sidebarOpen: true, searchFilter: '' }" class="flex flex-col min-h-screen bg-slate-100 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] transition-colors duration-200">
+<div x-data="{ sidebarOpen: window.innerWidth >= 1024, searchFilter: '' }" class="flex flex-col min-h-screen bg-slate-100 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] transition-colors duration-200">
 
     <!-- Top Host Header -->
     <header class="sticky top-0 z-40 border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur transition-colors duration-200">
@@ -39,10 +36,10 @@ tailwind.config = { darkMode: 'class' }
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[140px]">{{ system.hostname|default:"localhost" }}</span>
                     </span>
                     {% if system.ip %}
-                    <span class="inline-flex items-center gap-1.5 shrink-0" title="Server IP: {{ system.ip }}">
+                    <button type="button" data-w3-copy="{{ system.ip }}" class="inline-flex items-center gap-1.5 shrink-0 hover:text-blue-600 dark:hover:text-indigo-400 transition" title="Click to copy IP: {{ system.ip }}">
                         <i class="ti ti-world text-sm text-slate-500 dark:text-[#a5adc7]"></i>
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">{{ system.ip }}</span>
-                    </span>
+                    </button>
                     {% endif %}
                     <span class="inline-flex items-center gap-1.5 min-w-0" title="Operating System: {{ system.os|default:'Linux' }}">
                         <i class="ti ti-building-community text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
@@ -74,7 +71,15 @@ tailwind.config = { darkMode: 'class' }
             </div>
 
             <!-- Host Server Metrics & Controls -->
-            <div class="flex items-center gap-3 sm:gap-5 text-xs shrink-0">
+            <div class="flex items-center gap-2 sm:gap-4 text-xs shrink-0">
+                <!-- Command Palette -->
+                <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
+                    <i class="ti ti-search text-base"></i>
+                </button>
+
+                <!-- Color Scheme -->
+                {% include "partials/scheme_picker.html" %}
+
                 <!-- Theme Toggle -->
                 <button type="button" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle dark/light theme">
                     <i class="ti ti-moon text-base"></i>
@@ -123,8 +128,9 @@ tailwind.config = { darkMode: 'class' }
 
     <div class="flex flex-1 min-h-0">
         {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
+        <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 top-14 z-20 bg-slate-950/50 lg:hidden"></div>
         <!-- W3Host Sidebar -->
-        <aside class="fixed top-14 bottom-0 left-0 z-30 flex w-64 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-all duration-200" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'">
+        <aside class="fixed top-14 bottom-0 left-0 z-30 flex w-64 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-transform duration-200" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'">
             <!-- Search Features Input -->
             <div class="p-2.5 border-b border-slate-800/80 bg-slate-950/30">
                 <div class="relative">
@@ -175,9 +181,10 @@ tailwind.config = { darkMode: 'class' }
         {% endif %}
 
         <!-- Main Content Area -->
-        <div class="flex-1 flex flex-col min-w-0{% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %} ml-64{% endif %}">
+        <div class="flex-1 flex flex-col min-w-0{% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %} lg:ml-64{% endif %}">
             <!-- Page Content -->
-            <main class="p-6">
+            <main class="p-4 sm:p-6">
+                {% block breadcrumb %}{% endblock %}
                 {% if messages %}
                 <div class="space-y-3 mb-6">
                     {% for msg in messages %}
@@ -198,6 +205,7 @@ tailwind.config = { darkMode: 'class' }
         </div>
     </div>
 </div>
+{% include "partials/ui_overlays.html" %}
 
 <script>
 (function() {

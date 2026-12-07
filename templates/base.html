@@ -7,15 +7,8 @@
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
     <title>{% block title %}W3Panel{% endblock %} — W3Panel</title>
     
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    
-    <!-- Phosphor Icons -->
-    <script src="https://unpkg.com/@phosphor-icons/web@2.0.3"></script>
-    
-    <!-- Theme CSS -->
+    <!-- Self-hosted Fonts & Theme CSS -->
+    <link rel="stylesheet" href="{% static 'vendor/fonts/fonts.css' %}">
     <link rel="stylesheet" href="{% static 'css/theme.css' %}">
 
     <script>
@@ -33,10 +26,17 @@
         var root = document.documentElement;
         root.classList.remove('dark', 'light');
         root.classList.add(theme);
+        var schemes = ['default', 'evergreen', 'ocean', 'violet', 'slate'];
+        var scheme = localStorage.getItem('w3panel-scheme');
+        if (schemes.indexOf(scheme) === -1) scheme = 'default';
+        root.setAttribute('data-w3-scheme', scheme);
     })();
     </script>
 
     {% block extra_css %}{% endblock %}
+    {% if panel_custom_css %}
+    <style id="w3panel-custom-css">{{ panel_custom_css|safe }}</style>
+    {% endif %}
 </head>
 <body>
     {% block body %}{% endblock %}
@@ -108,6 +108,7 @@
         });
     </script>
     
+    <script defer src="{% static 'js/w3ui.js' %}"></script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

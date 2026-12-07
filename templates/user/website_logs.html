@@ -6,30 +6,7 @@
 
 {% block content %}
 <div class="space-y-6">
-    <!-- Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-            <div class="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                <a href="{% url 'user_websites' %}" class="hover:text-[#ff6c2c] transition">Domains</a>
-                <i class="ti ti-chevron-right text-[10px]"></i>
-                <a href="{% url 'user_website_manage' site.id %}" class="hover:text-[#ff6c2c] transition">{{ site.domain }}</a>
-                <i class="ti ti-chevron-right text-[10px]"></i>
-                <span class="text-slate-800 font-semibold">Web Logs</span>
-            </div>
-            <h2 class="text-xl font-bold text-slate-900 flex items-center gap-2.5">
-                <i class="ti ti-file-text text-[#ff6c2c]"></i>
-                HTTP Logs — {{ site.domain }}
-            </h2>
-        </div>
-        <div class="flex items-center gap-2">
-            <a href="{% url 'user_website_vhost' site.id %}" class="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold uppercase tracking-wider transition">
-                <i class="ti ti-code"></i> VHost Editor
-            </a>
-            <a href="{% url 'user_website_manage' site.id %}" class="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 rounded-lg text-xs font-semibold uppercase tracking-wider transition">
-                <i class="ti ti-arrow-left"></i> Manage
-            </a>
-        </div>
-    </div>
+    {% include "partials/site_workspace_tabs.html" with tab_mode="logs" %}
 
     <!-- Log Type Selector Tabs -->
     <div class="flex items-center justify-between border-b border-slate-200 pb-2">

@@ -1,0 +1,82 @@
+<!-- Shared Per-Domain Workspace Header & Tabs -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div>
+        <div class="flex items-center gap-2 text-xs text-slate-500 mb-1">
+            <a href="{% url 'user_websites' %}" class="hover:text-[#ff6c2c] transition">Domains</a>
+            <i class="ti ti-chevron-right text-[10px]"></i>
+            <span class="text-slate-800 dark:text-[#e8eaf2] font-medium">{{ site.domain }}</span>
+        </div>
+        <h2 class="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+            {{ site.domain }}
+            {% if site.is_active %}
+            <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                <span class="size-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Active
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
+                Disabled
+            </span>
+            {% endif %}
+            <span class="text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 dark:bg-[#1c2031] px-2 py-0.5 rounded-full">
+                {% if site.framework == 'nodejs' %}Node.js :{{ site.port|default:3000 }}{% else %}PHP {{ site.php_version }}{% endif %}
+            </span>
+        </h2>
+    </div>
+    <div class="flex items-center gap-2 flex-wrap">
+        <a href="http://{{ site.domain }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold uppercase tracking-wider transition">
+            <i class="ti ti-external-link"></i> Visit
+        </a>
+        <a href="/filemanager/?path={{ filemanager_path|urlencode }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#ff6c2c] hover:bg-[#e0561b] text-white rounded-lg text-xs font-bold uppercase tracking-wider shadow-sm transition">
+            <i class="ti ti-folder"></i> File Manager
+        </a>
+    </div>
+</div>
+
+<!-- Tab Strip -->
+<div class="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 dark:border-[#262b42] pb-2 text-xs font-semibold">
+    {% if tab_mode == 'manage' %}
+    <button type="button" @click="activeTab = 'overview'"
+            :class="activeTab === 'overview' ? 'bg-[#ff6c2c] text-white shadow-xs' : 'text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]'"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition whitespace-nowrap">
+        <i class="ti ti-layout-grid"></i> Overview
+    </button>
+    <button type="button" @click="activeTab = 'config'"
+            :class="activeTab === 'config' ? 'bg-[#ff6c2c] text-white shadow-xs' : 'text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]'"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition whitespace-nowrap">
+        <i class="ti ti-settings"></i> Configuration
+    </button>
+    {% if site.framework == 'nodejs' %}
+    <button type="button" @click="activeTab = 'daemon'"
+            :class="activeTab === 'daemon' ? 'bg-[#ff6c2c] text-white shadow-xs' : 'text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]'"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition whitespace-nowrap">
+        <i class="ti ti-cpu"></i> Daemon
+    </button>
+    {% endif %}
+    <button type="button" @click="activeTab = 'releases'"
+            :class="activeTab === 'releases' ? 'bg-[#ff6c2c] text-white shadow-xs' : 'text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]'"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition whitespace-nowrap">
+        <i class="ti ti-rocket"></i> Releases
+    </button>
+    {% else %}
+    <a href="{% url 'user_website_manage' site.id %}?tab=overview" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] transition whitespace-nowrap">
+        <i class="ti ti-layout-grid"></i> Overview
+    </a>
+    <a href="{% url 'user_website_manage' site.id %}?tab=config" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] transition whitespace-nowrap">
+        <i class="ti ti-settings"></i> Configuration
+    </a>
+    {% if site.framework == 'nodejs' %}
+    <a href="{% url 'user_website_manage' site.id %}?tab=daemon" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] transition whitespace-nowrap">
+        <i class="ti ti-cpu"></i> Daemon
+    </a>
+    {% endif %}
+    <a href="{% url 'user_website_manage' site.id %}?tab=releases" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] transition whitespace-nowrap">
+        <i class="ti ti-rocket"></i> Releases
+    </a>
+    {% endif %}
+    <a href="{% url 'user_website_vhost' site.id %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition whitespace-nowrap {% if tab_mode == 'vhost' %}bg-[#ff6c2c] text-white shadow-xs{% else %}text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]{% endif %}">
+        <i class="ti ti-code"></i> VHost Editor
+    </a>
+    <a href="{% url 'user_website_logs' site.id %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition whitespace-nowrap {% if tab_mode == 'logs' %}bg-[#ff6c2c] text-white shadow-xs{% else %}text-slate-600 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]{% endif %}">
+        <i class="ti ti-file-text"></i> Web Logs
+    </a>
+</div>

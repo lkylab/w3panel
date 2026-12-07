@@ -1380,7 +1380,14 @@ def admin_settings(request):
             SystemSetting.set('admin_email', admin_email)
         SystemSetting.set('default_php', default_php)
         SystemSetting.set('api_rate_limit', api_rate_limit)
-        
+
+        if 'custom_css' in request.POST:
+            custom_css = request.POST.get('custom_css', '')
+            if '<' in custom_css:
+                messages.error(request, 'Custom CSS cannot contain "<" characters.')
+                return redirect('admin_settings')
+            SystemSetting.set('custom_css', custom_css.strip())
+
         messages.success(request, 'Basic WebHost settings saved successfully.')
         return redirect('admin_settings')
 
@@ -1397,6 +1404,7 @@ def admin_settings(request):
         'admin_email': SystemSetting.get('admin_email', f'admin@{hostname}'),
         'default_php': SystemSetting.get('default_php', '8.3'),
         'api_rate_limit': SystemSetting.get('api_rate_limit', '50'),
+        'custom_css': SystemSetting.get('custom_css', ''),
         'panel_version': get_panel_version(),
         'initial_completed': SystemSetting.get('initial_setup_completed', 'false') == 'true',
     })

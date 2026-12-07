@@ -1,0 +1,14 @@
+<!-- Command Palette Overlay (Ctrl/Cmd-K) -->
+<div id="w3-cmdk-overlay" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4" role="dialog" aria-modal="true" aria-label="Quick Navigation">
+    <div class="w-full max-w-lg rounded-xl border border-slate-200 dark:border-[#262b42] bg-white dark:bg-[#151726] shadow-2xl overflow-hidden">
+        <div class="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 dark:border-[#262b42]">
+            <i class="ti ti-search text-slate-400 dark:text-[#70789a] text-base shrink-0"></i>
+            <input id="w3-cmdk-input" type="text" autocomplete="off" placeholder="Jump to page or action…"
+                   class="w-full bg-transparent text-sm text-slate-900 dark:text-[#e8eaf2] placeholder-slate-400 dark:placeholder-[#70789a] outline-none">
+            <kbd class="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono text-slate-400 dark:text-[#a5adc7] border border-slate-200 dark:border-[#262b42] rounded">ESC</kbd>
+        </div>
+        <div id="w3-cmdk-results" class="max-h-80 overflow-y-auto p-2 space-y-0.5"></div>
+        <div id="w3-cmdk-empty" class="hidden px-4 py-8 text-center text-xs text-slate-400 dark:text-[#70789a]">No matching items</div>
+    </div>
+</div>
+<div id="w3-toast-host" class="w3-toast-host" aria-live="polite"></div>

@@ -585,6 +585,7 @@ def user_website_vhost(request, website_id):
     return render(request, 'user/website_vhost.html', {
         **sidebar_ctx,
         'site': site,
+        'filemanager_path': _get_filemanager_path(request.panel_user, site.doc_root, site.domain),
         'vhost_content': vhost_content,
         'vhost_path': vhost_path,
         'is_nginx_installed': sidebar_ctx['is_webserver_ready'],
@@ -603,6 +604,7 @@ def user_website_logs(request, website_id):
     return render(request, 'user/website_logs.html', {
         **_user_sidebar_context(request, 'websites'),
         'site': site,
+        'filemanager_path': _get_filemanager_path(request.panel_user, site.doc_root, site.domain),
         'log_type': log_type,
         'logs': logs,
     })

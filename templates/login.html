@@ -10,8 +10,8 @@ Sign In — W3Client Portal
 {% endblock %}
 
 {% block extra_css %}
-<script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css">
+<link rel="stylesheet" href="{% static 'css/tailwind.css' %}">
+<link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}">
 <style>
 html, body { margin: 0; padding: 0; }
 html.dark, html.dark body { background-color: #0b0d14; color: #f8fafc; }

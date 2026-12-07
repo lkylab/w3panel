@@ -38,3 +38,6 @@ Thumbs.db
 local_settings.py
 .w3panel_commit
 .w3panel_version
+
+# Frontend build deps (compiled output lives in static/)
+frontend/node_modules/

@@ -4,12 +4,9 @@
 {% block title %}{% block page_title %}Dashboard{% endblock %} — W3Client Portal{% endblock %}
 
 {% block extra_css %}
-<script>
-tailwind.config = { darkMode: 'class' }
-</script>
-<script src="https://cdn.tailwindcss.com"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css">
+<link rel="stylesheet" href="{% static 'css/tailwind.css' %}">
+<link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}">
+<script defer src="{% static 'vendor/alpine/alpine.min.js' %}"></script>
 <style>
 [x-cloak]{display:none!important}
 :root {
@@ -20,11 +17,12 @@ tailwind.config = { darkMode: 'class' }
 {% endblock %}
 
 {% block body %}
-<div x-data="{ sidebarOpen: true, toolSearch: '' }" class="flex min-h-screen bg-slate-100/70 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] flex-col transition-colors duration-200">
+<div x-data="{ sidebarOpen: window.innerWidth >= 1024, toolSearch: '' }" class="flex min-h-screen bg-slate-100/70 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] flex-col transition-colors duration-200">
 
     <div class="flex flex-1 min-h-0">
+        <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"></div>
         <!-- W3Client Sidebar Navigation -->
-        <aside class="fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-slate-200 dark:border-[#262b42] bg-white dark:bg-[#101322] transition-all duration-200" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'">
+        <aside class="fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-slate-200 dark:border-[#262b42] bg-white dark:bg-[#101322] transition-transform duration-200" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'">
             <div class="flex h-14 items-center justify-between border-b border-slate-200 dark:border-[#262b42] px-5">
                 <a href="/" class="flex items-center gap-2 font-black text-slate-900 dark:text-[#e8eaf2] tracking-tight text-base">
                     <div class="size-7 rounded-lg bg-[#ff6c2c] flex items-center justify-center text-white font-black text-xs shadow-xs">
@@ -71,7 +69,7 @@ tailwind.config = { darkMode: 'class' }
         </aside>
 
         <!-- Main Workspace -->
-        <div class="flex-1 ml-60 flex flex-col min-w-0">
+        <div class="flex-1 lg:ml-60 flex flex-col min-w-0">
             <!-- User Top Bar -->
             <header class="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur px-6 transition-colors duration-200">
                 <div class="flex items-center gap-4 flex-1 max-w-lg">
@@ -84,7 +82,15 @@ tailwind.config = { darkMode: 'class' }
                     </div>
                 </div>
 
-                <div class="flex items-center gap-4 text-xs">
+                <div class="flex items-center gap-2 sm:gap-3 text-xs">
+                    <!-- Command Palette -->
+                    <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
+                        <i class="ti ti-command text-base"></i>
+                    </button>
+
+                    <!-- Color Scheme -->
+                    {% include "partials/scheme_picker.html" %}
+
                     <!-- Theme Toggle -->
                     <button type="button" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle dark/light theme">
                         <i class="ti ti-moon text-base"></i>
@@ -118,10 +124,11 @@ tailwind.config = { darkMode: 'class' }
             </div>
 
             <!-- Page Content -->
-            <main class="flex-1 p-6">
+            <main class="flex-1 p-4 sm:p-6">
                 {% block content %}{% endblock %}
             </main>
         </div>
     </div>
 </div>
+{% include "partials/ui_overlays.html" %}
 {% endblock %}

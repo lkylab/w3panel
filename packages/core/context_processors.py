@@ -2,8 +2,17 @@
 W3Panel v2 — Context Processors
 Inject global state into templates.
 """
+import re
 from packages.core.models import SystemSetting
 from packages.core.version import get_panel_version
+
+
+def sanitize_custom_css(raw: str) -> str:
+    """Prevent HTML tag breakout (e.g., </style><script>) inside <style> blocks."""
+    if not raw:
+        return ''
+    cleaned = re.sub(r'</?\s*style\b[^>]*>', '', raw, flags=re.IGNORECASE)
+    return cleaned.replace('<', '')
 
 
 def panel_context(request):
@@ -36,6 +45,7 @@ def panel_context(request):
         'admin_panel_url': admin_panel_url,
         'initial_setup_completed': SystemSetting.get('initial_setup_completed', 'false') == 'true',
         'panel_version': get_panel_version(),
+        'panel_custom_css': sanitize_custom_css(SystemSetting.get('custom_css', '')),
     }
 
 
