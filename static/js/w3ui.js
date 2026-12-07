@@ -5,10 +5,10 @@
 (function () {
     'use strict';
 
-    var SCHEMES = ['default', 'evergreen', 'ocean', 'violet', 'slate'];
+    var SCHEMES = ['evergreen', 'ocean', 'violet', 'slate', 'classic'];
 
     function applyScheme(scheme) {
-        var normalized = SCHEMES.indexOf(scheme) !== -1 ? scheme : 'default';
+        var normalized = SCHEMES.indexOf(scheme) !== -1 ? scheme : 'evergreen';
         document.documentElement.setAttribute('data-w3-scheme', normalized);
         try {
             localStorage.setItem('w3panel-scheme', normalized);
@@ -122,7 +122,7 @@
 
     document.addEventListener('DOMContentLoaded', function () {
         // Sync active color scheme buttons
-        var currentScheme = document.documentElement.getAttribute('data-w3-scheme') || 'default';
+        var currentScheme = document.documentElement.getAttribute('data-w3-scheme') || 'evergreen';
         applyScheme(currentScheme);
 
         // Color scheme popover
@@ -150,7 +150,7 @@
 
         window.addEventListener('storage', function (e) {
             if (e.key === 'w3panel-scheme') {
-                applyScheme(e.newValue || 'default');
+                applyScheme(e.newValue || 'evergreen');
             } else if (e.key === 'w3panel-theme' && typeof window.updateThemeUI === 'function') {
                 window.updateThemeUI(e.newValue || 'light');
             }

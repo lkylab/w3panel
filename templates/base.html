@@ -26,9 +26,9 @@
         var root = document.documentElement;
         root.classList.remove('dark', 'light');
         root.classList.add(theme);
-        var schemes = ['default', 'evergreen', 'ocean', 'violet', 'slate'];
+        var schemes = ['evergreen', 'ocean', 'violet', 'slate', 'classic'];
         var scheme = localStorage.getItem('w3panel-scheme');
-        if (schemes.indexOf(scheme) === -1) scheme = 'default';
+        if (schemes.indexOf(scheme) === -1) scheme = 'evergreen';
         root.setAttribute('data-w3-scheme', scheme);
     })();
     </script>

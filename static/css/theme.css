@@ -1497,92 +1497,224 @@ html.dark .border-\[#e5e7eb\], html.dark .border-\[#c9d7e1\] { border-color: var
 html.dark .border-\[#fde047\] { border-color: rgba(234,179,8,0.45) !important; }
 
 /* ==========================================================================
-   COLOR SCHEMES (evergreen, ocean, violet, slate) + UI OVERLAYS
+   COLOR SCHEMES (evergreen default, ocean, violet, slate, classic) + UI OVERLAYS
    ========================================================================== */
 html[data-w3-scheme="evergreen"] {
     --w3-accent: #194b33;
     --w3-accent-hover: #103825;
-    --w3-accent-soft: rgba(25, 75, 51, 0.12);
+    --w3-accent-soft: #dceddc;
     --w3-orange: #194b33;
     --accent-primary: #194b33;
     --accent-hover: #103825;
+    --bg-primary: #faf7f0;
+    --bg-secondary: #fffdf9;
+    --bg-sidebar: #f4f2e9;
+    --w3-admin-sidebar: #0f2419;
+    --w3-admin-sidebar-hover: #183526;
+    --w3-admin-sidebar-border: #1e3a2b;
+    --w3-surface-muted: #f2f1e9;
+    --w3-header-bg: rgba(255, 253, 249, 0.96);
+    --border-color: #dce1d5;
 }
 html.dark[data-w3-scheme="evergreen"] {
-    --w3-accent: #22c55e;
-    --w3-accent-hover: #16a34a;
-    --w3-accent-soft: rgba(34, 197, 94, 0.16);
+    --w3-accent: #15803d;
+    --w3-accent-hover: #166534;
+    --w3-accent-soft: #24392a;
     --w3-orange: #22c55e;
     --accent-primary: #22c55e;
     --accent-hover: #16a34a;
+    --bg-primary: #0c1912;
+    --bg-secondary: #17251d;
+    --bg-sidebar: #102017;
+    --w3-admin-sidebar: #0a1610;
+    --w3-admin-sidebar-hover: #16291e;
+    --w3-admin-sidebar-border: #23382b;
+    --w3-surface-muted: #1c2d22;
+    --w3-header-bg: rgba(23, 37, 29, 0.96);
+    --border-color: #304234;
 }
 
 html[data-w3-scheme="ocean"] {
     --w3-accent: #0055cc;
     --w3-accent-hover: #0044a3;
-    --w3-accent-soft: rgba(0, 85, 204, 0.12);
+    --w3-accent-soft: #e5eeff;
     --w3-orange: #0055cc;
     --accent-primary: #0055cc;
     --accent-hover: #0044a3;
+    --bg-primary: #f4f7fc;
+    --bg-secondary: #ffffff;
+    --bg-sidebar: #eef3fa;
+    --w3-admin-sidebar: #0b1c36;
+    --w3-admin-sidebar-hover: #132a4f;
+    --w3-admin-sidebar-border: #1e3a66;
+    --w3-surface-muted: #eef3fa;
+    --w3-header-bg: rgba(255, 255, 255, 0.96);
+    --border-color: #d6e0f0;
 }
 html.dark[data-w3-scheme="ocean"] {
-    --w3-accent: #38bdf8;
-    --w3-accent-hover: #0ea5e9;
-    --w3-accent-soft: rgba(56, 189, 248, 0.16);
-    --w3-orange: #0ea5e9;
-    --accent-primary: #0ea5e9;
-    --accent-hover: #0284c7;
+    --w3-accent: #0284c7;
+    --w3-accent-hover: #0369a1;
+    --w3-accent-soft: #1a2c47;
+    --w3-orange: #38bdf8;
+    --accent-primary: #38bdf8;
+    --accent-hover: #0ea5e9;
+    --bg-primary: #0c1320;
+    --bg-secondary: #141e30;
+    --bg-sidebar: #101929;
+    --w3-admin-sidebar: #09101c;
+    --w3-admin-sidebar-hover: #172338;
+    --w3-admin-sidebar-border: #22324d;
+    --w3-surface-muted: #1a263b;
+    --w3-header-bg: rgba(20, 30, 48, 0.96);
+    --border-color: #293a57;
 }
 
 html[data-w3-scheme="violet"] {
     --w3-accent: #6941c6;
     --w3-accent-hover: #53389e;
-    --w3-accent-soft: rgba(105, 65, 198, 0.12);
+    --w3-accent-soft: #eee7fa;
     --w3-orange: #6941c6;
     --accent-primary: #6941c6;
     --accent-hover: #53389e;
+    --bg-primary: #f7f5fc;
+    --bg-secondary: #ffffff;
+    --bg-sidebar: #f1edf9;
+    --w3-admin-sidebar: #1a1230;
+    --w3-admin-sidebar-hover: #271b47;
+    --w3-admin-sidebar-border: #36265e;
+    --w3-surface-muted: #f2eef9;
+    --w3-header-bg: rgba(255, 255, 255, 0.96);
+    --border-color: #e3dbf2;
 }
 html.dark[data-w3-scheme="violet"] {
-    --w3-accent: #7c3aed;
-    --w3-accent-hover: #6d28d9;
-    --w3-accent-soft: rgba(124, 58, 237, 0.18);
-    --w3-orange: #7c3aed;
-    --accent-primary: #7c3aed;
-    --accent-hover: #6d28d9;
+    --w3-accent: #6d28d9;
+    --w3-accent-hover: #5b21b6;
+    --w3-accent-soft: #2a2147;
+    --w3-orange: #a78bfa;
+    --accent-primary: #a78bfa;
+    --accent-hover: #8b5cf6;
+    --bg-primary: #100e1c;
+    --bg-secondary: #19162b;
+    --bg-sidebar: #141224;
+    --w3-admin-sidebar: #0d0b17;
+    --w3-admin-sidebar-hover: #211c38;
+    --w3-admin-sidebar-border: #2e284d;
+    --w3-surface-muted: #211d36;
+    --w3-header-bg: rgba(25, 22, 43, 0.96);
+    --border-color: #322b52;
 }
 
 html[data-w3-scheme="slate"] {
     --w3-accent: #334155;
     --w3-accent-hover: #1e293b;
-    --w3-accent-soft: rgba(51, 65, 85, 0.12);
+    --w3-accent-soft: #e2e8f0;
     --w3-orange: #334155;
     --accent-primary: #334155;
     --accent-hover: #1e293b;
+    --bg-primary: #f4f5f7;
+    --bg-secondary: #ffffff;
+    --bg-sidebar: #edf0f3;
+    --w3-admin-sidebar: #14181f;
+    --w3-admin-sidebar-hover: #1f2530;
+    --w3-admin-sidebar-border: #2c3442;
+    --w3-surface-muted: #eef1f4;
+    --w3-header-bg: rgba(255, 255, 255, 0.96);
+    --border-color: #d8dee6;
 }
 html.dark[data-w3-scheme="slate"] {
     --w3-accent: #475569;
     --w3-accent-hover: #334155;
-    --w3-accent-soft: rgba(148, 163, 184, 0.16);
-    --w3-orange: #475569;
-    --accent-primary: #475569;
-    --accent-hover: #334155;
+    --w3-accent-soft: #262d3a;
+    --w3-orange: #94a3b8;
+    --accent-primary: #94a3b8;
+    --accent-hover: #cbd5e1;
+    --bg-primary: #111318;
+    --bg-secondary: #1a1d24;
+    --bg-sidebar: #15181e;
+    --w3-admin-sidebar: #0e1014;
+    --w3-admin-sidebar-hover: #21252e;
+    --w3-admin-sidebar-border: #2c323d;
+    --w3-surface-muted: #21252e;
+    --w3-header-bg: rgba(26, 29, 36, 0.96);
+    --border-color: #2f3542;
 }
 
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .bg-blue-600,
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .bg-\[\#ff6c2c\],
-html.dark[data-w3-scheme]:not([data-w3-scheme="default"]) .dark\:bg-\[\#6366f1\] {
+/* Full surface & accent harmonization when using Evergreen/Ocean/Violet/Slate */
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) body,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-slate-100,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-slate-100\/70,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .dark\:bg-\[\#0b0d14\] {
+    background-color: var(--bg-primary) !important;
+}
+
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) header.sticky,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) header.sticky.bg-white\/95,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) header.sticky {
+    background-color: var(--w3-header-bg) !important;
+    border-color: var(--border-color) !important;
+}
+
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-white,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-white,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .dark\:bg-\[\#151726\] {
+    background-color: var(--bg-secondary) !important;
+}
+
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-slate-50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-slate-50\/50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-slate-50\/70,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-gray-50 {
+    background-color: var(--w3-surface-muted) !important;
+}
+
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .border-slate-200,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .border-slate-200\/60,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .border-slate-200\/80,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .border-slate-100,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .border-gray-200,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .border-gray-100 {
+    border-color: var(--border-color) !important;
+}
+
+/* Admin Sidebar (deep tinted surface) */
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) aside.bg-slate-900 {
+    background-color: var(--w3-admin-sidebar) !important;
+    border-color: var(--w3-admin-sidebar-border) !important;
+}
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) aside.bg-slate-900 .hover\:bg-slate-800:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) aside.bg-slate-900 .hover\:bg-slate-800\/80:hover {
+    background-color: var(--w3-admin-sidebar-hover) !important;
+}
+
+/* User Sidebar (tinted sidebar surface + soft highlight) */
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) aside.bg-white {
+    background-color: var(--bg-sidebar) !important;
+    border-color: var(--border-color) !important;
+}
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) aside.bg-white nav a.bg-orange-50\/70 {
+    background-color: var(--w3-accent-soft) !important;
+}
+
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-blue-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-\[\#ff6c2c\],
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .dark\:bg-\[\#6366f1\] {
     background-color: var(--w3-accent) !important;
 }
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .hover\:bg-blue-500:hover,
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .hover\:bg-\[\#e0561b\]:hover,
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .hover\:bg-orange-600:hover {
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:bg-blue-500:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:bg-\[\#e0561b\]:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:bg-orange-600:hover {
     background-color: var(--w3-accent-hover) !important;
 }
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .text-blue-600,
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .text-\[\#ff6c2c\] {
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-\[\#ff6c2c\] {
     color: var(--w3-accent) !important;
 }
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .border-blue-600,
-html[data-w3-scheme]:not([data-w3-scheme="default"]) .border-\[\#ff6c2c\] {
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-600,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-\[\#ff6c2c\] {
+    color: var(--accent-primary) !important;
+}
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .border-blue-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .border-\[\#ff6c2c\] {
     border-color: var(--w3-accent) !important;
 }
 

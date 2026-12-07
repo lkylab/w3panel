@@ -76,6 +76,8 @@ class UIFeaturesTests(TestCase):
         self.assertIn('id="w3-cmdk-trigger"', html)
         self.assertIn('id="w3-cmdk-overlay"', html)
         self.assertIn('id="w3-scheme-panel"', html)
+        self.assertIn("scheme = 'evergreen'", html)
+        self.assertIn('data-w3-scheme-choice="classic"', html)
         self.assertIn('data-w3-copy="198.51.100.10"', html)
         self.assertIn('lg:ml-64', html)
         self.assertIn('/static/css/tailwind.css', html)
