@@ -79,6 +79,8 @@ class UIFeaturesTests(TestCase):
         self.assertIn("var defaultScheme = 'slate';", html)
         self.assertIn('data-w3-scheme-choice="classic"', html)
         self.assertIn('data-w3-copy="198.51.100.10"', html)
+        self.assertIn('w3-portal-btn', html)
+        self.assertIn('w3-accent-label', html)
         self.assertIn('lg:ml-64', html)
         self.assertIn('/static/css/tailwind.css', html)
         self.assertIn('/static/js/w3ui.js', html)

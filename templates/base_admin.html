@@ -52,7 +52,7 @@
                     {% if initial_setup_completed and system.webserver_meta %}
                     <span class="inline-flex items-center gap-1.5 shrink-0" title="Web Server Engine: {{ system.webserver_meta.label }}">
                         <i class="ti ti-world-www text-sm text-slate-500 dark:text-[#a5adc7]"></i>
-                        <span class="font-mono font-semibold text-emerald-700 dark:text-emerald-400">{{ system.webserver_meta.label }}</span>
+                        <span class="font-mono font-semibold w3-accent-label text-emerald-700 dark:text-emerald-400">{{ system.webserver_meta.label }}</span>
                     </span>
                     {% endif %}
                     {% if databases.mariadb_installed %}
@@ -86,7 +86,7 @@
                 </button>
 
                 {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
-                <a href="/users/" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition shadow-xs" title="W3Client Portal">
+                <a href="/users/" class="w3-portal-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition shadow-xs" title="W3Client Portal">
                     <i class="ti ti-layout-grid"></i>
                     <span>Client Portal</span>
                 </a>

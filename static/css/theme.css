@@ -1738,11 +1738,16 @@ html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) aside.bg-white nav a.d
     --tw-ring-color: var(--w3-accent-ring, rgba(51, 65, 85, 0.25)) !important;
 }
 
-/* Primary Buttons, Active Tabs & Links */
+/* Primary Buttons, Cross-Portal Buttons, Active Tabs & Links */
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-blue-600,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-blue-700,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-indigo-600,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .bg-\[\#ff6c2c\],
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .w3-portal-btn,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main button.bg-emerald-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main a.bg-emerald-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main button.bg-purple-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main a.bg-purple-600,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .dark\:bg-\[\#6366f1\] {
     background-color: var(--w3-accent) !important;
 }
@@ -1753,13 +1758,23 @@ html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:bg-indigo-500:hover
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:bg-indigo-600:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:bg-\[\#e0561b\]:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:bg-orange-600:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .w3-portal-btn:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main button.bg-emerald-600:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main a.bg-emerald-600:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main button.bg-purple-600:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main a.bg-purple-600:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-blue-600,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-indigo-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-emerald-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-amber-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-purple-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-teal-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-sky-600,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .group:hover .group-hover\:bg-\[\#ff6c2c\] {
     background-color: var(--w3-accent-hover) !important;
 }
 
-/* Soft Tint Badges & Icon Containers (preserving emerald/red/amber status colors) */
+/* Soft Tint Badges & Decorative Dashboard/Card Icon Containers (preserving status alerts/dots) */
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-blue-50,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-blue-50\/20,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-blue-50\/40,
@@ -1768,28 +1783,52 @@ html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-blue-100\/70,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-indigo-50,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-indigo-100\/70,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-orange-50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-purple-50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-sky-50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .bg-teal-50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .bg-emerald-50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .bg-emerald-100\/70,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .bg-amber-50,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .bg-amber-100\/70,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-blue-50\/60:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-blue-500\/10:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-blue-100:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-indigo-50\/60:hover,
-html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-orange-100:hover {
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-orange-100:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-emerald-50\/60:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-amber-50\/60:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .hover\:bg-purple-50\/60:hover {
     background-color: var(--w3-accent-soft) !important;
 }
 
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .w3-accent-label,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-600,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-700,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-800,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-indigo-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-purple-600,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-\[\#ff6c2c\],
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-emerald-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-amber-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-sky-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-teal-600,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) main h3 > i.text-emerald-600,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:text-blue-600:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:text-\[\#ff6c2c\]:hover {
     color: var(--w3-accent) !important;
 }
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .w3-accent-label,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-600,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-700,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-blue-800,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-indigo-600,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-purple-600,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .text-\[\#ff6c2c\],
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-emerald-600,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-amber-600,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-sky-600,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) main .group .text-teal-600,
+html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) main h3 > i.text-emerald-600,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:text-blue-600:hover,
 html.dark[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:text-\[\#ff6c2c\]:hover {
     color: var(--accent-primary) !important;
@@ -1806,6 +1845,10 @@ html[data-w3-scheme]:not([data-w3-scheme="classic"]) .border-\[\#ff6c2c\],
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-blue-300:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-blue-400:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-indigo-300:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-emerald-300:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-emerald-400:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-amber-300:hover,
+html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-amber-400:hover,
 html[data-w3-scheme]:not([data-w3-scheme="classic"]) .hover\:border-\[\#ff6c2c\]:hover {
     border-color: var(--w3-accent) !important;
 }
