@@ -128,15 +128,16 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                     <span class="font-bold tracking-tight text-2xl text-white">Manager</span>
                 </div>
                 <p class="text-sm text-slate-300 leading-relaxed max-w-md">
-                    The lightweight hosting control panel — every service installs
-                    <span class="text-white font-semibold">on demand</span>, true
-                    <span class="text-white font-semibold">per-tenant isolation</span>, and
-                    <span class="text-white font-semibold">zero background bloat</span>.
+                    The lightweight hosting control panel. Every service installs
+                    <span class="text-white font-semibold">on demand</span>, every tenant
+                    runs <span class="text-white font-semibold">fully isolated</span>, and the
+                    panel itself adds <span class="text-white font-semibold">zero background bloat</span>.
                 </p>
                 <div class="flex flex-wrap gap-2">
                     <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">Zero-Bloat Runtime</span>
                     <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">Per-Tenant Isolation</span>
                     <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">HTTP/3 Ready</span>
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">On-Demand Services</span>
                     <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">cPanel Migration</span>
                 </div>
             </div>
@@ -148,56 +149,70 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-plug"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Web Servers</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Nginx, Apache &amp; OpenLiteSpeed — one-click switching</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Nginx, Apache &amp; OpenLiteSpeed — switch engines with one click</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-www"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Websites &amp; PHP</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">PHP 7.4–8.4 pools, WordPress &amp; Laravel wizards</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">PHP 7.4–8.4 pools per tenant, WordPress &amp; Laravel wizards</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-database"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Databases</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL + phpMyAdmin / pgAdmin 4</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL with phpMyAdmin / pgAdmin 4</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-mail"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Mail Stack</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Postfix &amp; Dovecot mailboxes, DKIM, SnappyMail</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Postfix &amp; Dovecot mailboxes, DKIM signing, SnappyMail webmail</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-cog"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">DNS &amp; SSL</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Zone editor, Let’s Encrypt &amp; self-signed certs</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Zone editor, Let’s Encrypt &amp; self-signed certificates</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-archive"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Backups</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Restic incremental to local, S3 &amp; SFTP</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Restic full/incremental to local, S3 &amp; SFTP destinations</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-shield-check"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Security</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Firewall, ModSecurity v3, 2FA &amp; audit logs</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">UFW firewall, ModSecurity v3, 2FA &amp; audit logs</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-terminal-2"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">DevOps</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Web terminals, cron, Node.js apps &amp; atomic releases</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Web terminals, cron jobs, Node.js apps &amp; atomic releases</div>
+                        </div>
+                    </div>
+                    <div class="flex items-start gap-2.5 lg:gap-3">
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-packages"></i></div>
+                        <div class="min-w-0">
+                            <div class="text-sm font-semibold login-brand-feature">Software Manager</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">One-click stacks, PHP extensions &amp; runtimes</div>
+                        </div>
+                    </div>
+                    <div class="flex items-start gap-2.5 lg:gap-3">
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-arrows-exchange"></i></div>
+                        <div class="min-w-0">
+                            <div class="text-sm font-semibold login-brand-feature">Migration</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Move accounts from cPanel &amp; CyberPanel in minutes</div>
                         </div>
                     </div>
                 </div>
@@ -293,8 +308,8 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                 </div>
                 <p class="text-sm text-slate-300 leading-relaxed max-w-md">
                     Everything you need to run your sites — files, databases, email and
-                    security — in <span class="text-white font-semibold">one clean portal</span>,
-                    on a server that stays <span class="text-white font-semibold">fast and light</span>.
+                    security — in <span class="text-white font-semibold">one clean,
+                    fast portal</span>.
                 </p>
                 <div class="flex flex-wrap gap-2">
                     <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">One-Click Apps</span>
@@ -311,28 +326,28 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-www"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Websites</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Domains with one-click WordPress &amp; Laravel</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Domains with one-click WordPress &amp; Laravel installs</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-folder"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">File Manager</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Edit, upload, extract &amp; restore in-browser</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Edit, upload, extract &amp; restore files in the browser</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-database"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Databases</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL + phpMyAdmin</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL with phpMyAdmin access</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-mail"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Email &amp; Webmail</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Mailboxes, forwarders, autoresponders</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Mailboxes, forwarders, autoresponders &amp; SnappyMail</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
@@ -350,17 +365,31 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-upload"></i></div>
+                        <div class="min-w-0">
+                            <div class="text-sm font-semibold login-brand-feature">FTP Accounts</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Isolated FTP users scoped to your directories</div>
+                        </div>
+                    </div>
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-clock"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Cron Jobs</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled tasks, jailed to your account</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled tasks, jailed securely to your own account</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-terminal-2"></i></div>
                         <div class="min-w-0">
-                            <div class="text-sm font-semibold login-brand-feature">Terminal &amp; 2FA</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Sandboxed shell &amp; two-factor login</div>
+                            <div class="text-sm font-semibold login-brand-feature">Web Terminal</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Sandboxed web shell &amp; two-factor login</div>
+                        </div>
+                    </div>
+                    <div class="flex items-start gap-2.5 lg:gap-3">
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-chart-bar"></i></div>
+                        <div class="min-w-0">
+                            <div class="text-sm font-semibold login-brand-feature">Usage Stats</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Live disk &amp; bandwidth usage against your plan</div>
                         </div>
                     </div>
                 </div>

@@ -35,9 +35,10 @@ class AuthAndRoleTests(TestCase):
         self.assertEqual(resp_admin.status_code, 200)
         content = resp_admin.content.decode('utf-8')
         for feature in ('Panel Features', 'Web Servers', 'WordPress &amp; Laravel wizards',
-                        'Mail Stack', 'Restic incremental', 'ModSecurity v3',
+                        'Mail Stack', 'Restic full/incremental', 'ModSecurity v3',
+                        'Software Manager', 'Migration',
                         'Zero-Bloat Runtime', 'Per-Tenant Isolation', 'HTTP/3 Ready',
-                        'cPanel Migration'):
+                        'On-Demand Services', 'cPanel Migration'):
             self.assertIn(feature, content)
 
         resp_user = self.client.get('/user/login/', SERVER_PORT='2083')
@@ -45,7 +46,9 @@ class AuthAndRoleTests(TestCase):
         content = resp_user.content.decode('utf-8')
         for feature in ('Panel Features', 'Websites', 'File Manager',
                         'Email &amp; Webmail', 'Cron Jobs', 'SSL / TLS',
-                        'One-Click Apps', 'Sandboxed Terminal', '2FA Secure'):
+                        'FTP Accounts', 'Web Terminal', 'Usage Stats',
+                        'One-Click Apps', 'Sandboxed Terminal', '2FA Secure',
+                        'Real Backups'):
             self.assertIn(feature, content)
 
     def test_login_page_renders(self):
