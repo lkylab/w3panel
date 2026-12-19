@@ -3,6 +3,11 @@ W3Panel v2 — REST API Test Suite
 """
 import json
 import hashlib
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
 from django.test import TestCase, Client
 from packages.core.models import User, APIToken, Website, Database, Mailbox
 
@@ -61,24 +66,34 @@ class RestApiTests(TestCase):
         self.assertEqual(res.status_code, 401)
 
     def test_users_api_with_optional_domain(self):
-        # Create user with primary domain
-        res = self.client.post(
-            '/api/v1/users/',
-            data=json.dumps({
-                'username': 'newclient_api',
-                'password': 'Password123!',
-                'email': 'newclient@test.local',
-                'domain': 'newclientdomain.com'
-            }),
-            content_type='application/json',
-            **self.headers
-        )
-        self.assertEqual(res.status_code, 201)
-        data = res.json()
-        self.assertEqual(data['username'], 'newclient_api')
-        self.assertIsNotNone(data['website'])
-        self.assertEqual(data['website']['domain'], 'newclientdomain.com')
+        # Isolate from the host OS: redirect writable dirs and disable privileged ops
+        with tempfile.TemporaryDirectory() as iso_tmp:
+            root = Path(iso_tmp)
+            with patch.dict(os.environ, {
+                'W3PANEL_USERS_DIR': str(root / 'users'),
+                'W3PANEL_VHOST_DIR': str(root / 'vhosts'),
+                'W3PANEL_PHP_POOL_DIR': str(root / 'pools'),
+                'W3PANEL_SSL_DIR': str(root / 'ssl'),
+            }), \
+                 patch('services.webserver.manager._has_sudo', return_value=False):
+                # Create user with primary domain
+                res = self.client.post(
+                    '/api/v1/users/',
+                    data=json.dumps({
+                        'username': 'newclient_api',
+                        'password': 'Password123!',
+                        'email': 'newclient@test.local',
+                        'domain': 'newclientdomain.com'
+                    }),
+                    content_type='application/json',
+                    **self.headers
+                )
+                self.assertEqual(res.status_code, 201)
+                data = res.json()
+                self.assertEqual(data['username'], 'newclient_api')
+                self.assertIsNotNone(data['website'])
+                self.assertEqual(data['website']['domain'], 'newclientdomain.com')
 
-        # Verify website exists in db
-        self.assertTrue(Website.objects.filter(domain='newclientdomain.com').exists())
+                # Verify website exists in db
+                self.assertTrue(Website.objects.filter(domain='newclientdomain.com').exists())
 

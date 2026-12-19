@@ -16,7 +16,7 @@ from packages.core.models import User, SystemSetting, FirewallRule
 
 class InstallScriptFirewallTests(TestCase):
     def _run_install_firewall_block(self, tool: str, env_extra: dict):
-        install_text = Path('/home/lky/Documents/Projects/w3panel/install.sh').read_text(encoding='utf-8')
+        install_text = (Path(__file__).resolve().parents[1] / 'install.sh').read_text(encoding='utf-8')
         start = install_text.index('# ── Firewall ──')
         end = install_text.index('# ── Sudoers ──')
         fw_block = install_text[start:end]

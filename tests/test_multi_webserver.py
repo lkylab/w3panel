@@ -219,7 +219,9 @@ class DbAndWebmailRoutingTests(IsolatedWebserverEnvMixin, TestCase):
     @patch('services.database.manager._has_sudo', return_value=False)
     @patch('services.database.manager.is_pgadmin4_installed', return_value=True)
     @patch('services.database.manager.is_phpmyadmin_installed', return_value=True)
-    def test_configure_db_admin_webserver_for_apache_and_ols(self, mock_pma, mock_pg4, mock_sudo, mock_sub, mock_test, mock_reload):
+    @patch('services.database.manager.is_mariadb_installed', return_value=True)
+    @patch('services.database.manager.is_postgresql_installed', return_value=True)
+    def test_configure_db_admin_webserver_for_apache_and_ols(self, mock_pg_installed, mock_maria_installed, mock_pma, mock_pg4, mock_sudo, mock_sub, mock_test, mock_reload):
         from services.database import configure_db_admin_webserver
 
         pma_dir = Path(self.env_dirs['W3PANEL_USERS_DIR']) / 'pma'

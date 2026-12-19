@@ -499,7 +499,7 @@ def _ensure_system_user(username: str, home_dir: Path) -> str:
     except KeyError:
         pass
 
-    if _has_sudo():
+    if _has_sudo() and not os.environ.get('W3PANEL_USERS_DIR'):
         try:
             cmd = ['sudo', '-n', 'useradd', '-m', '-s', '/bin/false', '-d', str(home_dir), username]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=3)

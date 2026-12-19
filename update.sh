@@ -89,7 +89,7 @@ else
 fi
 
 info "Updating panel files in ${INSTALL_DIR}..."
-cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt} "$INSTALL_DIR/"
+cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt,install.sh} "$INSTALL_DIR/"
 [[ -f "$SRC_DIR/VERSION" ]] && cp "$SRC_DIR/VERSION" "$INSTALL_DIR/VERSION" || true
 if [[ -n "$TARGET_COMMIT" ]]; then
     printf '%s\n' "$TARGET_COMMIT" > "$COMMIT_FILE"

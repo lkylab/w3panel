@@ -723,6 +723,7 @@ class MailStackTests(TestCase):
             self.assertEqual(_resolve_mail_unit('postfix'), 'postfix@-')
 
         with patch('services.mail.manager._has_sudo', return_value=True), \
+             patch('services.mail.manager.os.geteuid', return_value=1000), \
              patch('services.mail.manager.shutil.which', side_effect=lambda c: '/usr/bin/systemctl' if c == 'systemctl' else None), \
              patch('services.mail.manager.subprocess.run', side_effect=[
                  MagicMock(returncode=0, stdout='activating\n'),

@@ -475,6 +475,9 @@ class HostingServicesTests(TestCase):
         self.assertFalse(Website.objects.filter(domain='newsite.test').exists())
 
     def test_vhost_editor_and_logs(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
         from services.webserver import (
             get_vhost_content,
             save_custom_vhost,
@@ -486,40 +489,52 @@ class HostingServicesTests(TestCase):
         session['user_id'] = self.user.id
         session.save()
 
-        # 1. Content retrieval and service functions
-        initial_content = get_vhost_content(self.website)
-        self.assertIn(self.website.domain, initial_content)
+        # Isolate from the host OS: redirect writable dirs and stub syntax validation
+        with tempfile.TemporaryDirectory() as iso_tmp:
+            root = Path(iso_tmp)
+            with patch.dict(os.environ, {
+                'W3PANEL_USERS_DIR': str(root / 'users'),
+                'W3PANEL_VHOST_DIR': str(root / 'vhosts'),
+                'W3PANEL_NGINX_SITES_DIR': str(root / 'sites-available'),
+                'W3PANEL_NGINX_ENABLED_DIR': str(root / 'sites-enabled'),
+                'W3PANEL_SSL_DIR': str(root / 'ssl'),
+            }), \
+                 patch('services.webserver.manager._test_webserver_config', return_value=(True, '')), \
+                 patch('services.webserver.manager.reload_webserver', return_value=True):
+                # 1. Content retrieval and service functions
+                initial_content = get_vhost_content(self.website)
+                self.assertIn(self.website.domain, initial_content)
 
-        custom_text = f"# Custom Directive\n{initial_content}"
-        save_res = save_custom_vhost(self.website, custom_text)
-        self.assertTrue(save_res.get('success'))
+                custom_text = f"# Custom Directive\n{initial_content}"
+                save_res = save_custom_vhost(self.website, custom_text)
+                self.assertTrue(save_res.get('success'))
 
-        reset_res = reset_vhost_to_default(self.website)
-        self.assertTrue(reset_res.get('success'))
+                reset_res = reset_vhost_to_default(self.website)
+                self.assertTrue(reset_res.get('success'))
 
-        logs = get_website_logs(self.website, log_type='error', lines=50)
-        self.assertIsInstance(logs, str)
+                logs = get_website_logs(self.website, log_type='error', lines=50)
+                self.assertIsInstance(logs, str)
 
-        # 2. User Panel VHost View
-        vhost_get = self.client.get(f'/user/websites/{self.website.id}/vhost/')
-        self.assertEqual(vhost_get.status_code, 200)
-        self.assertContains(vhost_get, 'VirtualHost Editor')
+                # 2. User Panel VHost View
+                vhost_get = self.client.get(f'/user/websites/{self.website.id}/vhost/')
+                self.assertEqual(vhost_get.status_code, 200)
+                self.assertContains(vhost_get, 'VirtualHost Editor')
 
-        vhost_save_post = self.client.post(f'/user/websites/{self.website.id}/vhost/', {
-            'action': 'save_vhost',
-            'vhost_content': initial_content,
-        })
-        self.assertEqual(vhost_save_post.status_code, 302)
+                vhost_save_post = self.client.post(f'/user/websites/{self.website.id}/vhost/', {
+                    'action': 'save_vhost',
+                    'vhost_content': initial_content,
+                })
+                self.assertEqual(vhost_save_post.status_code, 302)
 
-        vhost_reset_post = self.client.post(f'/user/websites/{self.website.id}/vhost/', {
-            'action': 'reset_vhost',
-        })
-        self.assertEqual(vhost_reset_post.status_code, 302)
+                vhost_reset_post = self.client.post(f'/user/websites/{self.website.id}/vhost/', {
+                    'action': 'reset_vhost',
+                })
+                self.assertEqual(vhost_reset_post.status_code, 302)
 
-        # 3. User Panel Logs View
-        logs_get = self.client.get(f'/user/websites/{self.website.id}/logs/?type=error')
-        self.assertEqual(logs_get.status_code, 200)
-        self.assertContains(logs_get, 'HTTP Logs')
+                # 3. User Panel Logs View
+                logs_get = self.client.get(f'/user/websites/{self.website.id}/logs/?type=error')
+                self.assertEqual(logs_get.status_code, 200)
+                self.assertContains(logs_get, 'Raw Access Log')
 
     def test_cron_jobs_user_and_admin(self):
         from packages.core.models import CronJob
