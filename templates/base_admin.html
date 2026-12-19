@@ -4,9 +4,9 @@
 {% block title %}{% block page_title %}Dashboard{% endblock %} — W3Host Manager{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/tailwind.css' %}">
-<link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}">
-<script defer src="{% static 'vendor/alpine/alpine.min.js' %}"></script>
+<link rel="stylesheet" href="{% static 'css/tailwind.css' %}?v={{ panel_version|urlencode }}">
+<link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}?v={{ panel_version|urlencode }}">
+<script defer src="{% static 'vendor/alpine/alpine.min.js' %}?v={{ panel_version|urlencode }}"></script>
 <style>[x-cloak]{display:none!important}</style>
 {% endblock %}
 

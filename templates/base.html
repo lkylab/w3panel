@@ -8,8 +8,8 @@
     <title>{% block title %}W3Panel{% endblock %} — W3Panel</title>
     
     <!-- Self-hosted Fonts & Theme CSS -->
-    <link rel="stylesheet" href="{% static 'vendor/fonts/fonts.css' %}">
-    <link rel="stylesheet" href="{% static 'css/theme.css' %}">
+    <link rel="stylesheet" href="{% static 'vendor/fonts/fonts.css' %}?v={{ panel_version|urlencode }}">
+    <link rel="stylesheet" href="{% static 'css/theme.css' %}?v={{ panel_version|urlencode }}">
 
     <script>
     (function() {
@@ -113,7 +113,7 @@
         });
     </script>
     
-    <script defer src="{% static 'js/w3ui.js' %}"></script>
+    <script defer src="{% static 'js/w3ui.js' %}?v={{ panel_version|urlencode }}"></script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

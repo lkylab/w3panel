@@ -23,6 +23,13 @@ class AuthAndRoleTests(TestCase):
         self.assertTrue(self.admin.check_password('Pass123!'))
         self.assertTrue(self.user.check_password('Pass123!'))
 
+    def test_static_assets_are_version_busted(self):
+        """Static links carry the panel version so browser caches refresh on upgrade."""
+        resp_admin = self.client.get('/login/', SERVER_PORT='2087')
+        content = resp_admin.content.decode('utf-8')
+        self.assertIn('.css?v=', content)
+        self.assertIn('409ebb7', content)
+
     def test_login_page_shows_panel_features(self):
         """Left brand panel showcases the panel features for both portals."""
         resp_admin = self.client.get('/login/', SERVER_PORT='2087')
