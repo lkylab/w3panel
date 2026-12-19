@@ -27,8 +27,7 @@ class AuthAndRoleTests(TestCase):
         """Static links carry the panel version so browser caches refresh on upgrade."""
         resp_admin = self.client.get('/login/', SERVER_PORT='2087')
         content = resp_admin.content.decode('utf-8')
-        self.assertIn('.css?v=', content)
-        self.assertIn('409ebb7', content)
+        self.assertIn('.css?v=2.0.0%2B', content)  # version-encoded hash, changes per commit
 
     def test_login_page_shows_panel_features(self):
         """Left brand panel showcases the panel features for both portals."""
