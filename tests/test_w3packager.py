@@ -208,3 +208,18 @@ class W3PackagerTests(TestCase):
             mock_inst.assert_called_once()
             for call_obj in mock_apt.call_args_list:
                 self.assertNotIn('phpmyadmin', call_obj.args[0])
+
+    def test_openlitespeed_is_recommended_engine(self):
+        """OpenLiteSpeed carries the Recommended flag (full feature parity:
+        LSCache, ModSecurity v3, HTTP/3, Brotli, per-tenant PHP isolation)."""
+        from apps.admin.views import get_w3packager_catalog
+        catalog = get_w3packager_catalog()
+        engines = {e['key']: e for e in catalog['webserver_engines']}
+        self.assertTrue(engines['openlitespeed'].get('recommended'))
+        self.assertFalse(engines['nginx'].get('recommended', False))
+        self.assertFalse(engines['apache'].get('recommended', False))
+        self.assertIn('LSCache', engines['openlitespeed']['description'])
+
+        resp = self.client.get('/software/w3packager/')
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Recommended')

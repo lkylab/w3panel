@@ -461,6 +461,11 @@
                             <input type="radio" name="selected_webserver" value="{{ eng.key }}" x-model="selectedWebserver" class="text-blue-600 focus:ring-blue-500">
                             <span class="font-bold text-sm text-slate-900">{{ eng.name }}</span>
                         </div>
+                        {% if eng.recommended %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white flex items-center gap-1 shrink-0">
+                            <i class="ti ti-star"></i> Recommended
+                        </span>
+                        {% endif %}
                         {% if eng.installed %}
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">Installed</span>
                         {% else %}
@@ -1028,7 +1033,15 @@ function w3packagerApp() {
         installedWeb: initData.installed_web,
         installedCli: initData.installed_cli,
         activeWebserver: initData.active_webserver || 'nginx',
-        selectedWebserver: initData.active_webserver || 'nginx',
+        selectedWebserver: (function () {
+            const aw = initData.active_webserver || 'nginx';
+            const engs = initData.webserver_engines || [];
+            const active = engs.find(e => e.key === aw);
+            if (active && active.installed) return aw;
+            // Nothing active/installed yet: preselect the recommended engine
+            const rec = engs.find(e => e.recommended);
+            return rec ? rec.key : aw;
+        })(),
         webserverEngines: initData.webserver_engines || [],
         serviceComponents: initData.service_components || [],
         installedServices: initData.installed_services || [],

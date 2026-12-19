@@ -3114,6 +3114,7 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
             'name': 'Nginx Web Server',
             'pkg_name': 'nginx',
             'installed': ('nginx' in installed_pkgs) or is_webserver_installed('nginx'),
+            'recommended': False,
             'description': 'High-performance event-driven HTTP reverse proxy and PHP-FPM server.',
         },
         {
@@ -3121,6 +3122,7 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
             'name': 'Apache HTTP Server',
             'pkg_name': 'apache2',
             'installed': ('apache2' in installed_pkgs) or is_webserver_installed('apache'),
+            'recommended': False,
             'description': 'Multi-process HTTP server with native runtime .htaccess rewrite support.',
         },
         {
@@ -3128,7 +3130,9 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
             'name': 'OpenLiteSpeed Web Server',
             'pkg_name': 'openlitespeed',
             'installed': ('openlitespeed' in installed_pkgs) or is_webserver_installed('openlitespeed'),
-            'description': 'Event-driven HTTP/3 web server with native .htaccess compatibility.',
+            'recommended': True,
+            'description': 'Event-driven HTTP/3 web server with LSCache, ModSecurity v3, Brotli, '
+                           'per-tenant PHP isolation, and native .htaccess compatibility.',
         },
     ]
 
