@@ -14,6 +14,43 @@ from .models import User, AuditLog
 
 MAX_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
+MAX_OTP_ATTEMPTS = 5
+MAX_IP_FAILURES = 10
+IP_FAILURE_WINDOW_MINUTES = 15
+
+
+def _ip_is_throttled(ip_address: str) -> bool:
+    """True when this source IP produced too many recent failed logins.
+
+    Caps cross-account password spraying and sustained lockout abuse from a
+    single address (the per-account lockout alone allows a drive-by DoS).
+    Uses REMOTE_ADDR only - proxy headers are client-controlled.
+    """
+    if not ip_address:
+        return False
+    since = timezone.now() - timedelta(minutes=IP_FAILURE_WINDOW_MINUTES)
+    return AuditLog.objects.filter(
+        action='login_failed',
+        ip_address=ip_address,
+        timestamp__gte=since,
+    ).count() >= MAX_IP_FAILURES
+MAX_OTP_ATTEMPTS = 5
+
+
+def register_otp_failure(request: HttpRequest) -> bool:
+    """
+    Count a failed 2FA code attempt inside the pending-2FA session window.
+    Returns True once MAX_OTP_ATTEMPTS is reached (the caller must close the
+    pending window and force a full re-login).
+    """
+    attempts = request.session.get('pending_2fa_attempts', 0) + 1
+    request.session['pending_2fa_attempts'] = attempts
+    return attempts >= MAX_OTP_ATTEMPTS
+
+
+def clear_otp_attempts(request: HttpRequest) -> None:
+    """Reset the OTP attempt counter."""
+    request.session.pop('pending_2fa_attempts', None)
 
 
 def authenticate_user(username: str, password: str, ip_address: str = '') -> tuple:
@@ -21,6 +58,10 @@ def authenticate_user(username: str, password: str, ip_address: str = '') -> tup
     Authenticate user with brute-force protection.
     Returns (user, is_2fa_required) or raises ValueError.
     """
+    # Check source-IP throttle first (covers unknown usernames too)
+    if _ip_is_throttled(ip_address):
+        raise ValueError('Too many failed attempts from your address. Try again in a few minutes.')
+
     try:
         user = User.objects.get(username=username, is_active=True)
     except User.DoesNotExist:
@@ -28,11 +69,13 @@ def authenticate_user(username: str, password: str, ip_address: str = '') -> tup
 
     # Check lockout
     if user.locked_until and user.locked_until > timezone.now():
+        _log_action(user, 'login_failed', username, ip_address)
         remaining = int((user.locked_until - timezone.now()).total_seconds() / 60)
         raise ValueError(f'Account locked. Try again in {remaining} minutes.')
 
     # Check password
     if not user.check_password(password):
+        _log_action(user, 'login_failed', username, ip_address)
         user.failed_logins += 1
         if user.failed_logins >= MAX_ATTEMPTS:
             user.locked_until = timezone.now() + timedelta(minutes=LOCKOUT_MINUTES)
@@ -54,7 +97,9 @@ def authenticate_user(username: str, password: str, ip_address: str = '') -> tup
 
 
 def create_session(request: HttpRequest, user: User) -> None:
-    """Create session for authenticated user."""
+    """Create session for authenticated user, rotating the session key
+    to prevent session fixation."""
+    request.session.cycle_key()
     request.session['user_id'] = user.pk
     request.session['role'] = user.role
     request.session.set_expiry(1800)  # 30 minutes

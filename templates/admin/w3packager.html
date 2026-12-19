@@ -5,10 +5,8 @@
 {% block page_title %}W3Packager — Software & Stack Provisioner{% endblock %}
 
 {% block content %}
-<!-- Embedded Initial Packager Data -->
-<script id="packager-init-data" type="application/json">
-{{ packager_init_json|safe }}
-</script>
+<!-- Embedded Initial Packager Data (json_script escapes "</script>" breakouts) -->
+{{ packager_init_json|json_script:"packager-init-data" }}
 
 <div x-data="w3packagerApp()" class="space-y-6">
 
@@ -837,7 +835,7 @@
                         <button type="submit"
                                 :disabled="provisionStatus === 'running'"
                                 class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">
-                            <i class="ti ti-player-play-filled text-sm"></i>
+                            <i class="ti ti-player-play text-sm"></i>
                             <span>Provision Stack / Apply Changes</span>
                         </button>
                     </form>

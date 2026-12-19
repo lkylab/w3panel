@@ -103,14 +103,10 @@ html.dark .fm-row:hover:not(.fm-row-selected) {
 {% endblock %}
 
 {% block body %}
-<!-- 1. JSON Data Blocks -->
-<script id="filemanager-items-json" type="application/json">
-{{ items_json|safe|default:"[]" }}
-</script>
+<!-- 1. JSON Data Blocks (json_script escapes "</script>" breakouts and HTML) -->
+{{ items_json|json_script:"filemanager-items-json" }}
 
-<script id="filemanager-validdirs-json" type="application/json">
-{{ valid_directories_json|safe|default:"[]" }}
-</script>
+{{ valid_directories_json|json_script:"filemanager-validdirs-json" }}
 
 <!-- 2. Alpine.js Engine -->
 <script>
@@ -1241,7 +1237,7 @@ function fileManagerApp() {
                 <div class="space-y-0.5">
                     <div class="flex items-center gap-1.5 py-1 px-1 rounded transition {% if not current_path %}bg-[#d8ecf8] dark:bg-[#242845] font-bold text-slate-900 dark:text-[#e8eaf2]{% else %}text-slate-700 dark:text-[#a5adc7] hover:bg-[#eef4f9] dark:hover:bg-[#1c2031] hover:text-slate-900 dark:hover:text-[#e8eaf2]{% endif %}">
                         <span class="font-mono text-slate-500 dark:text-[#70789a] font-bold w-3 text-center">-</span>
-                        <i class="ti ti-folder-filled text-amber-500 text-base shrink-0"></i>
+                        <i class="ti ti-folder text-amber-500 text-base shrink-0"></i>
                         <i class="ti ti-home text-slate-500 dark:text-[#70789a] text-xs shrink-0"></i>
                         <a href="/filemanager/" class="truncate font-semibold hover:text-[#2b78b8] dark:hover:text-[#79c0ff]">
                             (/home/{{ panel_user.username }})
@@ -1266,7 +1262,7 @@ function fileManagerApp() {
                                 {% endif %}
 
                                 <!-- Folder Icon -->
-                                <i class="{% if folder.name == 'public_html' %}ti ti-world text-blue-500{% elif folder.name == 'mail' %}ti ti-mail text-blue-600{% elif folder.name == 'public_ftp' %}ti ti-arrows-exchange text-emerald-600{% elif folder.name == 'ssl' %}ti ti-folder text-amber-500{% else %}ti ti-folder-filled text-amber-500{% endif %} text-base shrink-0"></i>
+                                <i class="{% if folder.name == 'public_html' %}ti ti-world text-blue-500{% elif folder.name == 'mail' %}ti ti-mail text-blue-600{% elif folder.name == 'public_ftp' %}ti ti-arrows-exchange text-emerald-600{% elif folder.name == 'ssl' %}ti ti-folder text-amber-500{% else %}ti ti-folder text-amber-500{% endif %} text-base shrink-0"></i>
 
                                 <!-- Folder Link -->
                                 <a href="/filemanager/?path={{ folder.path }}" class="flex-1 truncate hover:text-[#2b78b8] dark:hover:text-[#79c0ff]">
@@ -1280,7 +1276,7 @@ function fileManagerApp() {
                                 {% for sub in folder.subdirs %}
                                 <div class="flex items-center gap-1 py-0.5 px-1 rounded transition {% if current_path == sub.path %}bg-[#d8ecf8] dark:bg-[#242845] font-bold text-slate-900 dark:text-[#e8eaf2]{% elif sub.is_active %}bg-slate-100 dark:bg-[#1c2031] font-semibold text-slate-900 dark:text-[#e8eaf2]{% else %}text-slate-600 dark:text-[#a5adc7] hover:bg-[#eef4f9] dark:hover:bg-[#1c2031] hover:text-slate-900 dark:hover:text-[#e8eaf2]{% endif %}">
                                     <span class="w-3 shrink-0"></span>
-                                    <i class="ti ti-folder-filled text-amber-500 text-sm shrink-0"></i>
+                                    <i class="ti ti-folder text-amber-500 text-sm shrink-0"></i>
                                     <a href="/filemanager/?path={{ sub.path }}" class="flex-1 truncate text-xs hover:text-[#2b78b8] dark:hover:text-[#79c0ff]">
                                         {{ sub.name }}
                                     </a>

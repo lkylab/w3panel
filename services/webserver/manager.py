@@ -1198,7 +1198,8 @@ def reload_webserver(engine: str = None) -> bool:
                     logger.error(f"OpenLiteSpeed config test failed: {err}")
                     return False
                 if ctrl:
-                    rel = subprocess.run(prefix + [ctrl, 'restart'], capture_output=True, timeout=10)
+                    # lswsctrl reload = graceful (zero-downtime) restart (SIGUSR1)
+                    rel = subprocess.run(prefix + [ctrl, 'reload'], capture_output=True, timeout=10)
                     return rel.returncode == 0
                 rel = subprocess.run(prefix + ['systemctl', 'reload', unit], capture_output=True, timeout=10)
                 return rel.returncode == 0
@@ -1345,22 +1346,32 @@ def reset_vhost_to_default(website) -> dict:
     return create_vhost(website)
 
 
+def _website_log_file(domain: str, log_type: str) -> Path:
+    """Per-domain log file path (never a global webserver log).
+
+    W3PANEL_LOG_DIR overrides the base directory for isolated testing.
+    """
+    log_dir = Path(os.environ.get('W3PANEL_LOG_DIR', '/var/log/w3panel'))
+    return log_dir / f"{domain}_{log_type}.log"
+
+
+def get_domain_bandwidth_mb(domain: str) -> float:
+    """Bytes served for this domain (access log %b field) in MB. Delegates to
+    services.metering for the sudo awk / python fallback logic."""
+    from services.metering import get_domain_bandwidth_mb as _impl
+    return _impl(domain)
+
+
 def get_website_logs(website, log_type: str = 'error', lines: int = 100) -> str:
-    """Read recent domain access or error logs."""
+    """Read recent domain access or error logs.
+
+    Reads strictly the site's own per-domain log: falling back to the global
+    webserver log would expose other tenants' URLs and client IPs.
+    """
     domain = website.domain
-    log_file = Path(f"/var/log/w3panel/{domain}_{log_type}.log")
+    log_file = _website_log_file(domain, log_type)
     if not log_file.exists():
-        eng = get_active_webserver()
-        fallback_map = {
-            'nginx': Path(f"/var/log/nginx/{log_type}.log"),
-            'apache': Path(f"/var/log/apache2/{log_type}.log"),
-            'openlitespeed': Path(f"/usr/local/lsws/logs/{log_type}.log"),
-        }
-        alt = fallback_map.get(eng, Path(f"/var/log/nginx/{log_type}.log"))
-        if alt.exists():
-            log_file = alt
-        else:
-            return f"No {log_type} log entries recorded yet for {domain}."
+        return f"No {log_type} log entries recorded yet for {domain}."
 
     try:
         cmd = ['tail', '-n', str(lines), str(log_file)]
@@ -1676,6 +1687,20 @@ websocketProxy {{
         suexec_block = ""
         if username and username != 'w3panel':
             suexec_block = f"\n  extUser                 {username}\n  extGroup                {username}"
+        # Per-tenant PHP isolation mirroring create_user_php_pool() values
+        php_ini_override_block = ""
+        if username and username != 'w3panel':
+            user_base = _get_users_base_dir() / username
+            php_ini_override_block = f"""
+phpIniOverride  {{
+  php_admin_value open_basedir "{user_base}:/tmp"
+  php_admin_value upload_tmp_dir {user_base}/tmp
+  php_admin_value session.save_path {user_base}/sessions
+  php_admin_value memory_limit 256M
+  php_admin_value max_execution_time 120
+  php_admin_value upload_max_filesize 64M
+  php_admin_value post_max_size 64M
+}}"""
         framework_rules = ""
         if framework in ('wordpress', 'laravel'):
             framework_rules = """
@@ -1707,7 +1732,7 @@ websocketProxy {{
 scripthandler {{
   add                     lsapi:{proc_name} php
 }}
-
+{php_ini_override_block}
 rewrite {{
   enable                  1
   autoLoadHtaccess        1
@@ -1723,6 +1748,21 @@ vhssl {{
   certChain               1
   sslProtocol             24
 }}"""
+
+    # Per-site LSCache (server toggle or per-domain override)
+    from packages.core.models import SystemSetting
+    lscache_enabled = SystemSetting.get('ols_lscache_enabled', 'false') == 'true' or \
+        SystemSetting.get(f'ols_lscache:{domain}', 'false') == 'true'
+    lscache_block = ""
+    if lscache_enabled:
+        lscache_block = """
+modulelist  {
+  module cache  {
+    ls_enabled              1
+    enableCache             1
+    storagepath             /usr/local/lsws/cachedata/{slug}
+  }
+}"""
 
     return f"""# W3Panel OpenLiteSpeed VirtualHost Configuration for {domain}
 # Tenant: {username or 'system'} | Mode: {framework}
@@ -1747,6 +1787,7 @@ accessLog /var/log/w3panel/{domain}_access.log {{
 }}
 
 {handler_block}
+{lscache_block}
 {extra_block}{ssl_block}
 """
 
@@ -1887,6 +1928,196 @@ def _sync_openlitespeed_httpd_config(
         if '# BEGIN W3PANEL HTACCESS MODULE' in existing_conf:
             _upsert_ols_managed_block('W3PANEL HTACCESS MODULE', '')
 
+    # HTTP/3: QUIC is enabled by default upstream (quicEnable, needs UDP 443);
+    # make it explicit on our managed HTTPS listener.
+    if vh_blocks:
+        httpd_conf = ols_conf_dir / 'httpd_config.conf'
+        existing_conf = _read_privileged_file(httpd_conf) if _path_exists_privileged(httpd_conf) else ''
+        updated = existing_conf.replace(
+            "listener W3HTTPS {\n  address                 *:443\n  secure                  1\n",
+            "listener W3HTTPS {\n  address                 *:443\n  secure                  1\n  quicEnable              1\n",
+        )
+        if updated != existing_conf:
+            _write_privileged_file(httpd_conf, updated)
+
+
+# ---------------------------------------------------------------------------
+# OpenLiteSpeed roadmap helpers (future-updates.md items 1-7)
+# ---------------------------------------------------------------------------
+
+_OLS_MANAGED_LINE = ' # W3PANEL-MANAGED'
+
+
+def _set_ols_server_directive(node: str, key: str, value: str = None) -> bool:
+    """Set or remove a directive inside the first `<node> { ... }` block of
+    httpd_config.conf. Lines we insert are tagged W3PANEL-MANAGED and are the
+    only ones ever removed when value is None (user config is never touched).
+    """
+    ols_conf_dir = _get_ols_conf_dir()
+    if not _path_exists_privileged(ols_conf_dir) and not os.environ.get('W3PANEL_OLS_CONF_DIR'):
+        return False
+    httpd_conf = ols_conf_dir / 'httpd_config.conf'
+    existing = _read_privileged_file(httpd_conf) if _path_exists_privileged(httpd_conf) else ''
+    if not existing:
+        existing = ''
+
+    lines = existing.splitlines()
+    start = None
+    depth = 0
+    end = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if start is None and re.match(rf"^{re.escape(node)}\s*\{{", stripped):
+            start = i
+            depth = stripped.count('{') - stripped.count('}')
+            continue
+        if start is not None:
+            depth += line.count('{') - line.count('}')
+            if depth <= 0:
+                end = i
+                break
+    if start is None:
+        if value is None:
+            return True  # nothing to remove
+        # No user block: append a fully managed singleton node
+        block = f"\n{node} {{\n  {key}{' ' * max(1, 24 - len(key))}{value}{_OLS_MANAGED_LINE}\n}}\n"
+        return _write_privileged_file(httpd_conf, (existing.rstrip() + '\n' + block).lstrip('\n'))
+
+    # Replace existing value / remove managed line / insert new managed line
+    key_re = re.compile(rf"^(\s*){re.escape(key)}\b.*$")
+    out = []
+    replaced = False
+    for i, line in enumerate(lines):
+        if start < i < end and key_re.match(line):
+            if value is None:
+                if _OLS_MANAGED_LINE in line:
+                    continue  # drop our line only
+                out.append(line)  # keep user's own directive
+                continue
+            if _OLS_MANAGED_LINE in line or not replaced:
+                out.append(f"{key_re.match(line).group(1)}{key}{' ' * max(1, 24 - len(key))}{value}{_OLS_MANAGED_LINE}")
+                replaced = True
+                continue
+        out.append(line)
+    if value is not None and not replaced:
+        out[start + 1:start + 1] = [f"  {key}{' ' * max(1, 24 - len(key))}{value}{_OLS_MANAGED_LINE}"]
+    return _write_privileged_file(httpd_conf, '\n'.join(out))
+
+
+def ensure_ols_brotli() -> bool:
+    """Ensure server-level Brotli static compression is enabled (tuning node,
+    range 0-6, compiled in when USE_BROTLI). Pairs with per-vhost enableGzip."""
+    return _set_ols_server_directive('tuning', 'enableBrCompress', '4')
+
+
+def sync_ols_real_ip(enabled: bool) -> bool:
+    """Server-wide `general { useIpInProxyHeader 2 }` — OLS has no per-vhost
+    real-IP, so this is toggled when any OLS site needs proxy/Cloudflare IPs."""
+    return _set_ols_server_directive('general', 'useIpInProxyHeader', '2' if enabled else None)
+
+
+def sync_ols_security_headers(website) -> dict:
+    """Mirror the Nginx/Apache defense-in-depth headers into the site's
+    .htaccess (processed by the w3p_htaccess LSIAPI module). Idempotent."""
+    doc_root = Path(website.doc_root) if website.doc_root else None
+    if not doc_root:
+        return {'success': False, 'error': 'Website has no doc_root'}
+    htaccess_file = doc_root / '.htaccess'
+    begin_marker = '# BEGIN W3PANEL SECURITY HEADERS'
+    end_marker = '# END W3PANEL SECURITY HEADERS'
+
+    existing = ''
+    try:
+        if htaccess_file.exists():
+            existing = htaccess_file.read_text()
+    except OSError:
+        existing = ''
+
+    import re as _re
+    cleaned = _re.sub(
+        rf"\n?{re.escape(begin_marker)}.*?{re.escape(end_marker)}\n?",
+        '', existing, flags=_re.DOTALL,
+    ).rstrip()
+
+    block = (
+        f"{begin_marker}\n"
+        "Header set X-Frame-Options \"SAMEORIGIN\"\n"
+        "Header set X-Content-Type-Options \"nosniff\"\n"
+        "Header set X-XSS-Protection \"1; mode=block\"\n"
+        "Header set Referrer-Policy \"strict-origin-when-cross-origin\"\n"
+        f"{end_marker}"
+    )
+    new_content = (cleaned + '\n\n' + block + '\n').lstrip('\n')
+    try:
+        htaccess_file.parent.mkdir(parents=True, exist_ok=True)
+        htaccess_file.write_text(new_content)
+        return {'success': True, 'path': str(htaccess_file)}
+    except OSError as e:
+        # Fall back to the privileged writer (tenant files owned by tenant user)
+        if _write_privileged_file(htaccess_file, new_content):
+            return {'success': True, 'path': str(htaccess_file)}
+        return {'success': False, 'error': str(e)}
+
+
+def set_ols_lscache(enabled: bool) -> dict:
+    """Server-level LSCache toggle (module cache ships built into OLS 1.9.x).
+    Per-site enablement is honored from `ols_lscache:{domain}` settings in the
+    vhost generator."""
+    if enabled:
+        mod_block = (
+            "module cache {\n"
+            "  ls_enabled              1\n"
+            "  enableCache             1\n"
+            "  storagepath             /usr/local/lsws/cachedata\n"
+            "}"
+        )
+        ok = _upsert_ols_managed_block('W3PANEL LSCACHE', mod_block)
+        return {'success': bool(ok), 'enabled': True}
+    ok = _upsert_ols_managed_block('W3PANEL LSCACHE', '')
+    return {'success': bool(ok), 'enabled': False}
+
+
+def set_ols_modsec(enabled: bool) -> dict:
+    """Server-level ModSecurity v3 toggle. Requires mod_security.so; uses the
+    OWASP CRS include file when present, else a minimal starter ruleset."""
+    modules_dir = _get_ols_modules_dir()
+    if enabled and not _path_exists_privileged(modules_dir / 'mod_security.so'):
+        return {'success': False, 'error': 'mod_security.so is not installed in the OLS modules directory'}
+
+    ols_conf_dir = _get_ols_conf_dir()
+    rules_file = Path(os.environ.get(
+        'W3PANEL_OLS_CONF_DIR', '/usr/local/lsws/conf')) / 'w3panel-modsec.conf'
+
+    if enabled:
+        owasp_include = Path(os.environ.get(
+            'W3PANEL_OLS_CONF_DIR', '/usr/local/lsws/conf')) / 'owasp' / 'modsec_includes.conf'
+        if _path_exists_privileged(owasp_include):
+            rules_content = (
+                "SecRuleEngine On\n"
+                f"include {owasp_include}\n"
+            )
+        else:
+            rules_content = (
+                "SecRuleEngine On\n"
+                "# Starter ruleset (replace with OWASP CRS via conf/owasp/modsec_includes.conf)\n"
+                "SecRule REQUEST_URI \"@contains /wp-login.php\" \"phase:1,id:'100001',log,deny,status:403\"\n"
+                "SecRule ARGS \"@rx (?i)(union\\\\s+select|<script|javascript:)\" \"phase:2,id:'100002',log,deny,status:403\"\n"
+            )
+        if not _write_privileged_file(rules_file, rules_content):
+            return {'success': False, 'error': f'Could not write rules file {rules_file}'}
+        mod_block = (
+            "module mod_security {\n"
+            "  modsecurity             on\n"
+            "  modsecurity_rules_file  " + str(rules_file) + "\n"
+            "  ls_enabled              1\n"
+            "}"
+        )
+        ok = _upsert_ols_managed_block('W3PANEL MODSECURITY', mod_block)
+        return {'success': bool(ok), 'enabled': True, 'rules_file': str(rules_file)}
+
+    ok = _upsert_ols_managed_block('W3PANEL MODSECURITY', '')
+    return {'success': bool(ok), 'enabled': False}
+
 
 def ensure_webserver_configured(engine: str) -> dict:
     """Ensure required modules, permissions, and base config for the target web server."""
@@ -1905,9 +2136,12 @@ def ensure_webserver_configured(engine: str) -> dict:
     if eng == 'openlitespeed':
         if prefix is not None:
             subprocess.run(prefix + ['usermod', '-aG', 'www-data', 'nobody'], capture_output=True, timeout=5)
+            # QUIC/HTTP-3 needs UDP 443 reachable
+            subprocess.run(prefix + ['ufw', 'allow', '443/udp'], capture_output=True, timeout=10)
         mod_res = install_ols_htaccess_module(build_if_missing=True)
         if not mod_res.get('success'):
             logger.debug(f"w3p_htaccess module install skipped: {mod_res.get('error')}")
+        ensure_ols_brotli()
         _sync_openlitespeed_httpd_config()
         return {'success': True, 'webserver': 'openlitespeed', 'htaccess_module': mod_res}
 

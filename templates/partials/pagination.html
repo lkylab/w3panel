@@ -1,0 +1,15 @@
+{% if page_obj and page_obj.paginator.num_pages > 1 %}
+<nav class="flex items-center justify-between px-5 py-3 border-t border-slate-200 dark:border-[#262b42] text-xs" aria-label="Pagination">
+    <span class="text-slate-500 dark:text-[#8b93b5]">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} &middot; {{ page_obj.paginator.count }} items</span>
+    <div class="flex items-center gap-1.5">
+        {% if page_obj.has_previous %}
+        <a href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page_obj.previous_page_number }}"
+           class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-600 dark:text-[#c3c9e3] hover:bg-slate-100 dark:hover:bg-[#1c2031] transition font-medium">&larr; Prev</a>
+        {% endif %}
+        {% if page_obj.has_next %}
+        <a href="?{% if querystring %}{{ querystring }}&amp;{% endif %}page={{ page_obj.next_page_number }}"
+           class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-600 dark:text-[#c3c9e3] hover:bg-slate-100 dark:hover:bg-[#1c2031] transition font-medium">Next &rarr;</a>
+        {% endif %}
+    </div>
+</nav>
+{% endif %}

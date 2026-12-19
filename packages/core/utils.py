@@ -5,7 +5,55 @@ import os
 import shlex
 import secrets
 import subprocess
+import time
 from django.http import HttpRequest
+
+# ---------------------------------------------------------------------------
+# Status caching (expensive install/probe checks) + pagination helpers
+# ---------------------------------------------------------------------------
+_STATUS_CACHE = {}
+_STATUS_CACHE_TTL = 60.0
+
+
+def cached_status(key: str, fn):
+    """Process-local 60s TTL cache for expensive install/status probes."""
+    now = time.time()
+    entry = _STATUS_CACHE.get(key)
+    if entry and now - entry[0] < _STATUS_CACHE_TTL:
+        return entry[1]
+    value = fn()
+    _STATUS_CACHE[key] = (now, value)
+    return value
+
+
+def reset_status_cache():
+    """Clear the status cache (tests and install/uninstall flows)."""
+    _STATUS_CACHE.clear()
+
+
+def paginate_qs(request, queryset, default_per_page=25):
+    """Paginate a queryset/list from ?page= and ?per_page= query params.
+
+    Returns (page_obj, querystring_without_page).
+    """
+    from django.core.paginator import Paginator
+
+    try:
+        per_page = int(request.GET.get('per_page', default_per_page))
+    except (TypeError, ValueError):
+        per_page = default_per_page
+    per_page = min(max(1, per_page), 100)
+
+    paginator = Paginator(queryset, per_page)
+    try:
+        page_number = int(request.GET.get('page', 1))
+    except (TypeError, ValueError):
+        page_number = 1
+    page_obj = paginator.get_page(page_number)
+
+    params = request.GET.copy()
+    params.pop('page', None)
+    return page_obj, params.urlencode()
 
 
 def get_client_ip(request: HttpRequest) -> str:

@@ -20,6 +20,7 @@ env/
 *.log
 db/*.db
 db/*.sqlite3
+db/secret_key
 staticfiles/
 media/
 

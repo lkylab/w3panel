@@ -1,9 +1,11 @@
 """Isolated security & panel hardening tests for Host Panel, User Panel, Services, and Middleware."""
 
+import json
 import os
 import re
 import tempfile
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import MagicMock, patch
 
 import pyotp
@@ -332,6 +334,65 @@ class HostAndUserPanelHardeningTests(TestCase):
             content = cron_file.read_text()
             self.assertIn('/usr/bin/php ~/job.php', content)
 
+    def test_cron_jobs_run_as_tenant_user(self):
+        """cron.d run-as field must be the tenant user, not the privileged panel user."""
+        with tempfile.TemporaryDirectory() as crondir, \
+                patch.dict(os.environ, {'W3PANEL_CRON_DIR': crondir}), \
+                patch('services.webserver.manager._has_sudo', return_value=False), \
+                patch('services.cron.manager.subprocess.run'):
+            CronJob.objects.create(owner=self.tenant, schedule='30 4 * * *', command='/usr/bin/backup.sh')
+            res = sync_cron_jobs(self.tenant.username, CronJob.objects.filter(owner=self.tenant))
+            self.assertTrue(res['success'])
+            content = (Path(crondir) / f'w3panel_{self.tenant.username}').read_text()
+            self.assertIn(f'30 4 * * * {self.tenant.username} /usr/bin/backup.sh', content)
+            self.assertNotIn(' w3panel ', content)
+
+    def test_user_terminal_never_falls_back_to_panel_user(self):
+        c, extra = self._login('sectenant', url='/user/login/', port='2083')
+        self.tenant.shell_enabled = True
+        self.tenant.save()
+
+        fake_run = MagicMock(return_value=CompletedProcess(args=[], returncode=0, stdout='PWNED', stderr=''))
+
+        # Missing tenant POSIX account -> hard fail, no execution at all
+        with patch('pwd.getpwnam', side_effect=KeyError('sectenant')), \
+                patch('services.webserver.manager._has_sudo', return_value=True), \
+                patch('packages.core.utils.subprocess.run', fake_run):
+            resp = c.post('/user/terminal/exec/', {'command': 'whoami'}, **extra)
+        self.assertEqual(resp.status_code, 403)
+        fake_run.assert_not_called()
+
+        # POSIX account present but no sandbox runner (sudo) -> hard fail
+        with patch('pwd.getpwnam', return_value=MagicMock(pw_uid=10001)), \
+                patch('services.webserver.manager._has_sudo', return_value=False), \
+                patch('packages.core.utils.subprocess.run', fake_run):
+            resp = c.post('/user/terminal/exec/', {'command': 'whoami'}, **extra)
+        self.assertEqual(resp.status_code, 403)
+        fake_run.assert_not_called()
+
+    def test_filemanager_compress_rejects_traversal_items(self):
+        from apps.filemanager import filemanager as fm
+        fake = CompletedProcess(args=[], returncode=0, stdout='', stderr='')
+        with tempfile.TemporaryDirectory() as base:
+            Path(base, 'secret.txt').write_text('x')
+            Path(base, 'sub').mkdir()
+
+            # Traversal and absolute item names must be rejected before any
+            # privileged command runs
+            for evil in ('../../etc/shadow', '/etc/shadow', '../otheruser/.bashrc'):
+                with patch('apps.filemanager.filemanager._run', return_value=fake) as mock_run, \
+                        patch('apps.filemanager.filemanager.shutil.which', return_value='/usr/bin/zip'):
+                    res = fm.compress_items(base, '', [evil], 'evil', 'zip', dest_dir='')
+                    self.assertEqual(json.loads(res.content).get('status'), 0, evil)
+                    mock_run.assert_not_called()
+
+            # Legitimate items still compress
+            with patch('apps.filemanager.filemanager._run', return_value=fake) as mock_run, \
+                    patch('apps.filemanager.filemanager.shutil.which', return_value='/usr/bin/zip'):
+                res = fm.compress_items(base, '', ['secret.txt', 'sub'], 'good', 'zip', dest_dir='')
+                self.assertEqual(json.loads(res.content).get('status'), 1)
+                self.assertTrue(mock_run.called)
+
     # ------------------------------------------------------------------
     # 6. DNS Input Validation
     # ------------------------------------------------------------------
@@ -609,3 +670,362 @@ class HostAndUserPanelHardeningTests(TestCase):
                 self.assertEqual(r_api.status_code, 409)
                 self.assertIn('System user', r_api.json()['error'])
                 self.assertFalse(User.objects.filter(username='existingos').exists())
+
+
+class AuthAndPrivilegeHardeningTests(TestCase):
+    """Batch-2 hardening: OTP throttling, session rotation, last-admin guard,
+    root-crontab validation, and PHP extension / apt whitelisting."""
+
+    def setUp(self):
+        Package.objects.create(name='Hardening Plan', disk_limit_mb=5000, bandwidth_limit_gb=50)
+        self.admin = User.objects.create_user('secadmin', 'secadmin@local.test', 'Pass123!', role='admin')
+        self.tenant = User.objects.create_user('sectenant', 'sectenant@local.test', 'Pass123!', role='user')
+        SystemSetting.set('initial_setup_completed', 'true')
+
+    def _enable_2fa(self, user):
+        user.is_2fa_enabled = True
+        user.otp_secret = pyotp.random_base32()
+        user.save(update_fields=['is_2fa_enabled', 'otp_secret'])
+        return pyotp.TOTP(user.otp_secret)
+
+    def _login(self, username, password='Pass123!', url='/login/', port='2087'):
+        client = Client()
+        resp = client.post(url, {'username': username, 'password': password}, SERVER_PORT=port)
+        self.assertEqual(resp.status_code, 302)
+        return client, {'SERVER_PORT': port}
+
+    def _port_session(self, client, cookie_name):
+        """Load the port-scoped session store the panel actually uses."""
+        from importlib import import_module
+        from django.conf import settings
+        engine = import_module(settings.SESSION_ENGINE)
+        return engine.SessionStore(client.cookies[cookie_name].value)
+
+    # -- 5. OTP attempts are capped inside the pending-2FA window -----------
+
+    def test_otp_bruteforce_closes_pending_window_admin(self):
+        totp = self._enable_2fa(self.admin)
+        c = Client()
+        c.post('/login/', {'username': 'secadmin', 'password': 'Pass123!'}, SERVER_PORT='2087')
+        for _ in range(5):
+            resp = c.post('/login/', {'otp_code': '000000'}, SERVER_PORT='2087')
+            self.assertEqual(resp.status_code, 200)
+        # Pending window must be closed: even a VALID code must not log in now
+        resp = c.post('/login/', {'otp_code': totp.now()}, SERVER_PORT='2087')
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn('user_id', self._port_session(c, 'w3p_host_session'))
+
+    def test_otp_bruteforce_closes_pending_window_user(self):
+        totp = self._enable_2fa(self.tenant)
+        c = Client()
+        c.post('/user/login/', {'username': 'sectenant', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        for _ in range(5):
+            resp = c.post('/user/login/', {'otp_code': '000000'}, SERVER_PORT='2083')
+            self.assertEqual(resp.status_code, 200)
+        resp = c.post('/user/login/', {'otp_code': totp.now()}, SERVER_PORT='2083')
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn('user_id', self._port_session(c, 'w3p_client_session'))
+
+    def test_valid_otp_after_few_attempts_still_logs_in(self):
+        totp = self._enable_2fa(self.tenant)
+        c = Client()
+        c.post('/user/login/', {'username': 'sectenant', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        c.post('/user/login/', {'otp_code': '000000'}, SERVER_PORT='2083')
+        resp = c.post('/user/login/', {'otp_code': totp.now()}, SERVER_PORT='2083')
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn('user_id', self._port_session(c, 'w3p_client_session'))
+
+    # -- 6. Login rotates the session key (fixation defense) ----------------
+
+    def test_login_rotates_session_key(self):
+        totp = self._enable_2fa(self.tenant)
+        c = Client()
+        # Password step arms the pending-2FA state and creates the session
+        c.post('/user/login/', {'username': 'sectenant', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        old_key = c.cookies['w3p_client_session'].value
+        self.assertTrue(old_key)
+        resp = c.post('/user/login/', {'otp_code': totp.now()}, SERVER_PORT='2083')
+        self.assertEqual(resp.status_code, 302)
+        new_key = c.cookies['w3p_client_session'].value
+        self.assertNotEqual(new_key, old_key)
+        self.assertEqual(self._port_session(c, 'w3p_client_session').get('user_id'), self.tenant.pk)
+
+    # -- 7. Last active administrator cannot be demoted/deactivated ---------
+
+    def test_cannot_demote_last_active_admin_via_edit(self):
+        c, extra = self._login('secadmin')
+
+        c.post(f'/users/{self.admin.id}/edit/', {
+            'email': 'secadmin@local.test', 'package': '', 'role': 'user', 'is_active': '1',
+        }, **extra)
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.role, 'admin')
+
+        c.post(f'/users/{self.admin.id}/edit/', {
+            'email': 'secadmin@local.test', 'package': '', 'role': 'admin', 'is_active': '',
+        }, **extra)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_active)
+
+        # With a second active admin, demotion/deactivation is allowed
+        User.objects.create_user('secadmin2', 'secadmin2@local.test', 'Pass123!', role='admin')
+        c.post(f'/users/{self.admin.id}/edit/', {
+            'email': 'secadmin@local.test', 'package': '', 'role': 'user', 'is_active': '1',
+        }, **extra)
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.role, 'user')
+
+    # -- 8. Root crontab writes validate schedule/command -------------------
+
+    def test_root_crontab_rejects_newline_injection(self):
+        c, extra = self._login('secadmin')
+        with patch('apps.admin.views.subprocess.run') as mock_run, \
+                patch('apps.admin.views.subprocess.Popen') as mock_popen:
+            c.post('/services/cron/', {
+                'action': 'create_cron', 'target_user': 'root',
+                'schedule': '0 0 * * *', 'command': 'id\n* * * * * root /bin/bash -c evil',
+            }, **extra)
+            mock_run.assert_not_called()
+            mock_popen.assert_not_called()
+
+        # A valid entry still reaches the root crontab writer
+        with patch('apps.admin.views.subprocess.run', return_value=CompletedProcess(
+                args=[], returncode=0, stdout='SHELL=/bin/bash\n', stderr='')), \
+                patch('apps.admin.views.subprocess.Popen') as mock_popen:
+            c.post('/services/cron/', {
+                'action': 'create_cron', 'target_user': 'root',
+                'schedule': '30 4 * * *', 'command': '/usr/local/bin/nightly.sh',
+            }, **extra)
+            self.assertTrue(mock_popen.called)
+            injected = mock_popen.return_value.communicate.call_args.kwargs.get('input', '')
+            self.assertIn('30 4 * * * /usr/local/bin/nightly.sh', injected)
+
+    # -- 9. PHP extensions and apt plan names are whitelisted ---------------
+
+    def test_php_extension_whitelist_blocks_arbitrary_packages(self):
+        from apps.admin.views import install_php_extension, uninstall_php_extension
+        with patch('apps.admin.views._run_apt_transaction', return_value=(True, '')) as mock_apt, \
+                patch('apps.admin.views.is_ondrej_ppa_enabled', return_value=True), \
+                patch('services.webserver.get_active_webserver', return_value='nginx'), \
+                patch('services.webserver.reload_php_fpm'):
+            ok, _ = install_php_extension('8.3', 'evil')
+            self.assertFalse(ok)
+            ok, _ = uninstall_php_extension('8.3', 'evil')
+            self.assertFalse(ok)
+            ok, _ = install_php_extension('99.9', 'redis')
+            self.assertFalse(ok)
+            mock_apt.assert_not_called()
+            # Known extension proceeds to the apt transaction
+            ok, _ = install_php_extension('8.3', 'redis')
+            self.assertTrue(ok)
+            self.assertEqual(mock_apt.call_count, 1)
+
+    def test_w3packager_plan_filters_unknown_extension_packages(self):
+        from apps.admin.views import _resolve_w3packager_plan
+        catalog = {
+            'all_extensions': [{'pkg_name': 'php8.3-redis'}, {'pkg_name': 'php8.3-gd'}],
+            'web_components': [],
+            'cli_runtimes': [],
+            'service_components': [],
+        }
+        plan, err = _resolve_w3packager_plan(
+            {'selected_extensions': ['php8.3-redis', 'php8.3-evil', 'libnasty']},
+            default_php='8.3', installed_runtimes=[], installed_pkgs=set(), catalog=catalog)
+        self.assertEqual(err, '')
+        self.assertIn('php8.3-redis', plan['apt_install_pkgs'])
+        self.assertNotIn('php8.3-evil', plan['apt_install_pkgs'])
+        self.assertNotIn('libnasty', plan['apt_install_pkgs'])
+
+
+class SandboxAndReAuthHardeningTests(TestCase):
+    """Batch-3 hardening: file-manager jail, tar extraction traversal, and
+    re-authentication for sensitive account actions."""
+
+    def setUp(self):
+        Package.objects.create(name='Sandbox Plan', disk_limit_mb=5000, bandwidth_limit_gb=50)
+        self.admin = User.objects.create_user('secadmin', 'secadmin@local.test', 'Pass123!', role='admin')
+        self.tenant = User.objects.create_user('sectenant', 'sectenant@local.test', 'Pass123!', role='user')
+        SystemSetting.set('initial_setup_completed', 'true')
+
+    def _login(self, username, password='Pass123!', url='/user/login/', port='2083'):
+        client = Client()
+        resp = client.post(url, {'username': username, 'password': password}, SERVER_PORT=port)
+        self.assertEqual(resp.status_code, 302)
+        return client, {'SERVER_PORT': port}
+
+    # -- 10. File manager directory jail must not leak sibling tenants ------
+
+    def test_filemanager_jail_blocks_sibling_prefix_escape(self):
+        c, extra = self._login('sectenant')
+        with tempfile.TemporaryDirectory() as users_dir:
+            base = Path(users_dir, 'sectenant')
+            base.mkdir()
+            sibling = Path(users_dir, 'sectenant2')
+            sibling.mkdir()
+            (sibling / 'sibling-secret.txt').write_text('x')
+            with patch('services.webserver.manager._get_users_base_dir', return_value=Path(users_dir)):
+                resp = c.get('/filemanager/', {'path': '../sectenant2'}, **extra)
+            self.assertEqual(resp.status_code, 200)
+            # A sibling tenant whose name shares our prefix must not be listed
+            self.assertNotContains(resp, 'sibling-secret.txt')
+
+    # -- 11. Tar extraction cannot escape via traversal members -------------
+
+    def test_tar_extraction_blocks_traversal_members(self):
+        import io
+        import tarfile
+        from apps.filemanager import filemanager as fm
+        # _run is mocked so no privileged binary is invoked on the test host;
+        # rc=1 forces the in-process Python extraction path under test.
+        fake = CompletedProcess(args=[], returncode=1, stdout='', stderr='')
+        with tempfile.TemporaryDirectory() as base:
+            # Remove leftovers from previous runs (an old extraction escape
+            # would land beside the temp dir and survive its cleanup)
+            stale = Path(base).resolve().parent / 'escaped.txt'
+            stale.unlink(missing_ok=True)
+            evil = Path(base, 'evil.tar.gz')
+            with tarfile.open(evil, 'w:gz') as t:
+                info = tarfile.TarInfo('../escaped.txt')
+                info.size = 5
+                t.addfile(info, io.BytesIO(b'pwned'))
+            with patch('apps.filemanager.filemanager._run', return_value=fake):
+                res = fm.extract_archive(base, 'evil.tar.gz', '')
+            self.assertFalse((Path(base).parent / 'escaped.txt').exists())
+
+            # A benign archive still extracts
+            good = Path(base, 'good.tar.gz')
+            with tarfile.open(good, 'w:gz') as t:
+                info = tarfile.TarInfo('hello.txt')
+                info.size = 5
+                t.addfile(info, io.BytesIO(b'hello'))
+            with patch('apps.filemanager.filemanager._run', return_value=fake):
+                res = fm.extract_archive(base, 'good.tar.gz', '')
+            self.assertEqual(json.loads(res.content).get('status'), 1)
+            self.assertTrue(Path(base, 'hello.txt').exists())
+
+    # -- 12. Password change / 2FA disable require the current password -----
+
+    def test_sensitive_account_actions_require_current_password(self):
+        c, extra = self._login('sectenant')
+
+        # Password change without current password → rejected
+        c.post('/user/profile/', {'action': 'update_profile', 'email': '', 'password': 'NewPass456!'}, **extra)
+        self.tenant.refresh_from_db()
+        self.assertTrue(self.tenant.check_password('Pass123!'))
+
+        # Wrong current password → rejected
+        c.post('/user/profile/', {
+            'action': 'update_profile', 'email': '', 'password': 'NewPass456!', 'current_password': 'wrong',
+        }, **extra)
+        self.tenant.refresh_from_db()
+        self.assertTrue(self.tenant.check_password('Pass123!'))
+
+        # Correct current password → change allowed (POSIX sync mocked)
+        with patch('services.webserver.sync_system_user_password', return_value=True) as mock_sync:
+            c.post('/user/profile/', {
+                'action': 'update_profile', 'email': '', 'password': 'NewPass456!', 'current_password': 'Pass123!',
+            }, **extra)
+            mock_sync.assert_called_once()
+        self.tenant.refresh_from_db()
+        self.assertTrue(self.tenant.check_password('NewPass456!'))
+
+        # Disabling 2FA without current password → rejected
+        self.tenant.is_2fa_enabled = True
+        self.tenant.otp_secret = 'JBSWY3DPEHPK3PXP'
+        self.tenant.save(update_fields=['is_2fa_enabled', 'otp_secret'])
+        c.post('/user/profile/', {'action': 'disable_2fa'}, **extra)
+        self.tenant.refresh_from_db()
+        self.assertTrue(self.tenant.is_2fa_enabled)
+
+        # With current password → allowed
+        c.post('/user/profile/', {'action': 'disable_2fa', 'current_password': 'NewPass456!'}, **extra)
+        self.tenant.refresh_from_db()
+        self.assertFalse(self.tenant.is_2fa_enabled)
+
+
+class Batch4HardeningTests(TestCase):
+    """Batch-4 hardening: per-domain logs, per-IP login throttle, JSON script escaping."""
+
+    def setUp(self):
+        Package.objects.create(name='B4 Plan', disk_limit_mb=5000, bandwidth_limit_gb=50)
+        self.admin = User.objects.create_user('secadmin', 'secadmin@local.test', 'Pass123!', role='admin')
+        self.tenant = User.objects.create_user('sectenant', 'sectenant@local.test', 'Pass123!', role='user')
+        SystemSetting.set('initial_setup_completed', 'true')
+
+    def _login(self, username, password='Pass123!', url='/user/login/', port='2083'):
+        client = Client()
+        resp = client.post(url, {'username': username, 'password': password}, SERVER_PORT=port)
+        self.assertEqual(resp.status_code, 302)
+        return client, {'SERVER_PORT': port}
+
+    # -- 13. Website log viewer never falls back to global server logs ------
+
+    def test_website_logs_stay_per_domain(self):
+        c, extra = self._login('sectenant')
+        site = Website.objects.create(owner=self.tenant, domain='logtest.example.com', doc_root='/tmp/x')
+        with tempfile.TemporaryDirectory() as logdir:
+            (Path(logdir, 'error.log')).write_text('GLOBAL-OTHER-TENANT-DATA\n')
+            own = Path(logdir, 'logtest.example.com_error.log')
+            own.write_text('OWN-DOMAIN-LOG-LINE\n')
+            with patch.dict(os.environ, {'W3PANEL_LOG_DIR': logdir}), \
+                    patch('services.webserver.manager.subprocess.run') as mock_tail:
+                mock_tail.return_value = CompletedProcess(
+                    args=[], returncode=0, stdout='OWN-DOMAIN-LOG-LINE\n', stderr='')
+                resp = c.get(f'/user/websites/{site.id}/logs/', **extra)
+            self.assertContains(resp, 'OWN-DOMAIN-LOG-LINE')
+            tail_cmd = mock_tail.call_args.args[0]
+            self.assertTrue(tail_cmd[-1].endswith('logtest.example.com_error.log'), tail_cmd)
+
+        # Missing domain log → no fallback to the global webserver log
+        with tempfile.TemporaryDirectory() as empty_logdir, \
+                patch.dict(os.environ, {'W3PANEL_LOG_DIR': empty_logdir}):
+            resp = c.get(f'/user/websites/{site.id}/logs/', **extra)
+            self.assertNotContains(resp, 'GLOBAL-OTHER-TENANT-DATA')
+            self.assertContains(resp, 'No error log entries recorded yet')
+
+    # -- 14. Login failures are throttled per source IP ----------------------
+
+    def test_login_throttled_per_ip_after_repeated_failures(self):
+        c = Client(REMOTE_ADDR='203.0.113.50')
+        for _ in range(10):
+            c.post('/user/login/', {'username': 'sectenant', 'password': 'wrong'}, SERVER_PORT='2083')
+
+        # The IP is now throttled: even the CORRECT password is rejected
+        r = c.post('/user/login/', {'username': 'sectenant', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'Too many failed attempts')
+
+        # A different client IP is not throttled and can log into another account
+        User.objects.create_user('seconduser', 'second@local.test', 'Pass123!')
+        c2 = Client(REMOTE_ADDR='198.51.100.9')
+        r2 = c2.post('/user/login/', {'username': 'seconduser', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        self.assertEqual(r2.status_code, 302)
+
+    # -- 15. Embedded JSON payloads cannot break out of script blocks --------
+
+    def test_filemanager_json_is_script_escaped(self):
+        c, extra = self._login('sectenant')
+        with tempfile.TemporaryDirectory() as users_dir:
+            base = Path(users_dir, 'sectenant')
+            base.mkdir()
+            (base / '<script>alert(1).txt').write_text('x')
+            with patch('services.webserver.manager._get_users_base_dir', return_value=Path(users_dir)):
+                resp = c.get('/filemanager/', **extra)
+            self.assertEqual(resp.status_code, 200)
+            content = resp.content.decode()
+            self.assertNotIn('<script>alert(1)', content)
+            self.assertIn('\\u003Cscript\\u003Ealert(1)', content)
+
+    def test_w3packager_init_json_is_script_escaped(self):
+        c, extra = self._login('secadmin', url='/login/', port='2087')
+        SystemSetting.set('w3packager_saved_profiles', json.dumps([
+            {'id': 'custom_evil', 'name': '</script><img src=x onerror=alert(1)>',
+             'badge': 'Custom', 'badge_class': 'text-purple-700', 'description': 'x',
+             'tags': [], 'runtimes': [], 'extensions': [], 'web': [], 'cli': [],
+             'services': [], 'is_custom': True},
+        ]))
+        resp = c.get('/software/w3packager/', **extra)
+        self.assertEqual(resp.status_code, 200)
+        content = resp.content.decode()
+        self.assertNotIn('</script><img src=x onerror=alert(1)>', content)
+        self.assertIn('\\u003C/script\\u003E', content)

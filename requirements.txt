@@ -1,7 +1,7 @@
 # W3Panel v2 — Python Dependencies
 
 # Django
-Django>=4.2,<5.0
+Django>=5.2,<6.0
 
 # WSGI server
 gunicorn>=21.2.0
@@ -17,6 +17,9 @@ pyotp>=2.9.0
 
 # Password hashing
 argon2-cffi>=23.1.0
+
+# Encryption (secrets at rest)
+cryptography>=42.0
 
 # Process management
 psutil>=5.9.0

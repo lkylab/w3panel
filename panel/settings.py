@@ -2,15 +2,73 @@
 W3Panel v2 — Django Settings
 """
 import os
+import socket
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _load_secret_key(base_dir: Path) -> str:
+    """SECRET_KEY from env, else a 0600 key file under db/, else ephemeral random."""
+    env_key = os.environ.get('SECRET_KEY', '').strip()
+    if env_key:
+        return env_key
+
+    from django.utils.crypto import get_random_string
+
+    key_file = base_dir / 'db' / 'secret_key'
+    try:
+        if key_file.exists():
+            stored = key_file.read_text().strip()
+            if stored:
+                return stored
+    except OSError:
+        return get_random_string(50)
+
+    # Atomic O_EXCL write so concurrent gunicorn workers share one key
+    try:
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        generated = get_random_string(50)
+        with os.fdopen(fd, 'w') as fh:
+            fh.write(generated)
+        return generated
+    except FileExistsError:
+        return key_file.read_text().strip()
+    except OSError:
+        return get_random_string(50)
+
+
 # Security
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-w3panel-dev-key-change-in-production')
-DEBUG = os.environ.get('DEBUG', 'True').lower() == 'true'
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '*']
-CSRF_TRUSTED_ORIGINS = ['https://*', 'http://*']
+SECRET_KEY = _load_secret_key(BASE_DIR)
+DEBUG = os.environ.get('DEBUG', 'False').lower() == 'true'
+
+
+def _local_allowed_hosts() -> set:
+    """localhost plus this machine's own names/addresses.
+
+    Host headers must still match the server itself; environment entries
+    (ALLOWED_HOSTS=a.com,b.com) extend this for reverse-proxy deployments.
+    """
+    hosts = {'localhost', '127.0.0.1', '[::1]'}
+    try:
+        hostname = socket.gethostname()
+        hosts.add(hostname)
+        for info in socket.getaddrinfo(hostname, None):
+            addr = info[4][0]
+            hosts.add(f'[{addr}]' if ':' in addr else addr)
+    except OSError:
+        pass
+    return hosts
+
+
+ALLOWED_HOSTS = sorted(
+    {h.strip() for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h.strip()}
+    | _local_allowed_hosts()
+)
+CSRF_TRUSTED_ORIGINS = [
+    o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
+]
 
 # Version
 from packages.core.version import get_panel_version
@@ -64,7 +122,15 @@ DATABASES = {
 AUTH_USER_MODEL = 'core.User'
 SESSION_COOKIE_AGE = 1800
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 LOGIN_URL = '/login/'
+
+# Transport security (panel serves TLS directly via gunicorn in production)
+if not DEBUG:
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 
 # Static files
 STATIC_URL = '/static/'

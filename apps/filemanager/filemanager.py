@@ -422,14 +422,11 @@ def extract_archive(base, rel_archive, rel_dest):
                 with zipfile.ZipFile(src, 'r') as z:
                     z.extractall(dst)
         elif src.endswith(('.tar.gz', '.tgz', '.tar.bz2', '.tar.xz', '.tar')):
-            if shutil.which('tar'):
-                r = _run(['sudo', 'tar', '-xf', src, '-C', dst])
-                if r.returncode != 0:
-                    with tarfile.open(src, 'r:*') as t:
-                        t.extractall(dst)
-            else:
-                with tarfile.open(src, 'r:*') as t:
-                    t.extractall(dst)
+            # Always extract via tarfile with the 'data' filter: it rejects
+            # traversal/absolute members and unsafe links. Running GNU tar as
+            # root would happily extract '..' members (zip-slip).
+            with tarfile.open(src, 'r:*') as t:
+                t.extractall(dst, filter='data')
         else:
             return err('Unsupported archive format.')
     except Exception as e:
@@ -471,6 +468,12 @@ def compress_items(base, rel_dir, items, archive_name, fmt, dest_dir=None):
         return err('Invalid path.')
     if not re.match(r'^[a-zA-Z0-9_.-]+$', archive_name):
         return err('Invalid archive name.')
+
+    # Reject traversal/absolute item names before any privileged command runs.
+    # Items are resolved relative to src_dir and must stay inside the jail.
+    for item in items:
+        if not item or os.path.isabs(item) or not _safe_path(src_dir, item):
+            return err('Invalid item path.')
 
     clean_name = archive_name
     if fmt == 'zip':

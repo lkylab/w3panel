@@ -91,6 +91,8 @@ class MailStackTests(TestCase):
         super().tearDownClass()
 
     def setUp(self):
+        from packages.core.utils import reset_status_cache
+        reset_status_cache()
         self.client = Client()
         SystemSetting.set('initial_setup_completed', 'true')
         SystemSetting.set('server_ip', '203.0.113.10')

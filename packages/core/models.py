@@ -7,6 +7,8 @@ import hashlib
 from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
 
+from .crypto import decrypt_value, encrypt_value
+
 
 # ---------------------------------------------------------------------------
 # User Manager
@@ -506,6 +508,26 @@ class CronJob(models.Model):
 # Backup
 # ---------------------------------------------------------------------------
 
+class EncryptedTextField(models.TextField):
+    """TextField transparently encrypted at rest (AES-256-GCM).
+
+    Values are encrypted on save and decrypted on read; undecryptable values
+    (rotated key) fail closed to ''. Pre-encrypted input is never double-encrypted.
+    """
+
+    def get_prep_value(self, value):
+        value = super().get_prep_value(value)
+        if value in (None, ''):
+            return value
+        value = str(value)
+        if value.startswith('enc1:'):
+            return value
+        return encrypt_value(value)
+
+    def from_db_value(self, value, expression, connection):
+        return decrypt_value(value)
+
+
 class BackupDestination(models.Model):
     TYPE_CHOICES = [
         ('local', 'Local Directory'),
@@ -520,16 +542,16 @@ class BackupDestination(models.Model):
     sftp_host = models.CharField(max_length=255, blank=True, default='')
     sftp_port = models.IntegerField(default=22)
     sftp_user = models.CharField(max_length=128, blank=True, default='')
-    sftp_password = models.CharField(max_length=255, blank=True, default='')
-    sftp_private_key = models.TextField(blank=True, default='')
+    sftp_password = EncryptedTextField(blank=True, default='')
+    sftp_private_key = EncryptedTextField(blank=True, default='')
     sftp_path = models.CharField(max_length=512, blank=True, default='/backups')
     s3_bucket = models.CharField(max_length=255, blank=True, default='')
     s3_region = models.CharField(max_length=64, blank=True, default='us-east-1')
     s3_endpoint = models.CharField(max_length=512, blank=True, default='')
     s3_access_key = models.CharField(max_length=255, blank=True, default='')
-    s3_secret_key = models.CharField(max_length=512, blank=True, default='')
+    s3_secret_key = EncryptedTextField(blank=True, default='')
     s3_prefix = models.CharField(max_length=512, blank=True, default='')
-    restic_password = models.CharField(max_length=255, blank=True, default='')
+    restic_password = EncryptedTextField(blank=True, default='')
     is_active = models.BooleanField(default=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=64, blank=True, default='')

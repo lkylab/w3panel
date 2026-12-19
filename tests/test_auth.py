@@ -1,6 +1,9 @@
 """
 W3Panel v2 — Auth, Impersonation & Role Enforcement Tests
 """
+from subprocess import CompletedProcess
+from unittest.mock import MagicMock, patch
+
 from django.test import TestCase, Client
 from packages.core.models import User, Package, LoginToken
 
@@ -344,43 +347,65 @@ class AuthAndRoleTests(TestCase):
         resp_user_exec_dis = user_client.post('/user/terminal/exec/', {'command': 'whoami'})
         self.assertEqual(resp_user_exec_dis.status_code, 403)
 
-        # User terminal exec with shell enabled
+        # User terminal exec with shell enabled: must execute as the tenant
+        # POSIX user via sudo, never as the panel process user. POSIX account
+        # and sudo are mocked (no host accounts in the test suite).
         self.user.shell_enabled = True
         self.user.save()
-        resp_user_exec_en = user_client.post('/user/terminal/exec/', {'command': 'echo user_ok'})
-        self.assertEqual(resp_user_exec_en.status_code, 200)
-        user_data = resp_user_exec_en.json()
-        self.assertIn('user_ok', user_data.get('stdout', ''))
 
-        resp_user_cd = user_client.post('/user/terminal/exec/', {'command': 'cd /tmp'})
-        self.assertEqual(resp_user_cd.status_code, 200)
-        self.assertEqual(resp_user_cd.json().get('cwd'), '/tmp')
+        # Without a tenant POSIX account the sandbox must hard-fail
+        with patch('pwd.getpwnam', side_effect=KeyError('client_test')):
+            resp_user_noposix = user_client.post('/user/terminal/exec/', {'command': 'whoami'})
+        self.assertEqual(resp_user_noposix.status_code, 403)
 
-        resp_user_pwd = user_client.post('/user/terminal/exec/', {'command': 'pwd'})
-        self.assertEqual(resp_user_pwd.status_code, 200)
-        self.assertEqual(resp_user_pwd.json().get('stdout', '').strip(), '/tmp')
+        with patch('pwd.getpwnam', return_value=MagicMock(pw_uid=10001)), \
+                patch('services.webserver.manager._has_sudo', return_value=True), \
+                patch('packages.core.utils.subprocess.run') as mock_run:
+            mock_run.return_value = CompletedProcess(args=[], returncode=0, stdout='user_ok', stderr='')
+            resp_user_exec_en = user_client.post('/user/terminal/exec/', {'command': 'echo user_ok'})
+            self.assertEqual(resp_user_exec_en.status_code, 200)
+            user_data = resp_user_exec_en.json()
+            self.assertIn('user_ok', user_data.get('stdout', ''))
+            run_cmd = mock_run.call_args.args[0]
+            self.assertEqual(run_cmd[:4], ['sudo', '-n', '-u', 'client_test'])
 
     def test_create_account_role_restrictions(self):
-        self.client.post('/login/', {'username': 'admin_test', 'password': 'Pass123!'})
-        # Attempting to select role='admin' on /users/create/ is ignored and forced to 'user'
-        resp = self.client.post('/users/create/', {
-            'username': 'attempted_admin',
-            'password': 'Pass123!',
-            'role': 'admin'
-        })
-        self.assertEqual(resp.status_code, 302)
-        created = User.objects.get(username='attempted_admin')
-        self.assertEqual(created.role, 'user')
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
 
-        # Attempting to select role='reseller' on /users/create/ is ignored and forced to 'user'
-        resp_reseller = self.client.post('/users/create/', {
-            'username': 'attempted_reseller',
-            'password': 'Pass123!',
-            'role': 'reseller'
-        })
-        self.assertEqual(resp_reseller.status_code, 302)
-        reseller_created = User.objects.get(username='attempted_reseller')
-        self.assertEqual(reseller_created.role, 'user')
+        # Isolate from the host OS: the username-conflict probe consults the real
+        # system, so stub it and redirect all writable paths to a temp dir.
+        with tempfile.TemporaryDirectory() as iso_tmp:
+            root = Path(iso_tmp)
+            with patch.dict(os.environ, {
+                'W3PANEL_USERS_DIR': str(root / 'users'),
+                'W3PANEL_VHOST_DIR': str(root / 'vhosts'),
+                'W3PANEL_PHP_POOL_DIR': str(root / 'pools'),
+            }), \
+                 patch('services.webserver.manager._has_sudo', return_value=False), \
+                 patch('services.webserver.check_hosting_username_conflict', return_value=None):
+                self.client.post('/login/', {'username': 'admin_test', 'password': 'Pass123!'})
+                # Attempting to select role='admin' on /users/create/ is ignored and forced to 'user'
+                resp = self.client.post('/users/create/', {
+                    'username': 'attempted_admin',
+                    'password': 'Pass123!',
+                    'role': 'admin'
+                })
+                self.assertEqual(resp.status_code, 302)
+                created = User.objects.get(username='attempted_admin')
+                self.assertEqual(created.role, 'user')
+
+                # Attempting to select role='reseller' on /users/create/ is ignored and forced to 'user'
+                resp_reseller = self.client.post('/users/create/', {
+                    'username': 'attempted_reseller',
+                    'password': 'Pass123!',
+                    'role': 'reseller'
+                })
+                self.assertEqual(resp_reseller.status_code, 302)
+                reseller_created = User.objects.get(username='attempted_reseller')
+                self.assertEqual(reseller_created.role, 'user')
 
     def test_administrator_dedicated_create(self):
         self.client.post('/login/', {'username': 'admin_test', 'password': 'Pass123!'})
@@ -818,7 +843,7 @@ class AuthAndRoleTests(TestCase):
         self.assertNotIn('rename_admin', admins_page)
 
         # Verify install.sh prompt/validation block + create admin block handle custom ADMIN_USER & reject 'admin'
-        install_src = Path('/home/lky/Documents/Projects/w3panel/install.sh').read_text(encoding='utf-8')
+        install_src = (Path(__file__).resolve().parents[1] / 'install.sh').read_text(encoding='utf-8')
         p_start = install_src.index('# ── Host admin username ──')
         p_end = install_src.index('# ── System packages ──')
         c_start = install_src.index('# ── Create admin user ──')

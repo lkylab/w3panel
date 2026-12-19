@@ -47,7 +47,9 @@ def sync_cron_jobs(username: str, jobs) -> dict:
 
     for j in jobs:
         if j.is_active and is_valid_cron_schedule(j.schedule) and is_valid_cron_command(j.command):
-            lines.append(f"{j.schedule.strip()} w3panel {j.command.strip()}")
+            # /etc/cron.d line: schedule, run-as (the tenant user), command.
+            # Never run tenant jobs as the panel user (root-equivalent via sudo).
+            lines.append(f"{j.schedule.strip()} {safe_user} {j.command.strip()}")
 
     lines.append("")
     content = "\n".join(lines)

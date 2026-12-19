@@ -44,10 +44,11 @@ def _find_bin(*names: str) -> str | None:
 
 def _sidebar_context(active_page=''):
     """Build sidebar navigation data matching OpenPanel reference."""
+    from packages.core.utils import cached_status
     unread_count = Notification.objects.filter(is_read=False).count()
     from services.database import get_db_admin_tools_status
     from services.mail import is_mail_stack_installed
-    db_tools = get_db_admin_tools_status()
+    db_tools = cached_status('db_admin_tools', get_db_admin_tools_status)
     sidebar_services = [
         {'label': 'Service Manager', 'url': '/services/', 'active': 'services'},
         {'label': 'System Monitoring', 'url': '/monitoring/', 'active': 'monitoring'},
@@ -62,7 +63,7 @@ def _sidebar_context(active_page=''):
     return {
         'active_page': active_page,
         'unread_notifications_count': unread_count,
-        'is_mail_installed': is_mail_stack_installed(),
+        'is_mail_installed': cached_status('mail_stack', is_mail_stack_installed),
         'sidebar_accounts': [
             {'label': 'List Accounts', 'url': '/users/', 'active': 'users'},
             {'label': 'Create a New Account', 'url': '/users/create/', 'active': 'user_create'},
@@ -107,7 +108,7 @@ def _sidebar_context(active_page=''):
 def admin_login(request):
     """Admin login page (W3Host Manager style)."""
     import time
-    from packages.core.auth import authenticate_user, create_session, verify_2fa
+    from packages.core.auth import authenticate_user, create_session, verify_2fa, register_otp_failure, clear_otp_attempts
 
     if request.method == 'POST':
         otp_code = request.POST.get('otp_code', '').strip()
@@ -119,10 +120,19 @@ def admin_login(request):
             if user and verify_2fa(user, otp_code):
                 request.session.pop('pending_2fa_uid', None)
                 request.session.pop('pending_2fa_exp', None)
+                clear_otp_attempts(request)
                 create_session(request, user)
                 if user.role == 'admin' and SystemSetting.get('initial_setup_completed', 'false') != 'true':
                     return redirect('admin_wizards')
                 return redirect('admin_dashboard')
+            if register_otp_failure(request):
+                # Too many invalid codes: close the pending window, force full re-login
+                request.session.pop('pending_2fa_uid', None)
+                request.session.pop('pending_2fa_exp', None)
+                return render(request, 'login.html', {
+                    'error': 'Too many invalid two-factor codes. Please sign in again.',
+                    'panel_type': 'host',
+                })
             return render(request, 'login.html', {
                 'error': 'Invalid two-factor authentication code.',
                 'username': user.username if user else '',
@@ -142,6 +152,7 @@ def admin_login(request):
                 if not otp_code or not verify_2fa(user, otp_code):
                     request.session['pending_2fa_uid'] = user.pk
                     request.session['pending_2fa_exp'] = time.time() + 300
+                    request.session['pending_2fa_attempts'] = 0
                     err = 'Invalid two-factor authentication code.' if otp_code else ''
                     return render(request, 'login.html', {
                         'error': err,
@@ -152,6 +163,7 @@ def admin_login(request):
 
             request.session.pop('pending_2fa_uid', None)
             request.session.pop('pending_2fa_exp', None)
+            clear_otp_attempts(request)
             create_session(request, user)
             if user.role == 'admin' and SystemSetting.get('initial_setup_completed', 'false') != 'true':
                 return redirect('admin_wizards')
@@ -254,10 +266,14 @@ def admin_dashboard(request):
 
 def admin_users(request):
     """List standard user accounts."""
-    users = User.objects.filter(role='user').select_related('package')
+    from packages.core.utils import paginate_qs
+    users = User.objects.filter(role='user').select_related('package').order_by('username')
+    page_obj, querystring = paginate_qs(request, users)
     return render(request, 'admin/users.html', {
         **_sidebar_context('users'),
-        'users': users,
+        'users': page_obj.object_list,
+        'page_obj': page_obj,
+        'querystring': querystring,
         'account_type': 'User',
     })
 
@@ -391,6 +407,15 @@ def admin_user_edit(request, user_id):
         new_password = request.POST.get('password', '').strip()
         is_active = request.POST.get('is_active') in ('1', 'true', 'on')
         shell_enabled = request.POST.get('shell_enabled') in ('1', 'true', 'on')
+
+        # Guard: never allow demotion/deactivation of the last active administrator
+        if target_user.role == 'admin' and (role != 'admin' or not is_active):
+            has_other_active_admin = User.objects.filter(
+                role='admin', is_active=True
+            ).exclude(pk=target_user.pk).exists()
+            if not has_other_active_admin:
+                messages.error(request, 'Cannot demote or deactivate the last active administrator account.')
+                return redirect('admin_users')
 
         target_user.email = email
         target_user.role = role
@@ -693,8 +718,11 @@ def admin_website_toggle_proxy(request, website_id):
         site = get_object_or_404(Website, id=website_id)
         site.proxy_real_ip = not site.proxy_real_ip
         site.save(update_fields=['proxy_real_ip'])
-        from services.webserver import create_vhost
+        from services.webserver import create_vhost, get_active_webserver, sync_ols_real_ip
         create_vhost(site)
+        # OLS real-IP is server-wide: enable when any OLS-hosted site needs it
+        if get_active_webserver() == 'openlitespeed':
+            sync_ols_real_ip(Website.objects.filter(proxy_real_ip=True).exists())
         state = "enabled (Cloudflare/Proxy mode)" if site.proxy_real_ip else "disabled (Direct traffic mode)"
         messages.success(request, f'Reverse Proxy Client IP {state} for {site.domain}.')
     return redirect('admin_websites')
@@ -862,6 +890,8 @@ def admin_services_status(request):
     )
 
     if request.method == 'POST':
+        from packages.core.utils import reset_status_cache
+        reset_status_cache()  # daemon installs/toggles must refresh sidebar probes
         service_name = request.POST.get('service')
         action = request.POST.get('action')
 
@@ -872,6 +902,29 @@ def admin_services_status(request):
                 messages.success(request, 'MariaDB tuned successfully! Applied skip-name-resolve, low-RAM buffer pool, and performance_schema=OFF.')
             else:
                 messages.error(request, 'Failed to apply MariaDB optimization.')
+            return redirect('admin_services_status')
+
+        elif action in ('toggle_ols_lscache', 'toggle_ols_modsec'):
+            from services.webserver import get_active_webserver
+            if get_active_webserver() != 'openlitespeed':
+                messages.error(request, 'LSCache/ModSecurity toggles apply to OpenLiteSpeed only.')
+                return redirect('admin_services_status')
+            enable = request.POST.get('enable') == '1'
+            if action == 'toggle_ols_lscache':
+                from services.webserver import set_ols_lscache
+                res = set_ols_lscache(enable)
+                label = 'LSCache'
+            else:
+                from services.webserver import set_ols_modsec
+                res = set_ols_modsec(enable)
+                label = 'ModSecurity v3'
+            if res.get('success'):
+                from services.webserver import reload_webserver
+                reload_webserver('openlitespeed')
+                state = 'enabled' if enable else 'disabled'
+                messages.success(request, f'{label} {state}.')
+            else:
+                messages.error(request, res.get('error', f'Failed to toggle {label}.'))
             return redirect('admin_services_status')
 
         elif action in ('start', 'stop', 'restart') and service_name:
@@ -1000,9 +1053,13 @@ def admin_services_status(request):
             'launch_url': '/snappymail/',
         })
 
+    from services.webserver import get_active_webserver
     return render(request, 'admin/services.html', {
         **_sidebar_context('services'),
         'services': services_list,
+        'ols_lscache_enabled': SystemSetting.get('ols_lscache_enabled', 'false') == 'true',
+        'ols_modsec_enabled': SystemSetting.get('ols_modsec_enabled', 'false') == 'true',
+        'active_webserver': get_active_webserver(),
         'db_tuning': db_tuning,
     })
 
@@ -1019,23 +1076,60 @@ def admin_db_tool_launch(request, tool):
 
 
 def admin_ftp_service(request):
-    """FTP management."""
+    """FTP account management across tenants (provisions real Pure-FTPd users)."""
     if request.method == 'POST':
-        username = request.POST.get('username', '').strip()
-        directory = request.POST.get('directory', '/').strip()
-        if username:
-            if FTPAccount.objects.filter(username=username).exists():
-                messages.error(request, f'FTP username "{username}" already exists.')
-            else:
-                owner = request.panel_user or User.objects.filter(role='admin').first()
-                FTPAccount.objects.create(owner=owner, username=username, directory=directory)
-                messages.success(request, f'FTP user "{username}" created.')
+        action = request.POST.get('action', 'create')
+
+        if action == 'create':
+            tenant = User.objects.filter(
+                username=request.POST.get('owner_username', '').strip(), role='user'
+            ).first()
+            ftp_label = request.POST.get('username', '').strip()
+            raw_dir = request.POST.get('directory', '').strip()
+
+            if not tenant:
+                messages.error(request, 'Tenant account not found.')
                 return redirect('admin_ftp_service')
+            if not re.match(r'^[a-zA-Z0-9._-]{1,32}$', ftp_label):
+                messages.error(request, 'Invalid FTP username.')
+                return redirect('admin_ftp_service')
+
+            from services.webserver.manager import _get_users_base_dir
+            user_home = (_get_users_base_dir() / tenant.username).resolve()
+            rel = raw_dir.lstrip('/')
+            if raw_dir.startswith(f'/home/{tenant.username}'):
+                rel = raw_dir[len(f'/home/{tenant.username}'):].lstrip('/')
+            target_dir = (user_home / rel).resolve()
+            if not (target_dir == user_home or user_home in target_dir.parents):
+                messages.error(request, 'FTP directory must stay within the tenant home directory.')
+                return redirect('admin_ftp_service')
+
+            full_user = f"{tenant.username}_{ftp_label}"[:64]
+            if FTPAccount.objects.filter(username=full_user).exists():
+                messages.error(request, f'FTP User "{full_user}" already exists.')
+            else:
+                from services.database import generate_secure_password
+                from services.ftp import create_ftp_user
+                pwd = generate_secure_password(12)
+                create_ftp_user(full_user, pwd, str(target_dir))
+                FTPAccount.objects.create(owner=tenant, username=full_user, directory=str(target_dir))
+                messages.success(request, f'FTP User "{full_user}" created successfully (Password: {pwd})')
+            return redirect('admin_ftp_service')
+
+        elif action == 'delete':
+            ftp = FTPAccount.objects.filter(id=request.POST.get('ftp_id')).first()
+            if ftp:
+                from services.ftp import delete_ftp_user
+                delete_ftp_user(ftp.username)
+                ftp.delete()
+                messages.success(request, f'FTP User "{ftp.username}" deleted.')
+            return redirect('admin_ftp_service')
 
     ftp_accounts = FTPAccount.objects.select_related('owner').all()
     return render(request, 'admin/ftp.html', {
         **_sidebar_context('ftp'),
         'ftp_accounts': ftp_accounts,
+        'tenants': User.objects.filter(role='user').order_by('username'),
     })
 
 
@@ -1205,6 +1299,11 @@ def admin_cron(request):
             schedule = request.POST.get('schedule', '').strip() or '0 0 * * *'
             command = request.POST.get('command', '').strip()
             description = request.POST.get('description', '').strip()
+
+            from services.cron.manager import is_valid_cron_command, is_valid_cron_schedule
+            if command and (not is_valid_cron_schedule(schedule) or not is_valid_cron_command(command)):
+                messages.error(request, 'Invalid cron schedule or command.')
+                return redirect('/services/cron/')
 
             if command:
                 if target_user_str in ('root', 'admin'):
@@ -2285,8 +2384,21 @@ def uninstall_php_runtime(ver: str) -> tuple[bool, str]:
     return ok, out
 
 
+def _validate_php_target(ver: str, ext: str = None) -> str | None:
+    """Whitelist PHP version/extension names before they reach apt (defense against
+    arbitrary package installation via crafted POST values)."""
+    if ver not in {d['version'] for d in PHP_RUNTIME_DEFS}:
+        return f"Unsupported PHP version: {ver}"
+    if ext is not None and ext not in {d['name'] for d in _PHP_EXTENSION_DEFS}:
+        return f"Unsupported PHP extension: {ext}"
+    return None
+
+
 def install_php_extension(ver: str, ext: str) -> tuple[bool, str]:
     """Installs a PHP extension and reloads the active PHP runtime."""
+    invalid = _validate_php_target(ver, ext)
+    if invalid:
+        return False, invalid
     from services.webserver import get_active_webserver, get_lsphp_slug, install_openlitespeed_repo, reload_php_fpm
     active_ws = get_active_webserver()
     if active_ws == 'openlitespeed':
@@ -2304,6 +2416,9 @@ def install_php_extension(ver: str, ext: str) -> tuple[bool, str]:
 
 def uninstall_php_extension(ver: str, ext: str) -> tuple[bool, str]:
     """Removes a PHP extension and reloads the active PHP runtime."""
+    invalid = _validate_php_target(ver, ext)
+    if invalid:
+        return False, invalid
     from services.webserver import get_active_webserver, get_lsphp_slug, reload_php_fpm
     pkg = f"{get_lsphp_slug(ver)}-{ext}" if get_active_webserver() == 'openlitespeed' else f'php{ver}-{ext}'
     ok, out = _run_apt_transaction(['apt-get', 'remove', '-y', pkg])
@@ -2311,6 +2426,40 @@ def uninstall_php_extension(ver: str, ext: str) -> tuple[bool, str]:
         reload_php_fpm(ver)
     return ok, out
 
+
+# Canonical PHP extension catalogue (single whitelist for W3Packager + extension install/uninstall)
+_PHP_EXTENSION_DEFS = [
+    # Cache & Performance
+    {'name': 'redis', 'category': 'Cache & Performance', 'desc': 'Redis in-memory key-value cache client with cluster and sentinel support.'},
+    {'name': 'memcached', 'category': 'Cache & Performance', 'desc': 'High-performance distributed memory object caching system daemon interface.'},
+    {'name': 'opcache', 'category': 'Cache & Performance', 'desc': 'Zend OPcache engine with bytecode compilation and JIT compiler accelerator.'},
+    {'name': 'apcu', 'category': 'Cache & Performance', 'desc': 'APC User Cache in-memory shared memory object cache for PHP scripts.'},
+
+    # Image & Media
+    {'name': 'imagick', 'category': 'Image & Media', 'desc': 'ImageMagick wrapper for creating, composing, and modifying bitmap images.'},
+    {'name': 'gd', 'category': 'Image & Media', 'desc': 'GD graphic library for rendering images, graphs, thumbnails, and watermarks.'},
+
+    # Database Drivers
+    {'name': 'mysql', 'category': 'Database Drivers', 'desc': 'MySQLnd native driver and PDO_MySQL module for MariaDB & MySQL engines.'},
+    {'name': 'pgsql', 'category': 'Database Drivers', 'desc': 'PostgreSQL database driver and PDO_PGSQL relational object connector.'},
+    {'name': 'sqlite3', 'category': 'Database Drivers', 'desc': 'Self-contained, serverless zero-configuration SQLite embedded database engine.'},
+    {'name': 'mongodb', 'category': 'Database Drivers', 'desc': 'Official MongoDB driver for connecting to MongoDB NoSQL document clusters.'},
+
+    # Internationalization & Math
+    {'name': 'intl', 'category': 'Internationalization & Math', 'desc': 'ICU library wrapper enabling international formatting, transliteration, and collations.'},
+    {'name': 'bcmath', 'category': 'Internationalization & Math', 'desc': 'Arbitrary precision mathematics calculator for exact financial and crypto operations.'},
+    {'name': 'gmp', 'category': 'Internationalization & Math', 'desc': 'GNU Multiple Precision calculation arithmetic library.'},
+
+    # Core & Protocols
+    {'name': 'curl', 'category': 'Core Protocols & Data', 'desc': 'Client URL library for HTTP, HTTPS, FTP, and REST API communication.'},
+    {'name': 'mbstring', 'category': 'Core Protocols & Data', 'desc': 'Multibyte string management facilitating international UTF-8 character conversion.'},
+    {'name': 'xml', 'category': 'Core Protocols & Data', 'desc': 'XML parsing, SimpleXML, DOM document builder, and XPath query engine.'},
+    {'name': 'zip', 'category': 'Core Protocols & Data', 'desc': 'Transparent ZIP archive read, write, compression, and extraction library.'},
+    {'name': 'soap', 'category': 'Core Protocols & Data', 'desc': 'Simple Object Access Protocol (SOAP) client and server interface.'},
+
+    # Advanced Networking
+    {'name': 'swoole', 'category': 'Advanced Networking', 'desc': 'Production coroutine asynchronous network framework for high-concurrency microservices.'},
+]
 
 PHP_RUNTIME_DEFS = [
     {
@@ -2550,7 +2699,11 @@ def _resolve_w3packager_plan(payload, default_php: str, installed_runtimes: list
         selected_runtimes = list(installed_runtimes)
 
     if extensions_provided:
-        selected_extensions = _w3packager_payload_list(payload, 'selected_extensions')
+        catalog_ext_pkgs = {e['pkg_name'] for e in catalog['all_extensions']}
+        selected_extensions = [
+            e for e in _w3packager_payload_list(payload, 'selected_extensions')
+            if e in catalog_ext_pkgs
+        ]
     else:
         selected_extensions = [e['pkg_name'] for e in catalog['all_extensions'] if e['installed']]
 
@@ -2707,38 +2860,7 @@ def get_w3packager_catalog(selected_php='8.3', search_query='') -> dict:
         candidate_runtimes = [f"php{r['version']}-fpm" for r in all_runtime_defs]
 
     # 2. Candidate PHP Extensions definitions
-    extension_defs = [
-        # Cache & Performance
-        {'name': 'redis', 'category': 'Cache & Performance', 'desc': 'Redis in-memory key-value cache client with cluster and sentinel support.'},
-        {'name': 'memcached', 'category': 'Cache & Performance', 'desc': 'High-performance distributed memory object caching system daemon interface.'},
-        {'name': 'opcache', 'category': 'Cache & Performance', 'desc': 'Zend OPcache engine with bytecode compilation and JIT compiler accelerator.'},
-        {'name': 'apcu', 'category': 'Cache & Performance', 'desc': 'APC User Cache in-memory shared memory object cache for PHP scripts.'},
-
-        # Image & Media
-        {'name': 'imagick', 'category': 'Image & Media', 'desc': 'ImageMagick wrapper for creating, composing, and modifying bitmap images.'},
-        {'name': 'gd', 'category': 'Image & Media', 'desc': 'GD graphic library for rendering images, graphs, thumbnails, and watermarks.'},
-
-        # Database Drivers
-        {'name': 'mysql', 'category': 'Database Drivers', 'desc': 'MySQLnd native driver and PDO_MySQL module for MariaDB & MySQL engines.'},
-        {'name': 'pgsql', 'category': 'Database Drivers', 'desc': 'PostgreSQL database driver and PDO_PGSQL relational object connector.'},
-        {'name': 'sqlite3', 'category': 'Database Drivers', 'desc': 'Self-contained, serverless zero-configuration SQLite embedded database engine.'},
-        {'name': 'mongodb', 'category': 'Database Drivers', 'desc': 'Official MongoDB driver for connecting to MongoDB NoSQL document clusters.'},
-
-        # Internationalization & Math
-        {'name': 'intl', 'category': 'Internationalization & Math', 'desc': 'ICU library wrapper enabling international formatting, transliteration, and collations.'},
-        {'name': 'bcmath', 'category': 'Internationalization & Math', 'desc': 'Arbitrary precision mathematics calculator for exact financial and crypto operations.'},
-        {'name': 'gmp', 'category': 'Internationalization & Math', 'desc': 'GNU Multiple Precision calculation arithmetic library.'},
-
-        # Core & Protocols
-        {'name': 'curl', 'category': 'Core Protocols & Data', 'desc': 'Client URL library for HTTP, HTTPS, FTP, and REST API communication.'},
-        {'name': 'mbstring', 'category': 'Core Protocols & Data', 'desc': 'Multibyte string management facilitating international UTF-8 character conversion.'},
-        {'name': 'xml', 'category': 'Core Protocols & Data', 'desc': 'XML parsing, SimpleXML, DOM document builder, and XPath query engine.'},
-        {'name': 'zip', 'category': 'Core Protocols & Data', 'desc': 'Transparent ZIP archive read, write, compression, and extraction library.'},
-        {'name': 'soap', 'category': 'Core Protocols & Data', 'desc': 'Simple Object Access Protocol (SOAP) client and server interface.'},
-
-        # Advanced Networking
-        {'name': 'swoole', 'category': 'Advanced Networking', 'desc': 'Production coroutine asynchronous network framework for high-concurrency microservices.'},
-    ]
+    extension_defs = _PHP_EXTENSION_DEFS
 
     candidate_web_pkgs = ['nginx', 'libnginx-mod-http-brotli-filter', 'libnginx-mod-brotli', 'python3-certbot-nginx', 'certbot']
     candidate_cli_pkgs = ['nodejs', 'npm', 'composer', 'wp-cli', 'redis-server']
@@ -3053,6 +3175,8 @@ def admin_w3packager_provision(request):
     Streaming provision endpoint for W3Packager.
     Streams real-time APT transaction output, progress percentages, and service status via SSE.
     """
+    from packages.core.utils import reset_status_cache
+    reset_status_cache()  # provisioning changes installed-status probes
     if request.method != 'POST':
         return JsonResponse({'error': 'POST method required'}, status=405)
 
@@ -3435,6 +3559,10 @@ def admin_w3packager_provision(request):
 
 
 def admin_w3packager(request):
+    """W3Packager — software catalog and staged provisioning (SSR form + SSE)."""
+    from packages.core.utils import reset_status_cache
+    if request.method == 'POST':
+        reset_status_cache()  # package installs change installed-status probes
     """
     W3Packager — Software & Stack Provisioner.
     Supports sequential steps, profiling, package selection checkboxes,
@@ -4042,7 +4170,7 @@ def _apply_wizard_ufw(opts):
         for port in ('22', '2087', '2083'):
             _run_privileged(['ufw', 'allow', 'from', src_ip, 'to', 'any', 'port', port, 'proto', 'tcp'], timeout=5)
 
-    for port_proto in ('80/tcp', '443/tcp'):
+    for port_proto in ('80/tcp', '443/tcp', '443/udp'):
         _run_privileged(['ufw', 'allow', port_proto], timeout=5)
     if opts['enable_mail']:
         for mp in ['25/tcp', '587/tcp', '465/tcp', '993/tcp', '995/tcp']:
@@ -4829,8 +4957,11 @@ def admin_email_accounts(request):
             return redirect('admin_email_accounts')
 
     mailboxes = Mailbox.objects.select_related('owner').order_by('-created_at')
+    from packages.core.utils import cached_status, paginate_qs
+    page_obj, querystring = paginate_qs(request, mailboxes)
+    mailboxes = page_obj.object_list
     for m in mailboxes:
-        real_mb = get_mailbox_disk_usage(m.email)
+        real_mb = cached_status(f'mbox_du:{m.email}', lambda e=m.email: get_mailbox_disk_usage(e))
         if real_mb > 0:
             m.used_mb = real_mb
 
@@ -4843,6 +4974,8 @@ def admin_email_accounts(request):
     return render(request, 'admin/email_accounts.html', {
         **_sidebar_context('email_accounts'),
         'mailboxes': mailboxes,
+        'page_obj': page_obj,
+        'querystring': querystring,
         'forwarders': forwarders,
         'autoresponders': autoresponders,
         'catchalls': catchalls,
@@ -5114,13 +5247,18 @@ def admin_backups(request):
         except Exception:
             bk.manifest_data = {}
 
+    from packages.core.utils import paginate_qs
+    page_obj, querystring = paginate_qs(request, backups)
+
     users = User.objects.filter(is_active=True).order_by('username')
     websites = Website.objects.select_related('owner').order_by('domain')
     destinations = BackupDestination.objects.filter(is_active=True).order_by('name')
 
     return render(request, 'admin/backups.html', {
         **_sidebar_context('backups'),
-        'backups': backups,
+        'backups': page_obj.object_list,
+        'page_obj': page_obj,
+        'querystring': querystring,
         'users': users,
         'websites': websites,
         'destinations': destinations,

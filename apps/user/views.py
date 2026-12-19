@@ -8,8 +8,11 @@ import json
 import shutil
 import tempfile
 import subprocess
+import logging
 from pathlib import Path
 from django.http import JsonResponse, HttpResponse, HttpResponseForbidden, StreamingHttpResponse
+
+logger = logging.getLogger('w3panel.user')
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.utils import timezone
@@ -26,8 +29,9 @@ from packages.core.models import (
 def _user_sidebar_context(request, active_page=''):
     user = request.panel_user
     unread_count = Notification.objects.filter(user=user, is_read=False).count() if user else 0
+    from packages.core.utils import cached_status
     from services.database import get_db_admin_tools_status
-    db_tools = get_db_admin_tools_status()
+    db_tools = cached_status('db_admin_tools', get_db_admin_tools_status)
     items = [
         {'label': 'Tools', 'url': '/', 'icon': 'ti ti-layout-grid', 'active': 'dashboard'},
         {'label': 'Domains', 'url': '/websites/', 'icon': 'ti ti-world', 'active': 'websites'},
@@ -39,7 +43,7 @@ def _user_sidebar_context(request, active_page=''):
         items.append({'label': 'pgAdmin 4', 'url': '/databases/launch/pgadmin4/', 'icon': 'ti ti-brand-databricks', 'active': 'pgadmin4', 'external': True})
     from services.mail import is_mail_stack_installed
     items.append({'label': 'File Manager', 'url': '/filemanager/', 'icon': 'ti ti-folder', 'active': 'files', 'external': True})
-    if is_mail_stack_installed():
+    if cached_status('mail_stack', is_mail_stack_installed):
         items.extend([
             {'label': 'Email Accounts', 'url': '/emails/', 'icon': 'ti ti-mail', 'active': 'emails'},
             {'label': 'Webmail', 'url': '/webmail/', 'icon': 'ti ti-brand-chrome', 'active': 'webmail', 'external': True},
@@ -62,14 +66,14 @@ def _user_sidebar_context(request, active_page=''):
         'sidebar_user_items': items,
         'active_webserver': active_ws,
         'webserver_meta': webserver_meta,
-        'is_webserver_ready': is_webserver_installed(active_ws),
+        'is_webserver_ready': cached_status(f'ws_installed:{active_ws}', lambda: is_webserver_installed(active_ws)),
     }
 
 
 def user_login(request):
     """User login page (W3Client Portal style)."""
     import time
-    from packages.core.auth import authenticate_user, create_session, verify_2fa
+    from packages.core.auth import authenticate_user, create_session, verify_2fa, register_otp_failure, clear_otp_attempts
 
     if request.method == 'POST':
         otp_code = request.POST.get('otp_code', '').strip()
@@ -81,8 +85,17 @@ def user_login(request):
             if user and verify_2fa(user, otp_code):
                 request.session.pop('pending_user_2fa_uid', None)
                 request.session.pop('pending_user_2fa_exp', None)
+                clear_otp_attempts(request)
                 create_session(request, user)
                 return redirect('user_dashboard')
+            if register_otp_failure(request):
+                # Too many invalid codes: close the pending window, force full re-login
+                request.session.pop('pending_user_2fa_uid', None)
+                request.session.pop('pending_user_2fa_exp', None)
+                return render(request, 'login.html', {
+                    'error': 'Too many invalid two-factor codes. Please sign in again.',
+                    'panel_type': 'client',
+                })
             return render(request, 'login.html', {
                 'error': 'Invalid two-factor authentication code.',
                 'username': user.username if user else '',
@@ -106,6 +119,7 @@ def user_login(request):
                 if not otp_code or not verify_2fa(user, otp_code):
                     request.session['pending_user_2fa_uid'] = user.pk
                     request.session['pending_user_2fa_exp'] = time.time() + 300
+                    request.session['pending_2fa_attempts'] = 0
                     err = 'Invalid two-factor authentication code.' if otp_code else ''
                     return render(request, 'login.html', {
                         'error': err,
@@ -116,6 +130,7 @@ def user_login(request):
 
             request.session.pop('pending_user_2fa_uid', None)
             request.session.pop('pending_user_2fa_exp', None)
+            clear_otp_attempts(request)
             create_session(request, user)
             return redirect('user_dashboard')
         except ValueError as e:
@@ -137,6 +152,8 @@ def user_dashboard(request):
     if not user:
         return redirect('user_login')
 
+    from services.metering import get_domain_bandwidth_mb, get_tenant_disk_usage_mb
+
     websites = Website.objects.filter(owner=user, is_active=True)
     databases = Database.objects.filter(owner=user)
     mariadb_databases = databases.filter(db_type='mariadb')
@@ -151,7 +168,10 @@ def user_dashboard(request):
         'email': pkg.email_limit if pkg else 10,
     }
     
-    disk_used_mb = sum(db.size_mb for db in databases) + 45.0  # approximate base
+    disk_used_mb = get_tenant_disk_usage_mb(user.username)
+    bandwidth_used_mb = sum(get_domain_bandwidth_mb(w.domain) for w in websites)
+    bandwidth_used_gb = bandwidth_used_mb / 1024.0
+    bandwidth_percent = min(100, (bandwidth_used_gb / limits['bandwidth']) * 100) if limits['bandwidth'] > 0 else 0
     
     websites_count = websites.count()
     databases_count = databases.count()
@@ -189,6 +209,8 @@ def user_dashboard(request):
         'email_percent': round(email_percent, 1),
         'disk_used_mb': round(disk_used_mb, 1),
         'disk_percent': round(disk_percent, 1),
+        'bandwidth_used_gb': round(bandwidth_used_gb, 2),
+        'bandwidth_percent': round(bandwidth_percent, 1),
         'primary_domain': primary_domain,
         'db_tools': db_tools,
     })
@@ -209,8 +231,9 @@ def _get_filemanager_path(user, doc_root: str, fallback_domain: str) -> str:
 
 def user_websites(request):
     """User websites list."""
+    from packages.core.utils import paginate_qs
     user = request.panel_user
-    websites = list(Website.objects.filter(owner=user))
+    websites = list(Website.objects.filter(owner=user).order_by('domain'))
 
     canonical_by_root = {}
     for s in websites:
@@ -223,10 +246,13 @@ def user_websites(request):
             s.alias_target_domain = canonical_by_root[s.doc_root]
         s.filemanager_path = _get_filemanager_path(user, s.doc_root, s.domain)
 
+    page_obj, querystring = paginate_qs(request, websites)
     sidebar_ctx = _user_sidebar_context(request, 'websites')
     return render(request, 'user/websites.html', {
         **sidebar_ctx,
-        'websites': websites,
+        'websites': page_obj.object_list,
+        'page_obj': page_obj,
+        'querystring': querystring,
         'is_nginx_installed': sidebar_ctx['is_webserver_ready'],
     })
 
@@ -330,8 +356,13 @@ def user_website_toggle_proxy(request, website_id):
         site.save(update_fields=['proxy_real_ip'])
 
         # Re-generate vhost configuration and reload webserver
-        from services.webserver import create_vhost
+        from services.webserver import create_vhost, get_active_webserver, sync_ols_real_ip
         create_vhost(site)
+        # OLS real-IP is server-wide: enable when any OLS-hosted site needs it
+        if get_active_webserver() == 'openlitespeed':
+            sync_ols_real_ip(
+                Website.objects.filter(owner__role='user', proxy_real_ip=True).exists()
+            )
 
         state = "enabled (Cloudflare/Proxy mode)" if site.proxy_real_ip else "disabled (Direct traffic mode)"
         messages.success(request, f'Reverse Proxy Client IP {state} for {site.domain}.')
@@ -638,6 +669,11 @@ def user_databases(request):
             if pkg and pkg.databases_limit >= 0 and Database.objects.filter(owner=user).count() >= pkg.databases_limit:
                 messages.error(request, f'Database limit reached ({pkg.databases_limit}).')
             elif raw_name:
+                from services.metering import disk_quota_exceeded, get_tenant_disk_usage_mb
+                used_mb = get_tenant_disk_usage_mb(username)
+                if disk_quota_exceeded(user, used_mb):
+                    messages.error(request, f'Disk quota exceeded ({used_mb:.0f} MB / {pkg.disk_limit_mb} MB). Delete data or upgrade your plan.')
+                    return redirect('user_databases')
                 if not re.match(r'^[a-z0-9_]{1,48}$', raw_name):
                     messages.error(request, 'Invalid database name. Use lowercase letters, digits, and underscores.')
                     return redirect('user_databases')
@@ -911,8 +947,9 @@ def user_files(request):
     current_rel = request.GET.get('path', '').strip('/')
     target_dir = (base_path / current_rel).resolve()
 
-    # Path jail check
-    if not str(target_dir).startswith(base_str):
+    # Path jail check (proper containment — a sibling like "user2" sharing a
+    # name prefix must not pass a naive startswith() check)
+    if not target_dir.is_relative_to(base_path.resolve()):
         target_dir = base_path.resolve()
         current_rel = ''
 
@@ -1033,6 +1070,19 @@ def user_files(request):
             res_data = json.loads(res.content) if hasattr(res, 'content') else {}
             if res_data.get('status') == 1:
                 messages.success(request, f'File "{os.path.basename(file_rel)}" saved successfully.')
+                # Roadmap item 6: .htaccess edits re-sync php_value directives
+                # into .user.ini so OpenLiteSpeed LSPHP applies them.
+                if file_rel == '.htaccess' or file_rel.endswith('/.htaccess'):
+                    try:
+                        saved_parent = (base_path / file_rel).resolve().parent
+                        site = Website.objects.filter(
+                            owner=user, doc_root=str(saved_parent)
+                        ).first()
+                        if site:
+                            from services.webserver import sync_htaccess_php_user_ini
+                            sync_htaccess_php_user_ini(site)
+                    except Exception:
+                        pass
             else:
                 messages.error(request, res_data.get('error', 'Failed to save file.'))
             parent_dir = os.path.dirname(file_rel)
@@ -1259,7 +1309,11 @@ def user_files(request):
                     })
         elif os.path.exists(target_dir):
             trash_info = fm._load_trash_info(base_str) if current_rel == '.trash' else {}
+            listed = 0
             for entry in os.scandir(target_dir):
+                # Cap directory listings to keep huge folders from flooding the page
+                if listed >= 1000:
+                    break
                 name = entry.name
                 if name == '.trash_info.json':
                     continue
@@ -1306,6 +1360,7 @@ def user_files(request):
                     'original_path': orig_path,
                     'deleted_at': deleted_at,
                 })
+                listed += 1
     except Exception as e:
         logger.warning(f"File manager scandir error: {e}")
 
@@ -2048,6 +2103,8 @@ def user_dns(request):
                     ttl=ttl,
                     priority=priority
                 )
+                from services.dns import export_zone_file
+                export_zone_file(selected_domain.domain, selected_domain.dns_records.all())
                 messages.success(request, f'DNS {rec_type} record for "{name}" added successfully.')
                 return redirect(f'/user/dns/?domain_id={selected_domain.id}')
 
@@ -2065,6 +2122,8 @@ def user_dns_delete(request, record_id):
         rec = get_object_or_404(DNSRecord, id=record_id, domain__owner=request.panel_user)
         dom_id = rec.domain.id
         rec.delete()
+        from services.dns import export_zone_file
+        export_zone_file(rec.domain.domain, rec.domain.dns_records.all())
         messages.success(request, 'DNS record deleted successfully.')
         return redirect(f'/user/dns/?domain_id={dom_id}')
     return redirect('user_dns')
@@ -2093,6 +2152,10 @@ def user_profile(request):
                 messages.error(request, 'Invalid verification code.')
             return redirect('user_profile')
         elif action == 'disable_2fa':
+            current_password = request.POST.get('current_password', '')
+            if not user.check_password(current_password):
+                messages.error(request, 'Current password is required to disable two-factor authentication.')
+                return redirect('user_profile')
             user.is_2fa_enabled = False
             user.otp_secret = ''
             user.save(update_fields=['is_2fa_enabled', 'otp_secret'])
@@ -2105,6 +2168,10 @@ def user_profile(request):
         if email:
             user.email = email
         if password:
+            current_password = request.POST.get('current_password', '')
+            if not user.check_password(current_password):
+                messages.error(request, 'Current password is incorrect.')
+                return redirect('user_profile')
             user.set_password(password)
             from services.webserver import sync_system_user_password
             sync_system_user_password(user.username, password)
@@ -2220,13 +2287,21 @@ def user_terminal_exec(request):
         except KeyError:
             posix_user_exists = False
 
+        # The sandbox must run strictly as the tenant POSIX user via sudo.
+        # Never fall back to executing as the panel process user (root-equivalent).
+        if not (posix_user_exists and _has_sudo()):
+            return JsonResponse(
+                {'error': 'Terminal sandbox unavailable: tenant POSIX account or sandbox runner is missing.'},
+                status=403,
+            )
+
         result = run_terminal_command(
             request,
             cmd,
             default_cwd=user_home,
             session_key='user_terminal_cwd',
             sudo_user=user.username,
-            use_sudo=_has_sudo() and posix_user_exists,
+            use_sudo=True,
             timeout=15,
             home_dir=user_home,
         )
@@ -2412,8 +2487,11 @@ def user_emails(request):
             return redirect('user_emails')
 
     mailboxes = Mailbox.objects.filter(owner=user).order_by('-created_at')
+    from packages.core.utils import cached_status, paginate_qs
+    page_obj, querystring = paginate_qs(request, mailboxes)
+    mailboxes = page_obj.object_list
     for m in mailboxes:
-        real_mb = get_mailbox_disk_usage(m.email)
+        real_mb = cached_status(f'mbox_du:{m.email}', lambda e=m.email: get_mailbox_disk_usage(e))
         if real_mb > 0:
             m.used_mb = real_mb
 
@@ -2433,6 +2511,8 @@ def user_emails(request):
     return render(request, 'user/emails.html', {
         **_user_sidebar_context(request, 'emails'),
         'mailboxes': mailboxes,
+        'page_obj': page_obj,
+        'querystring': querystring,
         'forwarders': forwarders,
         'autoresponders': autoresponders,
         'catchalls': catchalls,
@@ -2442,7 +2522,7 @@ def user_emails(request):
         'limits': {
             'email': email_limit,
             'email_display': 'Unlimited' if email_limit == -1 else email_limit,
-            'email_count': mailboxes.count(),
+            'email_count': page_obj.paginator.count,
         },
         'mail_host': server_hostname,
     })

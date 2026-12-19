@@ -16,6 +16,46 @@
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {% if active_webserver == 'openlitespeed' %}
+        <div class="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="bg-white rounded-xl border border-gray-200 p-5 shadow-sm flex items-center justify-between gap-4">
+                <div class="min-w-0">
+                    <h3 class="font-semibold text-gray-900 text-sm flex items-center gap-2">
+                        <i class="ti ti-bolt text-amber-600"></i> LSCache (server-level)
+                    </h3>
+                    <div class="text-xs {% if ols_lscache_enabled %}text-emerald-700 font-semibold{% else %}text-gray-500{% endif %}">
+                        {{ ols_lscache_enabled|yesno:'Enabled,Disabled' }} — per-site via vhost editor
+                    </div>
+                </div>
+                <form method="post" class="shrink-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="toggle_ols_lscache">
+                    <input type="hidden" name="enable" value="{% if ols_lscache_enabled %}0{% else %}1{% endif %}">
+                    <button type="submit" class="px-3.5 py-1.5 rounded-lg text-xs font-bold {% if ols_lscache_enabled %}bg-red-50 hover:bg-red-100 text-red-600{% else %}bg-emerald-600 hover:bg-emerald-500 text-white{% endif %} transition">
+                        {% if ols_lscache_enabled %}Disable{% else %}Enable{% endif %}
+                    </button>
+                </form>
+            </div>
+            <div class="bg-white rounded-xl border border-gray-200 p-5 shadow-sm flex items-center justify-between gap-4">
+                <div class="min-w-0">
+                    <h3 class="font-semibold text-gray-900 text-sm flex items-center gap-2">
+                        <i class="ti ti-shield-lock text-blue-600"></i> ModSecurity v3 WAF
+                    </h3>
+                    <div class="text-xs {% if ols_modsec_enabled %}text-emerald-700 font-semibold{% else %}text-gray-500{% endif %}">
+                        {{ ols_modsec_enabled|yesno:'Enabled,Disabled' }} — OWASP CRS when present
+                    </div>
+                </div>
+                <form method="post" class="shrink-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="toggle_ols_modsec">
+                    <input type="hidden" name="enable" value="{% if ols_modsec_enabled %}0{% else %}1{% endif %}">
+                    <button type="submit" class="px-3.5 py-1.5 rounded-lg text-xs font-bold {% if ols_modsec_enabled %}bg-red-50 hover:bg-red-100 text-red-600{% else %}bg-emerald-600 hover:bg-emerald-500 text-white{% endif %} transition">
+                        {% if ols_modsec_enabled %}Disable{% else %}Enable{% endif %}
+                    </button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
         {% for s in services %}
         <div class="bg-white rounded-xl border border-gray-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 hover:border-blue-300/60 transition">
             <div class="flex items-center gap-3.5 min-w-0">

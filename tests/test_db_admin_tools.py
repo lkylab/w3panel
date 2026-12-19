@@ -20,6 +20,8 @@ from services.database.manager import (
 
 class DbAdminToolsIntegrationTests(TestCase):
     def setUp(self):
+        from packages.core.utils import reset_status_cache
+        reset_status_cache()
         self.admin = User.objects.create_user('dbadmin', 'dbadmin@local.test', 'Pass123!', role='admin')
         self.user = User.objects.create_user('dbuser', 'dbuser@local.test', 'Pass123!', role='user')
         SystemSetting.set('initial_setup_completed', 'true')
@@ -110,6 +112,8 @@ class DbAdminToolsIntegrationTests(TestCase):
                  patch('services.database.manager.is_mariadb_installed', return_value=False), \
                  patch('services.database.manager.is_postgresql_installed', return_value=True), \
                  patch('services.database.manager.is_pgadmin4_running', return_value=True):
+                from packages.core.utils import reset_status_cache
+                reset_status_cache()  # engine state changed; sidebar probes must re-run
                 svc_resp = c_adm.get('/services/', **adm_extra)
                 self.assertNotContains(svc_resp, 'phpMyAdmin')
                 self.assertContains(svc_resp, 'pgAdmin 4')
