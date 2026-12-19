@@ -121,10 +121,10 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
         <i id="themeIcon" class="ti ti-moon text-lg"></i>
     </button>
 
-    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col lg:flex-row">
+    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col md:flex-row">
 
         {# -------- LEFT: W3Panel branding + features -------- #}
-        <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 lg:p-12">
+        <div class="login-brand relative flex w-full md:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 md:p-10 lg:p-12">
             <div class="glow absolute -top-16 -left-20 h-72 w-72 bg-indigo-500/40 pointer-events-none"></div>
             <div class="glow absolute bottom-0 right-0 h-80 w-80 bg-orange-500/25 pointer-events-none" style="animation-delay:-3.5s"></div>
 
@@ -222,15 +222,6 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
 
             <div class="relative z-10 w-full max-w-md">
                 <div class="login-card rounded-2xl border p-6 shadow-2xl">
-                    <div class="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
-                        <div class="flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#ff8f4d] to-[#ff6c2c] px-4 py-2.5 text-sm font-bold text-white shadow-sm">
-                            <i class="ti ti-settings"></i> W3Host Manager
-                        </div>
-                        <a href="javascript:void(0)" onclick="switchPortal()"
-                           class="flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-400 hover:text-white transition">
-                            <i class="ti ti-users"></i> W3Client Portal
-                        </a>
-                    </div>
 
                     <div class="mt-7 text-center">
                         <div class="mx-auto size-14 rounded-xl bg-gradient-to-br from-[#ff8f4d] to-[#ff6c2c] text-white flex items-center justify-center text-2xl shadow-lg">
@@ -312,10 +303,6 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
 </div>
 
 <script>
-function switchPortal() {
-    window.location.href = window.location.protocol + '//' + window.location.hostname +
-        (window.location.port == '12087' ? ':12083' : ':2083') + '/login/';
-}
 function togglePassword() {
     var input = document.getElementById('password');
     var eye = document.getElementById('passwordEye');
@@ -332,10 +319,10 @@ function togglePassword() {
         <i id="themeIcon" class="ti ti-moon text-lg"></i>
     </button>
 
-    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col lg:flex-row">
+    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col md:flex-row">
 
         {# -------- LEFT: W3Panel branding + features -------- #}
-        <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 lg:p-12">
+        <div class="login-brand relative flex w-full md:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 md:p-10 lg:p-12">
             <div class="glow absolute -top-16 -left-20 h-72 w-72 bg-indigo-500/40 pointer-events-none"></div>
             <div class="glow absolute bottom-0 right-0 h-80 w-80 bg-orange-500/25 pointer-events-none" style="animation-delay:-3.5s"></div>
 
@@ -433,15 +420,6 @@ function togglePassword() {
 
             <div class="relative z-10 w-full max-w-md">
                 <div class="login-card rounded-2xl border p-6 shadow-2xl">
-                    <div class="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
-                        <a href="javascript:void(0)" onclick="switchPortal()"
-                           class="flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-400 hover:text-white transition">
-                            <i class="ti ti-settings"></i> W3Host Manager
-                        </a>
-                        <div class="flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#ff8f4d] to-[#ff6c2c] px-4 py-2.5 text-sm font-bold text-white shadow-sm">
-                            <i class="ti ti-users"></i> W3Client Portal
-                        </div>
-                    </div>
 
                     <div class="mt-7 text-center">
                         <div class="mx-auto size-14 rounded-xl bg-gradient-to-br from-[#ff8f4d] to-[#ff6c2c] text-white flex items-center justify-center text-2xl shadow-lg">
@@ -523,10 +501,6 @@ function togglePassword() {
 </div>
 
 <script>
-function switchPortal() {
-    window.location.href = window.location.protocol + '//' + window.location.hostname +
-        (window.location.port == '12083' ? ':12087' : ':2087') + '/login/';
-}
 function togglePassword() {
     var input = document.getElementById('password');
     var eye = document.getElementById('passwordEye');
