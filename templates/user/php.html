@@ -45,6 +45,8 @@
                 <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">PHP Version</label>
                     <select name="php_version" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-900 bg-white outline-none focus:border-[#ff6c2c]">
+                        <option value="8.6" {% if selected_domain.php_version == '8.6' %}selected{% endif %}>PHP 8.6</option>
+                        <option value="8.5" {% if selected_domain.php_version == '8.5' %}selected{% endif %}>PHP 8.5</option>
                         <option value="8.4" {% if selected_domain.php_version == '8.4' %}selected{% endif %}>PHP 8.4</option>
                         <option value="8.3" {% if selected_domain.php_version == '8.3' %}selected{% endif %}>PHP 8.3 (Recommended)</option>
                         <option value="8.2" {% if selected_domain.php_version == '8.2' %}selected{% endif %}>PHP 8.2</option>

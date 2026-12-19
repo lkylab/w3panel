@@ -582,7 +582,7 @@ def get_db_tool_url(request, tool: str) -> str:
 
 def _detect_php_fpm_socket() -> str:
     """Find an active/installed PHP-FPM Unix socket for Nginx FastCGI."""
-    for ver in ('8.3', '8.4', '8.2', '8.1', '8.0', '8.5'):
+    for ver in ('8.3', '8.4', '8.5', '8.6', '8.2', '8.1', '8.0'):
         sock = Path(f'/run/php/php{ver}-fpm.sock')
         if sock.exists():
             return str(sock)

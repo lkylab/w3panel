@@ -601,7 +601,7 @@ def get_lsphp_bin(php_version: str = '8.3') -> str:
     return str(_get_lsws_base_dir() / get_lsphp_slug(php_version) / 'bin' / 'lsphp')
 
 
-def detect_installed_lsphp_bin(preferred: tuple = ('8.3', '8.4', '8.2', '8.1', '8.0', '7.4')) -> str | None:
+def detect_installed_lsphp_bin(preferred: tuple = ('8.3', '8.4', '8.5', '8.6', '8.2', '8.1', '8.0', '7.4')) -> str | None:
     """Return path to first installed lsphp binary, if any."""
     for ver in preferred:
         candidate = Path(get_lsphp_bin(ver))

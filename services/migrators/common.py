@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 SKIP_DB_NAMES = {'mysql', 'information_schema', 'performance_schema', 'sys', 'horde', 'roundcube', 'cyberpanel'}
-SUPPORTED_PHP_VERSIONS = {'7.4', '8.0', '8.1', '8.2', '8.3', '8.4'}
+SUPPORTED_PHP_VERSIONS = {'7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6'}
 SUPPORTED_DNS_TYPES = {'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV'}
 
 

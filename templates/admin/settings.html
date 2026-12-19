@@ -71,6 +71,8 @@
                 <div>
                     <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Default PHP Runtime Version</label>
                     <select name="default_php" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 bg-white outline-none focus:border-blue-600">
+                        <option value="8.6" {% if default_php == '8.6' %}selected{% endif %}>PHP 8.6</option>
+                        <option value="8.5" {% if default_php == '8.5' %}selected{% endif %}>PHP 8.5</option>
                         <option value="8.4" {% if default_php == '8.4' %}selected{% endif %}>PHP 8.4</option>
                         <option value="8.3" {% if default_php == '8.3' %}selected{% endif %}>PHP 8.3 (Recommended / Default)</option>
                         <option value="8.2" {% if default_php == '8.2' %}selected{% endif %}>PHP 8.2</option>

@@ -1574,7 +1574,7 @@ def get_installed_php_versions():
     """Detect installed PHP versions and runtime statuses for the active web server."""
     from services.webserver import get_active_webserver, get_lsphp_bin, get_lsphp_slug
     active_ws = get_active_webserver()
-    versions = ['8.1', '8.2', '8.3', '8.4']
+    versions = ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
     results = []
 
     lsws_active = False
@@ -1842,7 +1842,7 @@ def admin_php_settings(request):
 
         elif action == 'install_php':
             ver = request.POST.get('php_version', '').strip()
-            if ver in ('8.1', '8.2', '8.3', '8.4'):
+            if ver in ('8.1', '8.2', '8.3', '8.4', '8.5', '8.6'):
                 from services.webserver import get_active_webserver, install_openlitespeed_repo, reload_php_fpm
                 active_ws = get_active_webserver()
                 if active_ws == 'openlitespeed':
@@ -2113,7 +2113,7 @@ def get_available_apt_packages(pkg_names: set | list) -> set:
 
     # If Ondřej Surý / deb.sury.org repository is enabled, unlock all supported multi-PHP versions
     if is_ondrej_ppa_enabled():
-        for extra_v in ('7.4', '8.1', '8.2', '8.3', '8.4'):
+        for extra_v in ('7.4', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6'):
             fallback_available.update({
                 f'php{extra_v}-fpm', f'php{extra_v}-cli', f'php{extra_v}-mysql',
                 f'php{extra_v}-curl', f'php{extra_v}-mbstring', f'php{extra_v}-xml',
@@ -2319,7 +2319,7 @@ def get_supported_php_runtimes(default_php: str = '8.3', installed_pkgs=None,
             if has_lsphp_in_apt:
                 is_supported = is_inst or (ls_pkg in available_apt_pkgs)
             else:
-                is_supported = is_inst or (v in ('8.4', '8.3', '8.2', '8.1'))
+                is_supported = is_inst or (v in ('8.6', '8.5', '8.4', '8.3', '8.2', '8.1'))
         else:
             fpm_pkg = f'php{v}-fpm'
             is_supported = is_inst or (fpm_pkg in available_apt_pkgs) or not available_apt_pkgs
@@ -2346,7 +2346,7 @@ def get_supported_php_runtimes(default_php: str = '8.3', installed_pkgs=None,
 def install_php_runtime(ver: str) -> tuple[bool, str]:
     """Provisions a PHP runtime stack (LSPHP for OpenLiteSpeed, PHP-FPM for Nginx/Apache)."""
     from services.webserver import get_active_webserver, install_openlitespeed_repo, reload_php_fpm
-    if ver not in ('7.4', '8.0', '8.1', '8.2', '8.3', '8.4'):
+    if ver not in ('7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6'):
         return False, f"Unsupported PHP version: {ver}"
     active_ws = get_active_webserver()
     if active_ws == 'openlitespeed':
@@ -2463,8 +2463,18 @@ _PHP_EXTENSION_DEFS = [
 
 PHP_RUNTIME_DEFS = [
     {
-        'version': '8.4',
+        'version': '8.6',
+        'release_status': 'Latest / Upcoming',
+        'description': 'Next-generation PHP runtime with latest language, performance, and security improvements.',
+    },
+    {
+        'version': '8.5',
         'release_status': 'Latest Stable',
+        'description': 'Pipe operator, URI extension, clone with, fatal error backtraces, and JIT optimizations.',
+    },
+    {
+        'version': '8.4',
+        'release_status': 'Active Support',
         'description': 'JIT tracing compilation, Property Hooks, Asymmetric Visibility, new array functions.',
     },
     {
