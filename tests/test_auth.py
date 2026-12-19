@@ -23,6 +23,22 @@ class AuthAndRoleTests(TestCase):
         self.assertTrue(self.admin.check_password('Pass123!'))
         self.assertTrue(self.user.check_password('Pass123!'))
 
+    def test_login_page_shows_panel_features(self):
+        """Left brand panel showcases the panel features for both portals."""
+        resp_admin = self.client.get('/login/', SERVER_PORT='2087')
+        self.assertEqual(resp_admin.status_code, 200)
+        content = resp_admin.content.decode('utf-8')
+        for feature in ('Panel Features', 'One-Click Services', 'Mail Stack',
+                        'Software Manager', 'Monitoring'):
+            self.assertIn(feature, content)
+
+        resp_user = self.client.get('/user/login/', SERVER_PORT='2083')
+        self.assertEqual(resp_user.status_code, 200)
+        content = resp_user.content.decode('utf-8')
+        for feature in ('Panel Features', 'File Manager', 'Email &amp; Webmail',
+                        'Cron Jobs', 'SSL / TLS'):
+            self.assertIn(feature, content)
+
     def test_login_page_renders(self):
         # Admin / Host Manager login
         response = self.client.get('/login/')
