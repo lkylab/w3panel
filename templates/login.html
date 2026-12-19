@@ -118,7 +118,7 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
     <div class="relative z-10 flex min-h-screen flex-col lg:flex-row">
 
         {# -------- LEFT: Branding panel (always dark) -------- #}
-        <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-8 lg:p-14">
+        <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 lg:p-14">
             <div class="glow absolute -top-16 -left-20 h-72 w-72 bg-indigo-500/40 pointer-events-none"></div>
             <div class="glow absolute bottom-0 right-0 h-80 w-80 bg-orange-500/25 pointer-events-none" style="animation-delay:-3.5s"></div>
 
@@ -129,63 +129,63 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                 </div>
             </div>
 
-            <div class="relative space-y-6">
+            <div class="relative space-y-4 lg:space-y-6">
                 <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500">Panel Features</p>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4">
-                    <div class="flex items-start gap-3">
+                <div class="grid grid-cols-2 gap-x-4 gap-y-3 lg:gap-x-8 lg:gap-y-4">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-plug"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">One-Click Services</div>
-                            <div class="text-xs text-slate-400 leading-snug">Nginx, Apache, OpenLiteSpeed, MariaDB &amp; PostgreSQL</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Nginx, Apache, OpenLiteSpeed, MariaDB &amp; PostgreSQL</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-www"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Websites &amp; PHP</div>
-                            <div class="text-xs text-slate-400 leading-snug">VirtualHosts, per-tenant PHP pools &amp; MultiPHP</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">VirtualHosts, per-tenant PHP pools &amp; MultiPHP</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-cog"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">DNS &amp; SSL</div>
-                            <div class="text-xs text-slate-400 leading-snug">Zone editor, Let's Encrypt &amp; self-signed certs</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Zone editor, Let's Encrypt &amp; self-signed certs</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-mail"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Mail Stack</div>
-                            <div class="text-xs text-slate-400 leading-snug">Postfix, Dovecot, DKIM &amp; webmail</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Postfix, Dovecot, DKIM &amp; webmail</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-archive"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Backups</div>
-                            <div class="text-xs text-slate-400 leading-snug">Full &amp; incremental, S3/SFTP, schedules</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Full &amp; incremental, S3/SFTP, schedules</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-shield-check"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Security</div>
-                            <div class="text-xs text-slate-400 leading-snug">Firewall, ModSecurity, 2FA &amp; audit logs</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Firewall, ModSecurity, 2FA &amp; audit logs</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-packages"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Software Manager</div>
-                            <div class="text-xs text-slate-400 leading-snug">One-click stacks, extensions &amp; PHP runtimes</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">One-click stacks, extensions &amp; PHP runtimes</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-activity"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Monitoring &amp; Terminal</div>
-                            <div class="text-xs text-slate-400 leading-snug">Live metrics, web terminal &amp; migration tools</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Live metrics, web terminal &amp; migration tools</div>
                         </div>
                     </div>
                 </div>
@@ -272,7 +272,7 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
     <div class="relative z-10 flex min-h-screen flex-col lg:flex-row">
 
         {# -------- LEFT: Branding panel (always dark) -------- #}
-        <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-8 lg:p-14">
+        <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 lg:p-14">
             <div class="glow absolute -top-16 -left-20 h-72 w-72 bg-indigo-500/40 pointer-events-none"></div>
             <div class="glow absolute bottom-0 right-0 h-80 w-80 bg-orange-500/25 pointer-events-none" style="animation-delay:-3.5s"></div>
 
@@ -283,63 +283,63 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                 </div>
             </div>
 
-            <div class="relative space-y-6">
+            <div class="relative space-y-4 lg:space-y-6">
                 <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500">Panel Features</p>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4">
-                    <div class="flex items-start gap-3">
+                <div class="grid grid-cols-2 gap-x-4 gap-y-3 lg:gap-x-8 lg:gap-y-4">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-www"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Websites</div>
-                            <div class="text-xs text-slate-400 leading-snug">Domains, one-click WordPress &amp; Laravel</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Domains, one-click WordPress &amp; Laravel</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-folder"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">File Manager</div>
-                            <div class="text-xs text-slate-400 leading-snug">Browser editor, upload &amp; archives</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Browser editor, upload &amp; archives</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-database"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Databases</div>
-                            <div class="text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL with phpMyAdmin</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL with phpMyAdmin</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-mail"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Email &amp; Webmail</div>
-                            <div class="text-xs text-slate-400 leading-snug">Mailboxes, forwarders &amp; autoresponders</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Mailboxes, forwarders &amp; autoresponders</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-archive"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Backups &amp; FTP</div>
-                            <div class="text-xs text-slate-400 leading-snug">Scheduled backups &amp; FTP accounts</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled backups &amp; FTP accounts</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-certificate"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">SSL / TLS</div>
-                            <div class="text-xs text-slate-400 leading-snug">Let's Encrypt certificates per domain</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Let's Encrypt certificates per domain</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-clock"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Cron Jobs</div>
-                            <div class="text-xs text-slate-400 leading-snug">Scheduled tasks running as your user</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled tasks running as your user</div>
                         </div>
                     </div>
-                    <div class="flex items-start gap-3">
+                    <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-terminal-2"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Terminal &amp; 2FA</div>
-                            <div class="text-xs text-slate-400 leading-snug">Sandboxed web terminal &amp; two-factor login</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Sandboxed web terminal &amp; two-factor login</div>
                         </div>
                     </div>
                 </div>
