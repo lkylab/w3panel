@@ -65,7 +65,10 @@ def authenticate_user(username: str, password: str, ip_address: str = '') -> tup
     try:
         user = User.objects.get(username=username, is_active=True)
     except User.DoesNotExist:
-        raise ValueError('Invalid credentials')
+        # Allow sign-in with the account email address as well
+        user = User.objects.filter(email__iexact=(username or '').strip(), is_active=True).first()
+        if user is None:
+            raise ValueError('Invalid credentials')
 
     # Check lockout
     if user.locked_until and user.locked_until > timezone.now():

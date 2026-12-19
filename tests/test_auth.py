@@ -30,26 +30,32 @@ class AuthAndRoleTests(TestCase):
         self.assertIn('.css?v=2.0.0%2B', content)  # version-encoded hash, changes per commit
 
     def test_login_page_shows_panel_features(self):
-        """Left brand panel showcases the panel features for both portals."""
+        """Mockup design: W3Panel branding, USP row, Panel Features card, security note."""
         resp_admin = self.client.get('/login/', SERVER_PORT='2087')
         self.assertEqual(resp_admin.status_code, 200)
         content = resp_admin.content.decode('utf-8')
-        for feature in ('Panel Features', 'Web Servers', 'WordPress &amp; Laravel wizards',
-                        'Mail Stack', 'Restic full/incremental', 'ModSecurity v3',
-                        'Software Manager', 'Migration',
-                        'Zero-Bloat Runtime', 'Per-Tenant Isolation', 'HTTP/3 Ready',
-                        'On-Demand Services', 'cPanel Migration'):
+        for feature in ('Powerful. Simple.', 'Panel Features', 'Web Servers Selection',
+                        'Mail Stack', 'DNS &amp; SSL', 'Software Manager',
+                        'Zero-Bloat', 'Per-Tenant', 'HTTP/3', 'On-Demand',
+                        'Your Security is Our Priority', 'Fast. Reliable. Future-Ready.',
+                        'Access your W3Panel account', 'Username or Email',
+                        'W3Host Manager'):
             self.assertIn(feature, content)
 
         resp_user = self.client.get('/user/login/', SERVER_PORT='2083')
         self.assertEqual(resp_user.status_code, 200)
         content = resp_user.content.decode('utf-8')
-        for feature in ('Panel Features', 'Websites', 'File Manager',
-                        'Email &amp; Webmail', 'Cron Jobs', 'SSL / TLS',
-                        'FTP Accounts', 'Web Terminal', 'Usage Stats',
-                        'One-Click Apps', 'Sandboxed Terminal', '2FA Secure',
-                        'Real Backups'):
+        for feature in ('Panel Features', 'Web Servers Selection', 'W3Client Portal',
+                        'Port 2083', 'Your Security is Our Priority'):
             self.assertIn(feature, content)
+
+    def test_login_with_email_works(self):
+        """authenticate_user accepts the account email in the username field."""
+        resp = self.client.post('/user/login/', {
+            'username': 'user@local.test', 'password': 'Pass123!',
+        }, SERVER_PORT='2083')
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(self.user.pk, User.objects.get(username='client_test').pk)
 
     def test_login_page_renders(self):
         # Admin / Host Manager login
