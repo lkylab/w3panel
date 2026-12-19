@@ -115,17 +115,29 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
         <i id="themeIcon" class="ti ti-moon text-lg"></i>
     </button>
 
-    <div class="relative z-10 flex min-h-screen flex-col lg:flex-row">
+    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col lg:flex-row">
 
-        {# -------- LEFT: Branding panel (always dark) -------- #}
+        {# -------- LEFT: Branding + features panel (always dark) -------- #}
         <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 lg:p-14">
             <div class="glow absolute -top-16 -left-20 h-72 w-72 bg-indigo-500/40 pointer-events-none"></div>
             <div class="glow absolute bottom-0 right-0 h-80 w-80 bg-orange-500/25 pointer-events-none" style="animation-delay:-3.5s"></div>
 
-            <div class="relative flex flex-col gap-3">
+            <div class="relative flex flex-col gap-4">
                 <div class="flex items-center gap-2.5">
                     <span class="bg-[#ff6c2c] text-white font-black text-sm px-2.5 py-1 rounded-md tracking-wider shadow-sm uppercase">W3Host</span>
                     <span class="font-bold tracking-tight text-2xl text-white">Manager</span>
+                </div>
+                <p class="text-sm text-slate-300 leading-relaxed max-w-md">
+                    The lightweight hosting control panel — every service installs
+                    <span class="text-white font-semibold">on demand</span>, true
+                    <span class="text-white font-semibold">per-tenant isolation</span>, and
+                    <span class="text-white font-semibold">zero background bloat</span>.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">Zero-Bloat Runtime</span>
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">Per-Tenant Isolation</span>
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">HTTP/3 Ready</span>
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">cPanel Migration</span>
                 </div>
             </div>
 
@@ -135,57 +147,57 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-plug"></i></div>
                         <div class="min-w-0">
-                            <div class="text-sm font-semibold login-brand-feature">One-Click Services</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Nginx, Apache, OpenLiteSpeed, MariaDB &amp; PostgreSQL</div>
+                            <div class="text-sm font-semibold login-brand-feature">Web Servers</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Nginx, Apache &amp; OpenLiteSpeed — one-click switching</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-www"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Websites &amp; PHP</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">VirtualHosts, per-tenant PHP pools &amp; MultiPHP</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">PHP 7.4–8.4 pools, WordPress &amp; Laravel wizards</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
-                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-cog"></i></div>
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-database"></i></div>
                         <div class="min-w-0">
-                            <div class="text-sm font-semibold login-brand-feature">DNS &amp; SSL</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Zone editor, Let's Encrypt &amp; self-signed certs</div>
+                            <div class="text-sm font-semibold login-brand-feature">Databases</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL + phpMyAdmin / pgAdmin 4</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-mail"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Mail Stack</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Postfix, Dovecot, DKIM &amp; webmail</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Postfix &amp; Dovecot mailboxes, DKIM, SnappyMail</div>
+                        </div>
+                    </div>
+                    <div class="flex items-start gap-2.5 lg:gap-3">
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-cog"></i></div>
+                        <div class="min-w-0">
+                            <div class="text-sm font-semibold login-brand-feature">DNS &amp; SSL</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Zone editor, Let’s Encrypt &amp; self-signed certs</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-archive"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Backups</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Full &amp; incremental, S3/SFTP, schedules</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Restic incremental to local, S3 &amp; SFTP</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-shield-check"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Security</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Firewall, ModSecurity, 2FA &amp; audit logs</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Firewall, ModSecurity v3, 2FA &amp; audit logs</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
-                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-packages"></i></div>
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-terminal-2"></i></div>
                         <div class="min-w-0">
-                            <div class="text-sm font-semibold login-brand-feature">Software Manager</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">One-click stacks, extensions &amp; PHP runtimes</div>
-                        </div>
-                    </div>
-                    <div class="flex items-start gap-2.5 lg:gap-3">
-                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-activity"></i></div>
-                        <div class="min-w-0">
-                            <div class="text-sm font-semibold login-brand-feature">Monitoring &amp; Terminal</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Live metrics, web terminal &amp; migration tools</div>
+                            <div class="text-sm font-semibold login-brand-feature">DevOps</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Web terminals, cron, Node.js apps &amp; atomic releases</div>
                         </div>
                     </div>
                 </div>
@@ -194,14 +206,12 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
             <p class="relative text-[11px] text-slate-400">W3Host Manager</p>
         </div>
 
-        {# -------- RIGHT: Login form (left-aligned) -------- #}
+        {# -------- RIGHT: Login form -------- #}
         <div class="relative flex flex-1 items-center justify-center px-6 py-14">
             <div class="absolute inset-0 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:16px_16px] opacity-10 dark:opacity-15 pointer-events-none"></div>
 
-            <div class="relative z-10 w-full max-w-sm">
-                </div>
-
-                <div class="login-card border py-8 px-7 shadow-2xl rounded-2xl">
+            <div class="relative z-10 w-full max-w-md">
+                <div class="login-card border py-9 px-8 sm:px-10 shadow-2xl rounded-2xl">
                     <h2 class="text-xl font-bold tracking-tight login-title">Sign in</h2>
 
                     {% if error %}
@@ -269,17 +279,28 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
         <i id="themeIcon" class="ti ti-moon text-lg"></i>
     </button>
 
-    <div class="relative z-10 flex min-h-screen flex-col lg:flex-row">
+    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col lg:flex-row">
 
-        {# -------- LEFT: Branding panel (always dark) -------- #}
+        {# -------- LEFT: Branding + features panel (always dark) -------- #}
         <div class="login-brand relative flex w-full lg:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 lg:p-14">
             <div class="glow absolute -top-16 -left-20 h-72 w-72 bg-indigo-500/40 pointer-events-none"></div>
             <div class="glow absolute bottom-0 right-0 h-80 w-80 bg-orange-500/25 pointer-events-none" style="animation-delay:-3.5s"></div>
 
-            <div class="relative flex flex-col gap-3">
+            <div class="relative flex flex-col gap-4">
                 <div class="flex items-center gap-2.5">
                     <span class="bg-[#ff6c2c] text-white font-black text-sm px-2.5 py-1 rounded-md tracking-wider shadow-sm uppercase">W3Client</span>
                     <span class="font-bold tracking-tight text-2xl text-white">Portal</span>
+                </div>
+                <p class="text-sm text-slate-300 leading-relaxed max-w-md">
+                    Everything you need to run your sites — files, databases, email and
+                    security — in <span class="text-white font-semibold">one clean portal</span>,
+                    on a server that stays <span class="text-white font-semibold">fast and light</span>.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">One-Click Apps</span>
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">Sandboxed Terminal</span>
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">2FA Secure</span>
+                    <span class="px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300">Real Backups</span>
                 </div>
             </div>
 
@@ -290,56 +311,56 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-world-www"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Websites</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Domains, one-click WordPress &amp; Laravel</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Domains with one-click WordPress &amp; Laravel</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-folder"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">File Manager</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Browser editor, upload &amp; archives</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Edit, upload, extract &amp; restore in-browser</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-database"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Databases</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL with phpMyAdmin</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">MariaDB &amp; PostgreSQL + phpMyAdmin</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-mail"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Email &amp; Webmail</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Mailboxes, forwarders &amp; autoresponders</div>
-                        </div>
-                    </div>
-                    <div class="flex items-start gap-2.5 lg:gap-3">
-                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-archive"></i></div>
-                        <div class="min-w-0">
-                            <div class="text-sm font-semibold login-brand-feature">Backups &amp; FTP</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled backups &amp; FTP accounts</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Mailboxes, forwarders, autoresponders</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-certificate"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">SSL / TLS</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Let's Encrypt certificates per domain</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Free Let’s Encrypt certificates per domain</div>
+                        </div>
+                    </div>
+                    <div class="flex items-start gap-2.5 lg:gap-3">
+                        <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-archive"></i></div>
+                        <div class="min-w-0">
+                            <div class="text-sm font-semibold login-brand-feature">Backups &amp; FTP</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled backups, restorable anytime</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-clock"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Cron Jobs</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled tasks running as your user</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Scheduled tasks, jailed to your account</div>
                         </div>
                     </div>
                     <div class="flex items-start gap-2.5 lg:gap-3">
                         <div class="size-9 rounded-lg bg-white/5 border border-white/10 text-[#ff6c2c] flex items-center justify-center text-lg shrink-0"><i class="ti ti-terminal-2"></i></div>
                         <div class="min-w-0">
                             <div class="text-sm font-semibold login-brand-feature">Terminal &amp; 2FA</div>
-                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Sandboxed web terminal &amp; two-factor login</div>
+                            <div class="hidden sm:block text-xs text-slate-400 leading-snug">Sandboxed shell &amp; two-factor login</div>
                         </div>
                     </div>
                 </div>
@@ -348,14 +369,12 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
             <p class="relative text-[11px] text-slate-400">W3Client Portal • Port 2083</p>
         </div>
 
-        {# -------- RIGHT: Login form (left-aligned) -------- #}
+        {# -------- RIGHT: Login form -------- #}
         <div class="relative flex flex-1 items-center justify-center px-6 py-14">
             <div class="absolute inset-0 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:16px_16px] opacity-10 dark:opacity-15 pointer-events-none"></div>
 
-            <div class="relative z-10 w-full max-w-sm">
-                </div>
-
-                <div class="login-card border py-8 px-7 shadow-2xl rounded-2xl">
+            <div class="relative z-10 w-full max-w-md">
+                <div class="login-card border py-9 px-8 sm:px-10 shadow-2xl rounded-2xl">
                     <h2 class="text-xl font-bold tracking-tight login-title">Sign in</h2>
 
                     {% if error %}
