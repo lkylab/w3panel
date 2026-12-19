@@ -14,30 +14,45 @@ Sign In — W3Client Portal
 <link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}?v={{ panel_version|urlencode }}">
 <style>
 html, body { margin: 0; padding: 0; }
-html.dark, html.dark body { background-color: #0b0d14; color: #f8fafc; }
+html.dark, html.dark body { background-color: #060b19; color: #f8fafc; }
 html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
 
-.login-theme-dark { background-color: #0b0d14; color: #f8fafc; }
+.login-theme-dark {
+    background:
+        radial-gradient(900px 520px at 18% 0%, rgba(37, 99, 235, 0.22), transparent 60%),
+        radial-gradient(760px 520px at 85% 45%, rgba(56, 189, 248, 0.14), transparent 60%),
+        radial-gradient(640px 460px at 35% 105%, rgba(255, 108, 44, 0.12), transparent 55%),
+        linear-gradient(160deg, #060b19 0%, #0b142c 52%, #070c1b 100%);
+    color: #f8fafc;
+}
 .login-theme-light { background-color: #f8fafc; color: #0f172a; }
 
 /* Dark theme card & form */
 .login-theme-dark .login-card {
-    background-color: #151726;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 20px 45px -10px rgba(0, 0, 0, 0.6);
+    background: linear-gradient(180deg, rgba(13, 21, 44, 0.92) 0%, rgba(9, 15, 34, 0.96) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    box-shadow: 0 24px 55px -12px rgba(0, 0, 0, 0.7), 0 0 40px -12px rgba(56, 189, 248, 0.18);
 }
 .login-theme-dark .login-title { color: #ffffff !important; }
 .login-theme-dark .login-card .footer-border { border-color: rgba(255, 255, 255, 0.08) !important; }
 .login-theme-dark .login-label { color: #e2e8f0 !important; font-weight: 600; }
 .login-theme-dark .login-input {
-    background-color: #0f121f !important;
-    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    background-color: rgba(15, 23, 42, 0.85) !important;
+    border: 1px solid rgba(148, 163, 184, 0.22) !important;
     color: #ffffff !important;
 }
 .login-theme-dark .login-input:focus { border-color: #ff6c2c !important; }
 .login-theme-dark .login-input::placeholder { color: #64748b !important; }
 .login-theme-dark .login-icon { color: #94a3b8 !important; }
+.login-theme-dark .login-icon:hover { color: #e2e8f0 !important; }
 .login-theme-dark .login-subtitle { color: #94a3b8 !important; }
+.login-theme-dark .login-divider-line { background-color: rgba(255, 255, 255, 0.12); }
+.login-theme-dark .login-muted { color: #94a3b8; }
+.login-theme-dark .login-security-box {
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background-color: rgba(255, 255, 255, 0.04);
+}
+.login-theme-dark .login-security-text { color: #cbd5e1; }
 .login-theme-dark .login-error {
     background-color: rgba(248, 81, 73, 0.15);
     border: 1px solid rgba(248, 81, 73, 0.35);
@@ -50,7 +65,7 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
 .login-theme-light .login-card {
     background-color: #ffffff;
     border: 1px solid #e2e8f0;
-    box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.12);
 }
 .login-theme-light .login-title { color: #0f172a !important; }
 .login-theme-light .login-card .footer-border { border-color: #f1f5f9 !important; }
@@ -63,7 +78,15 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
 .login-theme-light .login-input:focus { border-color: #ff6c2c !important; }
 .login-theme-light .login-input::placeholder { color: #94a3b8 !important; }
 .login-theme-light .login-icon { color: #64748b !important; }
+.login-theme-light .login-icon:hover { color: #1e293b !important; }
 .login-theme-light .login-subtitle { color: #475569 !important; }
+.login-theme-light .login-divider-line { background-color: #e2e8f0; }
+.login-theme-light .login-muted { color: #64748b; }
+.login-theme-light .login-security-box {
+    border: 1px solid #e2e8f0;
+    background-color: #f8fafc;
+}
+.login-theme-light .login-security-text { color: #475569; }
 .login-theme-light .login-error {
     background-color: #fef2f2;
     border: 1px solid #fecaca;
@@ -79,18 +102,22 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
     cursor: pointer; transition: all 0.2s ease;
     border: none; outline: none;
 }
-.login-theme-dark .theme-toggle { background-color: #151726; color: #a5adc7; border: 1px solid rgba(255,255,255,0.12); }
-.login-theme-dark .theme-toggle:hover { background-color: #1c2031; color: #e8eaf2; }
+.login-theme-dark .theme-toggle { background-color: rgba(15, 23, 42, 0.85); color: #cbd5e1; border: 1px solid rgba(56, 189, 248, 0.22); }
+.login-theme-dark .theme-toggle:hover { background-color: #162244; color: #ffffff; }
 .login-theme-light .theme-toggle { background-color: #ffffff; color: #64748b; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
 .login-theme-light .theme-toggle:hover { background-color: #f8fafc; color: #334155; }
 
-/* Left brand panel — always dark & rich */
-.login-brand {
+/* Left brand panel — always dark & rich in light mode, seamless in dark mode */
+.login-theme-light .login-brand {
     background:
-        radial-gradient(760px 420px at 18% -6%, rgba(99,102,241,0.28), transparent 60%),
-        radial-gradient(640px 460px at 105% 108%, rgba(252,109,38,0.16), transparent 55%),
-        radial-gradient(500px 320px at -5% 110%, rgba(56,189,248,0.10), transparent 55%),
-        linear-gradient(165deg, #10121f 0%, #141627 55%, #0b0d14 100%);
+        radial-gradient(760px 420px at 18% -6%, rgba(37, 99, 235, 0.26), transparent 60%),
+        radial-gradient(640px 460px at 105% 108%, rgba(255, 108, 44, 0.16), transparent 55%),
+        radial-gradient(500px 320px at -5% 110%, rgba(56, 189, 248, 0.12), transparent 55%),
+        linear-gradient(165deg, #070d1f 0%, #0d1630 55%, #070c1b 100%);
+    color: #f8fafc;
+}
+.login-theme-dark .login-brand {
+    background: transparent;
     color: #f8fafc;
 }
 .login-brand .login-brand-feature { color: #e2e8f0; }
@@ -115,13 +142,13 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
 
 {% block body %}
 {% if panel_type == 'admin' or panel_type == 'host' or request.resolver_match.url_name == 'admin_login' %}
-{# ==================== W3HOST MANAGER LOGIN (port 2087) ==================== #}
+{# ==================== W3HOST MANAGER LOGIN ==================== #}
 <div id="loginWrapper" class="login-theme-dark min-h-screen relative overflow-hidden">
     <button type="button" class="theme-toggle" onclick="toggleTheme()" title="Switch theme">
         <i id="themeIcon" class="ti ti-moon text-lg"></i>
     </button>
 
-    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col md:flex-row">
+    <div class="relative z-10 flex min-h-screen w-full flex-col md:flex-row">
 
         {# -------- LEFT: W3Panel branding + features -------- #}
         <div class="login-brand relative flex w-full md:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 md:p-10 lg:p-12">
@@ -212,7 +239,7 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
 
             <div class="relative mt-8 flex items-center gap-2 text-sm text-slate-300">
                 <i class="ti ti-rocket text-[#ff6c2c] text-lg"></i> Fast. Reliable. Future-Ready.
-                <span class="flex-1 h-px bg-gradient-to-r from-white/20 to-transparent ml-2"></span>
+                <span class="flex-1 h-px bg-gradient-to-r from-[#ff6c2c]/80 via-[#ff6c2c]/30 to-transparent ml-2"></span>
             </div>
         </div>
 
@@ -223,7 +250,7 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
             <div class="relative z-10 w-full max-w-md">
                 <div class="login-card rounded-2xl border p-6 shadow-2xl">
 
-                    <div class="mt-7 text-center">
+                    <div class="mt-2 text-center">
                         <div class="mx-auto size-14 rounded-xl bg-gradient-to-br from-[#ff8f4d] to-[#ff6c2c] text-white flex items-center justify-center text-2xl shadow-lg">
                             <i class="ti ti-lock"></i>
                         </div>
@@ -285,17 +312,17 @@ html.light, html.light body { background-color: #f8fafc; color: #0f172a; }
                     </form>
 
                     <div class="mt-5 flex items-center gap-3">
-                        <span class="flex-1 h-px bg-white/10"></span>
-                        <span class="text-xs text-slate-500">or</span>
-                        <span class="flex-1 h-px bg-white/10"></span>
+                        <span class="flex-1 h-px login-divider-line"></span>
+                        <span class="text-xs login-muted">or</span>
+                        <span class="flex-1 h-px login-divider-line"></span>
                     </div>
 
-                    <div class="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-3 flex items-center justify-center gap-2">
+                    <div class="mt-4 rounded-xl login-security-box px-4 py-3 flex items-center justify-center gap-2">
                         <i class="ti ti-shield-check text-emerald-400 text-base"></i>
-                        <span class="text-xs text-slate-400">Your Security is Our Priority</span>
+                        <span class="text-xs login-security-text">Your Security is Our Priority</span>
                     </div>
 
-                    <p class="mt-4 text-center text-[10px] text-slate-500">W3Host Manager • Port 2087</p>
+                    <p class="mt-4 text-center text-[10px] login-muted">W3Host Manager</p>
                 </div>
             </div>
         </div>
@@ -313,13 +340,13 @@ function togglePassword() {
 </script>
 
 {% else %}
-{# ==================== W3CLIENT PORTAL LOGIN (port 2083) ==================== #}
+{# ==================== W3CLIENT PORTAL LOGIN ==================== #}
 <div id="loginWrapper" class="login-theme-dark min-h-screen relative overflow-hidden">
     <button type="button" class="theme-toggle" onclick="toggleTheme()" title="Switch theme">
         <i id="themeIcon" class="ti ti-moon text-lg"></i>
     </button>
 
-    <div class="relative z-10 mx-auto flex min-h-screen w-full max-w-7xl flex-col md:flex-row">
+    <div class="relative z-10 flex min-h-screen w-full flex-col md:flex-row">
 
         {# -------- LEFT: W3Panel branding + features -------- #}
         <div class="login-brand relative flex w-full md:w-[46%] flex-col justify-between overflow-y-auto p-6 sm:p-8 md:p-10 lg:p-12">
@@ -410,7 +437,7 @@ function togglePassword() {
 
             <div class="relative mt-8 flex items-center gap-2 text-sm text-slate-300">
                 <i class="ti ti-rocket text-[#ff6c2c] text-lg"></i> Fast. Reliable. Future-Ready.
-                <span class="flex-1 h-px bg-gradient-to-r from-white/20 to-transparent ml-2"></span>
+                <span class="flex-1 h-px bg-gradient-to-r from-[#ff6c2c]/80 via-[#ff6c2c]/30 to-transparent ml-2"></span>
             </div>
         </div>
 
@@ -421,7 +448,7 @@ function togglePassword() {
             <div class="relative z-10 w-full max-w-md">
                 <div class="login-card rounded-2xl border p-6 shadow-2xl">
 
-                    <div class="mt-7 text-center">
+                    <div class="mt-2 text-center">
                         <div class="mx-auto size-14 rounded-xl bg-gradient-to-br from-[#ff8f4d] to-[#ff6c2c] text-white flex items-center justify-center text-2xl shadow-lg">
                             <i class="ti ti-lock"></i>
                         </div>
@@ -483,17 +510,17 @@ function togglePassword() {
                     </form>
 
                     <div class="mt-5 flex items-center gap-3">
-                        <span class="flex-1 h-px bg-white/10"></span>
-                        <span class="text-xs text-slate-500">or</span>
-                        <span class="flex-1 h-px bg-white/10"></span>
+                        <span class="flex-1 h-px login-divider-line"></span>
+                        <span class="text-xs login-muted">or</span>
+                        <span class="flex-1 h-px login-divider-line"></span>
                     </div>
 
-                    <div class="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-3 flex items-center justify-center gap-2">
+                    <div class="mt-4 rounded-xl login-security-box px-4 py-3 flex items-center justify-center gap-2">
                         <i class="ti ti-shield-check text-emerald-400 text-base"></i>
-                        <span class="text-xs text-slate-400">Your Security is Our Priority</span>
+                        <span class="text-xs login-security-text">Your Security is Our Priority</span>
                     </div>
 
-                    <p class="mt-4 text-center text-[10px] text-slate-500">W3Client Portal • Port 2083</p>
+                    <p class="mt-4 text-center text-[10px] login-muted">W3Client Portal</p>
                 </div>
             </div>
         </div>

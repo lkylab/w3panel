@@ -41,13 +41,15 @@ class AuthAndRoleTests(TestCase):
                         'Access your W3Panel account', 'Username or Email',
                         'W3Host Manager'):
             self.assertIn(feature, content)
+        self.assertNotIn('Port 2087', content)
 
         resp_user = self.client.get('/user/login/', SERVER_PORT='2083')
         self.assertEqual(resp_user.status_code, 200)
         content = resp_user.content.decode('utf-8')
         for feature in ('Panel Features', 'Web Servers Selection', 'W3Client Portal',
-                        'Port 2083', 'Your Security is Our Priority'):
+                        'Your Security is Our Priority'):
             self.assertIn(feature, content)
+        self.assertNotIn('Port 2083', content)
 
     def test_login_with_email_works(self):
         """authenticate_user accepts the account email in the username field."""
@@ -69,7 +71,7 @@ class AuthAndRoleTests(TestCase):
         self.assertEqual(user_resp.status_code, 200)
         self.assertContains(user_resp, 'W3Client Portal')
         self.assertContains(user_resp, 'Client Portal')
-        self.assertContains(user_resp, 'Port 2083')
+        self.assertNotContains(user_resp, 'Port 2083')
 
     def test_admin_login_success(self):
         response = self.client.post('/login/', {'username': 'admin_test', 'password': 'Pass123!'})
