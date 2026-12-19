@@ -4051,7 +4051,7 @@ def _prepare_wizard_setup(post_data, stack_status, mark_completed=True):
     admin_email = post_data.get('admin_email', '').strip()
 
     from services.webserver import normalize_webserver_choice
-    webserver_choice = normalize_webserver_choice(post_data.get('webserver_choice', 'nginx'))
+    webserver_choice = normalize_webserver_choice(post_data.get('webserver_choice', 'openlitespeed'))
     default_php = post_data.get('default_php', '8.3')
     valid_php_versions = {r['version'] for r in PHP_RUNTIME_DEFS}
     if default_php not in valid_php_versions:
@@ -4471,7 +4471,7 @@ def wizard_dashboard(request):
     admin_email = SystemSetting.get('admin_email', f"admin@{hostname}")
     server_ip = SystemSetting.get('server_ip', detected_ip)
     default_php = SystemSetting.get('default_php', '8.3')
-    webserver_choice = SystemSetting.get('webserver_choice', 'nginx')
+    webserver_choice = SystemSetting.get('webserver_choice', 'openlitespeed')
     db_tuning = get_database_tuning_status()
     php_runtimes = get_supported_php_runtimes(default_php=default_php)
 

@@ -386,6 +386,11 @@ class WizardW3PackagerAndUiTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertIn('Nginx', body)
         self.assertIn('Apache HTTP', body)
         self.assertIn('OpenLiteSpeed', body)
+        self.assertIn('Recommended', body)
+        self.assertIn("webserver: 'openlitespeed'", body)
+        step2 = body.split('Step 2: Web Server Selection', 1)[1]
+        self.assertLess(step2.index('OpenLiteSpeed'), step2.index('Nginx'))
+        self.assertLess(step2.index('Nginx'), step2.index('Apache HTTP'))
 
     def test_prepare_wizard_setup_for_apache_and_openlitespeed(self):
         from apps.admin.views import _prepare_wizard_setup
