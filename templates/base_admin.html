@@ -45,48 +45,11 @@
                         <i class="ti ti-device-desktop text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[150px]">{{ system.os|default:"Linux" }}</span>
                     </span>
-                    <span class="inline-flex items-center gap-1.5 min-w-0 hidden xl:inline-flex" title="Kernel Version: {{ system.kernel|default:'-' }}">
-                        <i class="ti ti-cpu text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
-                        <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[140px]">{{ system.kernel|default:"-" }}</span>
-                    </span>
-                    {% if initial_setup_completed and system.webserver_meta %}
-                    <span class="inline-flex items-center gap-1.5 shrink-0" title="Web Server Engine: {{ system.webserver_meta.label }}">
-                        <i class="ti ti-world-www text-sm text-slate-500 dark:text-[#a5adc7]"></i>
-                        <span class="font-mono font-semibold w3-accent-label text-emerald-700 dark:text-emerald-400">{{ system.webserver_meta.label }}</span>
-                    </span>
-                    {% endif %}
-                    {% if databases.mariadb_installed %}
-                    <span class="inline-flex items-center gap-1.5 shrink-0 hidden xl:inline-flex" title="Installed Database: MariaDB">
-                        <i class="ti ti-database text-sm text-slate-500 dark:text-[#a5adc7]"></i>
-                        <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">MariaDB</span>
-                    </span>
-                    {% endif %}
-                    {% if databases.postgresql_installed %}
-                    <span class="inline-flex items-center gap-1.5 shrink-0 hidden xl:inline-flex" title="Installed Database: PostgreSQL">
-                        <i class="ti ti-brand-databricks text-sm text-slate-500 dark:text-[#a5adc7]"></i>
-                        <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">PostgreSQL</span>
-                    </span>
-                    {% endif %}
                 </div>
             </div>
 
             <!-- Host Server Metrics & Controls -->
             <div class="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0">
-                <!-- Command Palette -->
-                <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
-                    <i class="ti ti-search text-base"></i>
-                </button>
-
-                <!-- Color Scheme -->
-                <div class="hidden sm:block">
-                    {% include "partials/scheme_picker.html" %}
-                </div>
-
-                <!-- Theme Toggle -->
-                <button type="button" class="theme-toggle-btn w3-theme-toggle" onclick="toggleTheme()" title="Toggle dark/light theme" aria-label="Toggle theme">
-                    <i class="ti ti-moon text-base"></i>
-                </button>
-
                 <!-- Server Load Average -->
                 {% if metrics %}
                 <div class="hidden md:flex items-center gap-1.5 bg-slate-50 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2.5 py-1 rounded-lg" title="Server Load (1m, 5m, 15m)">
@@ -113,6 +76,21 @@
                     <span id="m-ram-val" class="font-mono font-medium text-slate-700 dark:text-[#c9d1d9] text-[11px]">{{ metrics.ram_used|default:'0' }}MB</span>
                 </div>
                 {% endif %}
+
+                <!-- Command Palette -->
+                <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
+                    <i class="ti ti-search text-base"></i>
+                </button>
+
+                <!-- Color Scheme -->
+                <div class="hidden sm:block">
+                    {% include "partials/scheme_picker.html" %}
+                </div>
+
+                <!-- Theme Toggle -->
+                <button type="button" class="theme-toggle-btn w3-theme-toggle" onclick="toggleTheme()" title="Toggle dark/light theme" aria-label="Toggle theme">
+                    <i class="ti ti-moon text-base"></i>
+                </button>
 
                 <!-- Admin User Dropdown / Logout -->
                 <div class="flex items-center gap-2 border-l border-slate-200 dark:border-[#262b42] pl-3">

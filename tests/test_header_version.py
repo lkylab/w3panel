@@ -131,8 +131,8 @@ class AdminHeaderTests(TestCase):
         self.assertEqual(resp_after.status_code, 200)
         header_after = self._extract_tag(resp_after.content.decode('utf-8'), 'header')
         self.assertIn('W3Host Manager', header_after)
-        self.assertIn('title="Web Server Engine: OpenLiteSpeed"', header_after)
-        self.assertIn('OpenLiteSpeed', header_after)
+        # Engine details intentionally live outside the header now
+        self.assertNotIn('title="Web Server Engine:', header_after)
 
     def test_header_shows_compact_system_info_icons(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
@@ -141,14 +141,12 @@ class AdminHeaderTests(TestCase):
         header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
         self.assertIn('title="Server Hostname:', header_html)
         self.assertIn('title="Operating System:', header_html)
-        self.assertIn('title="Web Server Engine:', header_html)
-        self.assertIn('Apache HTTP', header_html)
         self.assertNotIn('Gunicorn', header_html)
         self.assertNotIn('Ports 80', header_html)
-        # Kernel chip only renders on xl+ screens
-        kernel_match = re.search(r'<span[^>]*title="Kernel Version:[^"]*"[^>]*>', header_html)
-        self.assertIsNotNone(kernel_match)
-        self.assertIn('hidden xl:inline-flex', kernel_match.group(0))
+        # Engine/kernel/DB details are intentionally not shown in the header
+        self.assertNotIn('title="Web Server Engine:', header_html)
+        self.assertNotIn('title="Kernel Version:', header_html)
+        self.assertNotIn('title="Installed Database:', header_html)
         # Live CPU usage metric is present and wired to the polling endpoint
         self.assertIn('id="m-cpu-val"', header_html)
         self.assertIn("d.cpu + '%'", resp.content.decode('utf-8'))
@@ -184,12 +182,14 @@ class AdminHeaderTests(TestCase):
         header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
         for label, value in (
             ('Server Hostname', 'whm-node.example.com'),
-            ('Web Server Engine', 'Nginx'),
+            ('Operating System', 'Ubuntu'),
         ):
             self.assertNotRegex(header_html, rf'<span[^>]*>{label}</span>')
             self.assertIn(value, header_html)
-        self.assertIn('MariaDB', header_html)
-        self.assertIn('PostgreSQL', header_html)
+        # Webserver / database details are not part of the header anymore
+        self.assertNotIn('Nginx', header_html)
+        self.assertNotIn('MariaDB', header_html)
+        self.assertNotIn('PostgreSQL', header_html)
 
     def test_header_system_icons_are_visible_without_xl_breakpoint(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
@@ -197,14 +197,13 @@ class AdminHeaderTests(TestCase):
              patch('services.database.is_postgresql_installed', return_value=False):
             resp = self.client.get('/dashboard/', SERVER_PORT='2087')
         header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
-        # Primary engine chip stays visible from the lg header row (no hidden class)
-        match = re.search(r'<span[^>]*title="Web Server Engine:[^"]*"[^>]*>', header_html)
-        self.assertIsNotNone(match, 'No icon chip found for Web Server Engine')
-        self.assertNotIn('hidden', match.group(0), 'Web Server Engine icon is hidden below xl')
-        # Decorative DB badges are intentionally collapsed below xl to keep the row compact
-        match = re.search(r'<span[^>]*title="Installed Database:[^"]*"[^>]*>', header_html)
-        self.assertIsNotNone(match, 'No icon chip found for Installed Database')
-        self.assertIn('hidden xl:inline-flex', match.group(0), 'DB badge should only render on xl+')
+        # Primary identity chips stay visible from the lg header row (no hidden class)
+        match = re.search(r'<span[^>]*title="Operating System:[^"]*"[^>]*>', header_html)
+        self.assertIsNotNone(match, 'No icon chip found for Operating System')
+        self.assertNotIn('hidden', match.group(0), 'Operating System icon is hidden below xl')
+        # Engine/DB details are intentionally removed from the header entirely
+        self.assertNotIn('title="Web Server Engine:', header_html)
+        self.assertNotIn('title="Installed Database:', header_html)
 
     def test_header_shows_only_installed_database_icons(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}), \
@@ -212,5 +211,5 @@ class AdminHeaderTests(TestCase):
              patch('services.database.is_postgresql_installed', return_value=True):
             resp = self.client.get('/dashboard/', SERVER_PORT='2087')
         header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
-        self.assertNotIn('Installed Database: MariaDB', header_html)
-        self.assertIn('Installed Database: PostgreSQL', header_html)
+        # Database badges are no longer part of the header at all
+        self.assertNotIn('Installed Database:', header_html)

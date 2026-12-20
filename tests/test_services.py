@@ -31,51 +31,61 @@ class HostingServicesTests(TestCase):
         )
 
     def test_virtualhost_generator(self):
-        # 1. By default, site is direct-traffic (proxy_real_ip=False)
-        self.assertFalse(self.website.proxy_real_ip)
-        res = create_vhost(self.website)
-        self.assertTrue(res.get('success'))
-        vhost_path = Path(res.get('vhost_path'))
-        self.assertTrue(vhost_path.exists())
-        content = vhost_path.read_text()
-        self.assertIn('unittest.local', content)
-        # Dedicated per-tenant PHP-FPM socket
-        self.assertIn('php8.3-fpm-test_owner.sock', content)
-        # Security headers
-        self.assertIn('X-Frame-Options "SAMEORIGIN"', content)
-        self.assertIn('X-Content-Type-Options "nosniff"', content)
-        self.assertIn('Referrer-Policy', content)
-        # Sensitive file protection
-        self.assertIn('composer', content)
-        self.assertIn('deny all', content)
-        # Static asset caching
-        self.assertIn('expires 30d', content)
-        # Direct site does NOT include proxy real_ip directives (prevents spoofing)
-        self.assertNotIn('set_real_ip_from', content)
-        self.assertNotIn('real_ip_header X-Forwarded-For', content)
+        # Deterministic, host-isolated: pin nginx and redirect writable dirs
+        import os
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as vhost_tmp:
+            with patch.dict(os.environ, {
+                'W3PANEL_WEBSERVER_CHOICE': 'nginx',
+                'W3PANEL_NGINX_SITES_DIR': str(Path(vhost_tmp) / 'sites-available'),
+                'W3PANEL_NGINX_ENABLED_DIR': str(Path(vhost_tmp) / 'sites-enabled'),
+            }):
+                # 1. By default, site is direct-traffic (proxy_real_ip=False)
+                self.assertFalse(self.website.proxy_real_ip)
+                res = create_vhost(self.website)
+                self.assertTrue(res.get('success'))
+                vhost_path = Path(res.get('vhost_path'))
+                self.assertTrue(vhost_path.exists())
+                content = vhost_path.read_text()
+                self.assertIn('unittest.local', content)
+                # Dedicated per-tenant PHP-FPM socket
+                self.assertIn('php8.3-fpm-test_owner.sock', content)
+                # Security headers
+                self.assertIn('X-Frame-Options "SAMEORIGIN"', content)
+                self.assertIn('X-Content-Type-Options "nosniff"', content)
+                self.assertIn('Referrer-Policy', content)
+                # Sensitive file protection
+                self.assertIn('composer', content)
+                self.assertIn('deny all', content)
+                # Static asset caching
+                self.assertIn('expires 30d', content)
+                # Direct site does NOT include proxy real_ip directives (prevents spoofing)
+                self.assertNotIn('set_real_ip_from', content)
+                self.assertNotIn('real_ip_header X-Forwarded-For', content)
 
-        # 2. When user enables proxy_real_ip for this specific site
-        self.website.proxy_real_ip = True
-        self.website.save()
-        res_proxy = create_vhost(self.website)
-        self.assertTrue(res_proxy.get('success'))
-        content_proxy = vhost_path.read_text()
-        self.assertIn('set_real_ip_from', content_proxy)
-        self.assertIn('real_ip_header X-Forwarded-For', content_proxy)
+                # 2. When user enables proxy_real_ip for this specific site
+                self.website.proxy_real_ip = True
+                self.website.save()
+                res_proxy = create_vhost(self.website)
+                self.assertTrue(res_proxy.get('success'))
+                content_proxy = vhost_path.read_text()
+                self.assertIn('set_real_ip_from', content_proxy)
+                self.assertIn('real_ip_header X-Forwarded-For', content_proxy)
 
-        # 3. Node.js site with custom port
-        self.website.framework = 'nodejs'
-        self.website.port = 4567
-        self.website.save()
-        res_node = create_vhost(self.website)
-        self.assertTrue(res_node.get('success'))
-        content_node = vhost_path.read_text()
-        self.assertIn('http://127.0.0.1:4567', content_node)
-        self.assertIn('@node_backend', content_node)
+                # 3. Node.js site with custom port
+                self.website.framework = 'nodejs'
+                self.website.port = 4567
+                self.website.save()
+                res_node = create_vhost(self.website)
+                self.assertTrue(res_node.get('success'))
+                content_node = vhost_path.read_text()
+                self.assertIn('http://127.0.0.1:4567', content_node)
+                self.assertIn('@node_backend', content_node)
 
-        # Test cleanup
-        remove_res = remove_vhost('unittest.local')
-        self.assertTrue(remove_res.get('success'))
+                # Test cleanup
+                remove_res = remove_vhost('unittest.local')
+                self.assertTrue(remove_res.get('success'))
 
     def test_user_php_pool_isolation(self):
         # 1. Create dedicated tenant pool
@@ -440,39 +450,56 @@ class HostingServicesTests(TestCase):
         self.assertFalse(DatabaseUser.objects.filter(id=db_user.id).exists())
 
     def test_user_website_lifecycle_views(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
         self.client.force_login(self.user)
         session = self.client.session
         session['user_id'] = self.user.id
         session.save()
 
-        # 1. GET website create page
-        create_get = self.client.get('/user/websites/create/')
-        self.assertEqual(create_get.status_code, 200)
-        self.assertContains(create_get, 'Create a New Domain')
+        # Isolate from the host OS: pin nginx and redirect writable dirs
+        with tempfile.TemporaryDirectory() as iso_tmp:
+            root = Path(iso_tmp)
+            with patch.dict(os.environ, {
+                'W3PANEL_WEBSERVER_CHOICE': 'nginx',
+                'W3PANEL_USERS_BASE_DIR': str(root / 'home'),
+                'W3PANEL_NGINX_SITES_DIR': str(root / 'sites-available'),
+                'W3PANEL_NGINX_ENABLED_DIR': str(root / 'sites-enabled'),
+                'W3PANEL_OLS_CONF_DIR': str(root / 'ols-conf'),
+                'W3PANEL_PHP_POOL_DIR': str(root / 'php-pools'),
+                'W3PANEL_SSL_DIR': str(root / 'ssl'),
+            }), \
+                 patch('services.webserver.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager._has_sudo', return_value=False):
+                # 1. GET website create page
+                create_get = self.client.get('/user/websites/create/')
+                self.assertEqual(create_get.status_code, 200)
+                self.assertContains(create_get, 'Create a New Domain')
 
-        # 2. POST create new website
-        create_post = self.client.post('/user/websites/create/', {
-            'domain': 'newsite.test',
-            'framework': 'wordpress',
-            'php_version': '8.3',
-            'proxy_real_ip': '1',
-        })
-        self.assertEqual(create_post.status_code, 302)
-        self.assertTrue(Website.objects.filter(domain='newsite.test').exists())
-        new_site = Website.objects.get(domain='newsite.test')
-        self.assertEqual(new_site.owner, self.user)
-        self.assertEqual(new_site.framework, 'wordpress')
-        self.assertTrue(new_site.proxy_real_ip)
+                # 2. POST create new website
+                create_post = self.client.post('/user/websites/create/', {
+                    'domain': 'newsite.test',
+                    'framework': 'wordpress',
+                    'php_version': '8.3',
+                    'proxy_real_ip': '1',
+                })
+                self.assertEqual(create_post.status_code, 302)
+                self.assertTrue(Website.objects.filter(domain='newsite.test').exists())
+                new_site = Website.objects.get(domain='newsite.test')
+                self.assertEqual(new_site.owner, self.user)
+                self.assertEqual(new_site.framework, 'wordpress')
+                self.assertTrue(new_site.proxy_real_ip)
 
-        # 3. GET websites list
-        list_resp = self.client.get('/user/websites/')
-        self.assertEqual(list_resp.status_code, 200)
-        self.assertContains(list_resp, 'newsite.test')
+                # 3. GET websites list
+                list_resp = self.client.get('/user/websites/')
+                self.assertEqual(list_resp.status_code, 200)
+                self.assertContains(list_resp, 'newsite.test')
 
-        # 4. POST delete website
-        del_resp = self.client.post(f'/user/websites/{new_site.id}/delete/')
-        self.assertEqual(del_resp.status_code, 302)
-        self.assertFalse(Website.objects.filter(domain='newsite.test').exists())
+                # 4. POST delete website
+                del_resp = self.client.post(f'/user/websites/{new_site.id}/delete/')
+                self.assertEqual(del_resp.status_code, 302)
+                self.assertFalse(Website.objects.filter(domain='newsite.test').exists())
 
     def test_vhost_editor_and_logs(self):
         import os

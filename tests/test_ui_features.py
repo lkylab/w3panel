@@ -89,7 +89,6 @@ class UIFeaturesTests(TestCase):
         self.assertIn('title="Color scheme"', header_html)
         # Client Portal link removed from the admin header
         self.assertNotIn('W3Client Portal', header_html)
-        self.assertIn('w3-accent-label', html)
         self.assertIn('lg:ml-64', html)
         self.assertIn('/static/css/tailwind.css', html)
         self.assertIn('/static/js/w3ui.js', html)

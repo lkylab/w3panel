@@ -267,9 +267,10 @@
                 <table class="w-full text-xs">
                     <thead class="sticky top-0 bg-white z-10">
                         <tr class="text-left text-[10px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-200">
-                            <th class="px-4 sm:px-5 py-2 w-[26%]">User</th>
+                            <th class="px-4 sm:px-5 py-2 w-[20%]">User</th>
                             <th class="px-4 sm:px-5 py-2">Action</th>
-                            <th class="px-4 sm:px-5 py-2 text-right w-[30%] whitespace-nowrap">Date &amp; Time</th>
+                            <th class="px-4 sm:px-5 py-2 w-[18%]">IP</th>
+                            <th class="px-4 sm:px-5 py-2 text-right w-[26%] whitespace-nowrap">Date &amp; Time</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
@@ -284,20 +285,19 @@
                                 </div>
                             </td>
                             <td class="px-4 sm:px-5 py-2.5">
-                                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                                    <span class="font-medium text-slate-700" title="{{ log.action }}">{{ log.action_display }}</span>
-                                    {% if log.ip_address %}<span class="inline-flex items-center gap-1 font-mono text-[11px] text-slate-400"><i class="ti ti-world text-[10px]"></i>{{ log.ip_address }}</span>{% endif %}
-                                    {% if log.target %}<span class="font-mono text-[11px] text-slate-400 truncate max-w-[140px]" title="{{ log.target }}">{{ log.target }}</span>{% endif %}
-                                </div>
+                                <span class="font-medium text-slate-700" title="{{ log.action }}">{{ log.action_display }}</span>
+                            </td>
+                            <td class="px-4 sm:px-5 py-2.5">
+                                {% if log.ip_address %}<span class="font-mono text-[11px] text-slate-500">{{ log.ip_address }}</span>{% else %}<span class="text-slate-300">—</span>{% endif %}
                             </td>
                             <td class="px-4 sm:px-5 py-2.5 text-right whitespace-nowrap">
-                                <div class="font-mono text-[11px] text-slate-500">{{ log.timestamp|date:"M d, Y H:i" }}</div>
+                                <div class="font-mono text-[11px] text-slate-500">{{ log.timestamp|date:"M d, Y H:i:s" }}</div>
                                 <div class="text-[10px] text-slate-400">{{ log.timestamp|timesince }} ago</div>
                             </td>
                         </tr>
                         {% empty %}
                         <tr>
-                            <td colspan="3" class="p-8 text-center text-slate-400 text-xs">No activity logged yet.</td>
+                            <td colspan="4" class="p-8 text-center text-slate-400 text-xs">No activity logged yet.</td>
                         </tr>
                         {% endfor %}
                     </tbody>

@@ -30,24 +30,42 @@ class RestApiTests(TestCase):
         self.assertIn('disk', data)
 
     def test_websites_api_crud(self):
-        # 1. Create website
-        create_res = self.client.post(
-            '/api/v1/websites/',
-            data=json.dumps({'domain': 'apidomain.local', 'framework': 'none'}),
-            content_type='application/json',
-            **self.headers
-        )
-        self.assertEqual(create_res.status_code, 201)
-        site_id = create_res.json()['id']
+        # Isolate from the host OS: pin nginx and redirect writable dirs
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as iso_tmp:
+            root = Path(iso_tmp)
+            with patch.dict(os.environ, {
+                'W3PANEL_WEBSERVER_CHOICE': 'nginx',
+                'W3PANEL_USERS_BASE_DIR': str(root / 'home'),
+                'W3PANEL_NGINX_SITES_DIR': str(root / 'sites-available'),
+                'W3PANEL_NGINX_ENABLED_DIR': str(root / 'sites-enabled'),
+                'W3PANEL_OLS_CONF_DIR': str(root / 'ols-conf'),
+                'W3PANEL_PHP_POOL_DIR': str(root / 'php-pools'),
+                'W3PANEL_SSL_DIR': str(root / 'ssl'),
+            }), \
+                 patch('services.webserver.manager._has_sudo', return_value=False), \
+                 patch('services.database.manager._has_sudo', return_value=False):
+                # 1. Create website
+                create_res = self.client.post(
+                    '/api/v1/websites/',
+                    data=json.dumps({'domain': 'apidomain.local', 'framework': 'none'}),
+                    content_type='application/json',
+                    **self.headers
+                )
+                self.assertEqual(create_res.status_code, 201)
+                site_id = create_res.json()['id']
 
-        # 2. List websites
-        list_res = self.client.get('/api/v1/websites/', **self.headers)
-        self.assertEqual(list_res.status_code, 200)
-        self.assertTrue(len(list_res.json()['websites']) >= 1)
+                # 2. List websites
+                list_res = self.client.get('/api/v1/websites/', **self.headers)
+                self.assertEqual(list_res.status_code, 200)
+                self.assertTrue(len(list_res.json()['websites']) >= 1)
 
-        # 3. Delete website
-        del_res = self.client.delete(f'/api/v1/websites/{site_id}/', **self.headers)
-        self.assertEqual(del_res.status_code, 200)
+                # 3. Delete website
+                del_res = self.client.delete(f'/api/v1/websites/{site_id}/', **self.headers)
+                self.assertEqual(del_res.status_code, 200)
 
     def test_databases_api(self):
         create_res = self.client.post(
