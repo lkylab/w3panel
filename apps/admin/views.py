@@ -146,7 +146,7 @@ def admin_login(request):
         try:
             user, is_2fa_required = authenticate_user(username, password, request.META.get('REMOTE_ADDR', ''))
             if user.role != 'admin':
-                return render(request, 'login.html', {'error': 'Administrator access only on W3Host Manager (port 2087).', 'username': username, 'panel_type': 'host'})
+                return render(request, 'login.html', {'error': 'Invalid credentials.', 'username': username, 'panel_type': 'host'})
 
             if is_2fa_required:
                 if not otp_code or not verify_2fa(user, otp_code):

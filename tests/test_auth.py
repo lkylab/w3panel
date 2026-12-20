@@ -148,12 +148,16 @@ class AuthAndRoleTests(TestCase):
     def test_admin_rejected_on_client_login(self):
         response = self.client.post('/user/login/', {'username': 'admin_test', 'password': 'Pass123!'})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'W3Host Manager (port 2087)')
+        # Wrong-panel attempts must look exactly like invalid credentials
+        # (no account confirmation, no infrastructure details)
+        self.assertContains(response, 'Invalid credentials.')
+        self.assertNotContains(response, 'W3Host Manager')
+        self.assertNotContains(response, 'port 2087')
         self.assertIsNone(self.client.session.get('user_id'))
 
         port_resp = self.client.post('/login/', {'username': 'admin_test', 'password': 'Pass123!'}, SERVER_PORT='2083')
         self.assertEqual(port_resp.status_code, 200)
-        self.assertContains(port_resp, 'W3Host Manager (port 2087)')
+        self.assertContains(port_resp, 'Invalid credentials.')
 
     def test_sury_repo_not_in_wizard_or_settings(self):
         from unittest.mock import patch
