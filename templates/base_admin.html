@@ -23,10 +23,10 @@
                 </button>
                 {% endif %}
                 <a href="{% if not initial_setup_completed and panel_user and panel_user.role == 'admin' %}/wizards/{% else %}/dashboard{% endif %}" class="flex items-center gap-2.5 font-bold text-slate-900 dark:text-white tracking-wide shrink-0" title="W3Host Manager">
-                    <div class="flex items-center justify-center size-8 rounded-lg bg-blue-600 text-white font-black text-xs shadow-sm shadow-blue-500/30">
-                        W3
+                    <div class="inline-flex items-center h-8 px-2 rounded-lg bg-blue-600 text-white font-black text-[11px] tracking-tight shadow-sm shadow-blue-500/30">
+                        W3Host
                     </div>
-                    <span class="text-sm font-bold leading-tight hidden sm:inline">W3Host Manager</span>
+                    <span class="text-sm font-bold leading-tight hidden sm:inline">Manager</span>
                 </a>
                 <div class="h-5 w-px bg-slate-200 dark:border-[#262b42] shrink-0 hidden lg:block"></div>
                 <div class="hidden lg:flex items-center gap-3 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0 overflow-hidden">
@@ -132,11 +132,11 @@
         {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
         <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 top-14 z-20 bg-slate-950/50 lg:hidden"></div>
         <!-- W3Host Sidebar -->
-        <aside class="fixed top-14 bottom-0 left-0 z-30 flex w-64 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-transform duration-200 -translate-x-full lg:translate-x-0" :class="sidebarOpen ? 'translate-x-0' : ''">
+        <aside class="fixed top-14 bottom-0 left-0 z-30 flex w-64 flex-col border-r border-slate-200 dark:border-[#262b42] bg-white dark:bg-[#101322] text-slate-600 dark:text-[#a5adc7] transition-transform duration-200 -translate-x-full lg:translate-x-0" :class="sidebarOpen ? 'translate-x-0' : ''">
             <!-- Search Features Input -->
-            <div class="p-2.5 border-b border-slate-800/80 bg-slate-950/30">
+            <div class="p-2.5 border-b border-slate-200/80 dark:border-[#262b42]/80 bg-slate-50/70 dark:bg-[#0d1020]/60">
                 <div class="relative">
-                    <input type="search" placeholder="Search features..." x-model="searchFilter" class="w-full rounded-lg border border-slate-700 dark:border-[#262b42] bg-slate-800/90 dark:bg-[#101322] px-3 py-1.5 pl-8 text-xs text-slate-200 dark:text-[#e8eaf2] placeholder-slate-400 dark:placeholder-[#70789a] focus:border-blue-500 dark:focus:border-[#6366f1] focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#6366f1] outline-none transition">
+                    <input type="search" placeholder="Search features..." x-model="searchFilter" class="w-full rounded-lg border border-slate-200 dark:border-[#262b42] bg-white dark:bg-[#101322] px-3 py-1.5 pl-8 text-xs text-slate-800 dark:text-[#e8eaf2] placeholder-slate-400 dark:placeholder-[#70789a] focus:border-blue-500 dark:focus:border-[#6366f1] focus:ring-1 focus:ring-blue-500 dark:focus:ring-[#6366f1] outline-none transition">
                     <i class="ti ti-search absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#a5adc7] text-xs"></i>
                 </div>
             </div>
@@ -148,7 +148,7 @@
                     {% if active_page == 'dashboard' %}
                         text-white bg-blue-600 dark:bg-[#6366f1] font-semibold shadow-sm
                     {% else %}
-                        text-slate-300 dark:text-[#e8eaf2] hover:text-white hover:bg-slate-800 dark:hover:bg-[#1c2031]
+                        text-slate-600 dark:text-[#e8eaf2] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1c2031]
                     {% endif %}">
                     <i class="ti ti-home text-sm shrink-0"></i>
                     <span>Server Dashboard</span>
@@ -159,7 +159,7 @@
                     {% if active_page == 'notifications' %}
                         text-white bg-blue-600 dark:bg-[#6366f1] font-semibold shadow-sm
                     {% else %}
-                        text-slate-300 dark:text-[#e8eaf2] hover:text-white hover:bg-slate-800 dark:hover:bg-[#1c2031]
+                        text-slate-600 dark:text-[#e8eaf2] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1c2031]
                     {% endif %}">
                     <span class="flex items-center gap-2.5"><i class="ti ti-bell text-sm shrink-0"></i> Notifications</span>
                     {% if unread_notifications_count %}
@@ -167,7 +167,7 @@
                     {% endif %}
                 </a>
 
-                <div class="my-2 h-px bg-slate-800/80"></div>
+                <div class="my-2 h-px bg-slate-200 dark:bg-[#262b42]"></div>
 
                 <!-- Host Grouped Sections -->
                 {% include "admin/_sidebar_section.html" with id="plans" icon="ti ti-package" title="Hosting Packages" active_page=active_page items=sidebar_plans active_section=active_section %}
