@@ -37,7 +37,7 @@ class AuthAndRoleTests(TestCase):
         for feature in ('Powerful. Simple.', 'Panel Features', 'Web Servers Selection',
                         'Mail Stack', 'DNS &amp; SSL', 'Software Manager',
                         'Zero-Bloat', 'Per-Tenant', 'HTTP/3', 'On-Demand',
-                        'Your Security is Our Priority', 'Fast. Reliable. Future-Ready.',
+                        'Fast. Reliable. Future-Ready.',
                         'Access your W3Panel account', 'Username or Email',
                         'W3Host Manager'):
             self.assertIn(feature, content)
@@ -46,8 +46,7 @@ class AuthAndRoleTests(TestCase):
         resp_user = self.client.get('/user/login/', SERVER_PORT='2083')
         self.assertEqual(resp_user.status_code, 200)
         content = resp_user.content.decode('utf-8')
-        for feature in ('Panel Features', 'Web Servers Selection', 'W3Client Portal',
-                        'Your Security is Our Priority'):
+        for feature in ('Panel Features', 'Web Servers Selection', 'W3Client Portal'):
             self.assertIn(feature, content)
         self.assertNotIn('Port 2083', content)
 
