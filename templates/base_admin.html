@@ -15,23 +15,25 @@
 
     <!-- Top Host Header -->
     <header class="sticky top-0 z-40 border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur transition-colors duration-200">
-        <div class="flex h-14 items-center gap-4 px-4 sm:px-6">
-            <div class="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+        <div class="flex h-14 items-center px-4 sm:px-6{% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %} lg:px-0{% endif %}">
+            <div class="flex h-full items-center gap-2 sm:gap-3 min-w-0 shrink-0{% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %} lg:w-64 lg:px-6 lg:border-r lg:border-slate-200 dark:lg:border-[#262b42]{% endif %}">
                 {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
                 <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] shrink-0" aria-label="Toggle navigation">
                     <i class="ti ti-menu-2 text-base"></i>
                 </button>
                 {% endif %}
-                <a href="{% if not initial_setup_completed and panel_user and panel_user.role == 'admin' %}/wizards/{% else %}/dashboard{% endif %}" class="flex items-center gap-2.5 font-bold text-slate-900 dark:text-white tracking-wide shrink-0" title="W3Host Manager">
-                    <div class="inline-flex items-center h-8 px-2 rounded-lg bg-blue-600 text-white font-black text-[11px] tracking-tight shadow-sm shadow-blue-500/30">
-                        W3Host
+                <a href="{% if not initial_setup_completed and panel_user and panel_user.role == 'admin' %}/wizards/{% else %}/dashboard{% endif %}" class="flex items-center gap-2.5 tracking-tight shrink-0" title="W3Host Manager">
+                    <div class="size-8 rounded-lg border-2 border-[#ff6c2c]/70 text-[#ff6c2c] flex items-center justify-center text-lg shadow-sm shrink-0">
+                        <i class="ti ti-cloud-computing"></i>
                     </div>
-                    <span class="text-sm font-bold leading-tight hidden sm:inline">Manager</span>
+                    <span class="text-base font-extrabold leading-none hidden sm:inline"><span class="text-[#ff6c2c]">W3</span><span class="text-slate-900 dark:text-white">Host</span><span class="text-xs font-semibold text-slate-500 dark:text-[#a5adc7] ml-1.5">Manager</span></span>
                 </a>
             </div>
 
-            <!-- Server identity chips (right-aligned, next to live metrics) -->
-            <div class="hidden lg:flex items-center justify-end gap-3 ml-auto mr-4 min-w-0 overflow-hidden text-xs text-slate-600 dark:text-[#a5adc7]">
+            <!-- Post-sidebar header zone (strictly right of the 256px sidebar) -->
+            <div class="flex flex-1 items-center justify-between gap-3 sm:gap-4 min-w-0 pl-4 lg:px-6">
+                <!-- Server identity chips -->
+                <div class="hidden lg:flex items-center gap-3 min-w-0 overflow-hidden text-xs text-slate-600 dark:text-[#a5adc7]">
                     <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">v{{ panel_version }}</span>
                     <span class="inline-flex items-center gap-1.5 min-w-0" title="Server Hostname: {{ system.hostname|default:'localhost' }}">
                         <i class="ti ti-server text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
@@ -47,61 +49,64 @@
                         <i class="ti ti-device-desktop text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[150px]">{{ system.os|default:"Linux" }}</span>
                     </span>
-            </div>
+                </div>
 
-            <!-- Host Server Metrics & Controls -->
-            <div class="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0">
-                <!-- Server Load Average -->
+                <!-- Host Server Metrics & Controls -->
                 {% if metrics %}
-                <div class="hidden md:flex items-center gap-1.5 bg-slate-50 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2.5 py-1 rounded-lg" title="Server Load (1m, 5m, 15m)">
-                    <i class="ti ti-activity text-slate-400 dark:text-[#a5adc7]"></i>
-                    <span class="text-slate-500 dark:text-[#a5adc7] font-semibold">Load:</span>
-                    <span id="m-load-val" class="font-mono font-medium text-slate-800 dark:text-[#e8eaf2]">{{ metrics.load|default:'0.00' }}</span>
-                    <span id="m-load5-val" class="font-mono text-slate-500 dark:text-[#a5adc7]">{{ metrics.load5|default:'0.00' }}</span>
-                    <span id="m-load15-val" class="font-mono text-slate-400 dark:text-[#70789a]">{{ metrics.load15|default:'0.00' }}</span>
-                </div>
-
-                <!-- CPU Usage -->
-                <div class="hidden md:flex items-center gap-1.5 bg-slate-50 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2.5 py-1 rounded-lg" title="CPU Usage">
-                    <i class="ti ti-cpu text-slate-400 dark:text-[#a5adc7]"></i>
-                    <span class="text-slate-500 dark:text-[#a5adc7] font-semibold">CPU:</span>
-                    <span id="m-cpu-val" class="font-mono font-medium text-slate-800 dark:text-[#e8eaf2]">{{ metrics.cpu|default:'0' }}%</span>
-                </div>
-
-                <!-- RAM Usage Meter -->
-                <div class="hidden lg:flex items-center gap-2">
-                    <span class="text-slate-500 dark:text-[#a5adc7] text-[11px] font-medium">RAM</span>
-                    <div class="w-16 h-1.5 bg-slate-100 dark:bg-[#242845] rounded-full overflow-hidden border border-slate-200 dark:border-[#262b42]">
-                        <div id="m-ram-bar" class="h-full rounded-full transition-all bg-blue-500" style="width: {{ metrics.ram_percent|default:'0' }}%"></div>
+                <div class="hidden md:flex items-center gap-2 sm:gap-3 text-xs shrink-0">
+                    <!-- Server Load Average -->
+                    <div class="flex items-center gap-1.5 bg-slate-50 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2.5 py-1 rounded-lg" title="Server Load (1m, 5m, 15m)">
+                        <i class="ti ti-activity text-slate-400 dark:text-[#a5adc7]"></i>
+                        <span class="text-slate-500 dark:text-[#a5adc7] font-semibold">Load:</span>
+                        <span id="m-load-val" class="font-mono font-medium text-slate-800 dark:text-[#e8eaf2]">{{ metrics.load|default:'0.00' }}</span>
+                        <span id="m-load5-val" class="font-mono text-slate-500 dark:text-[#a5adc7]">{{ metrics.load5|default:'0.00' }}</span>
+                        <span id="m-load15-val" class="font-mono text-slate-400 dark:text-[#70789a]">{{ metrics.load15|default:'0.00' }}</span>
                     </div>
-                    <span id="m-ram-val" class="font-mono font-medium text-slate-700 dark:text-[#c9d1d9] text-[11px]">{{ metrics.ram_used|default:'0' }}MB</span>
+
+                    <!-- CPU Usage -->
+                    <div class="flex items-center gap-1.5 bg-slate-50 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2.5 py-1 rounded-lg" title="CPU Usage">
+                        <i class="ti ti-cpu text-slate-400 dark:text-[#a5adc7]"></i>
+                        <span class="text-slate-500 dark:text-[#a5adc7] font-semibold">CPU:</span>
+                        <span id="m-cpu-val" class="font-mono font-medium text-slate-800 dark:text-[#e8eaf2]">{{ metrics.cpu|default:'0' }}%</span>
+                    </div>
+
+                    <!-- RAM Usage Meter -->
+                    <div class="hidden lg:flex items-center gap-2">
+                        <span class="text-slate-500 dark:text-[#a5adc7] text-[11px] font-medium">RAM</span>
+                        <div class="w-16 h-1.5 bg-slate-100 dark:bg-[#242845] rounded-full overflow-hidden border border-slate-200 dark:border-[#262b42]">
+                            <div id="m-ram-bar" class="h-full rounded-full transition-all bg-blue-500" style="width: {{ metrics.ram_percent|default:'0' }}%"></div>
+                        </div>
+                        <span id="m-ram-val" class="font-mono font-medium text-slate-700 dark:text-[#c9d1d9] text-[11px]">{{ metrics.ram_used|default:'0' }}MB</span>
+                    </div>
                 </div>
                 {% endif %}
 
-                <!-- Command Palette -->
-                <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
-                    <i class="ti ti-search text-base"></i>
-                </button>
+                <div class="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0 ml-auto {% if metrics %}md:ml-0{% else %}lg:ml-0{% endif %}">
+                    <!-- Command Palette -->
+                    <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
+                        <i class="ti ti-search text-base"></i>
+                    </button>
 
-                <!-- Color Scheme -->
-                <div class="hidden sm:block">
-                    {% include "partials/scheme_picker.html" %}
-                </div>
-
-                <!-- Theme Toggle -->
-                <button type="button" class="theme-toggle-btn w3-theme-toggle" onclick="toggleTheme()" title="Toggle dark/light theme" aria-label="Toggle theme">
-                    <i class="ti ti-moon text-base"></i>
-                </button>
-
-                <!-- Admin User Dropdown / Logout -->
-                <div class="flex items-center gap-2 border-l border-slate-200 dark:border-[#262b42] pl-3">
-                    <div class="size-7 rounded-lg bg-slate-800 dark:bg-[#242845] text-white flex items-center justify-center font-bold text-xs uppercase">
-                        {{ panel_user.username|default:'A'|slice:':1' }}
+                    <!-- Color Scheme -->
+                    <div class="hidden sm:block">
+                        {% include "partials/scheme_picker.html" %}
                     </div>
-                    <span class="font-semibold text-slate-700 dark:text-[#c9d1d9] hidden sm:inline text-xs">{{ panel_user.username|default:'root' }}</span>
-                    <a href="/logout/" class="text-slate-400 dark:text-[#a5adc7] hover:text-red-600 dark:hover:text-[#ff7b72] transition p-1" title="Sign Out">
-                        <i class="ti ti-logout text-sm"></i>
-                    </a>
+
+                    <!-- Theme Toggle -->
+                    <button type="button" class="theme-toggle-btn w3-theme-toggle" onclick="toggleTheme()" title="Toggle dark/light theme" aria-label="Toggle theme">
+                        <i class="ti ti-moon text-base"></i>
+                    </button>
+
+                    <!-- Admin User Dropdown / Logout -->
+                    <div class="flex items-center gap-2 border-l border-slate-200 dark:border-[#262b42] pl-3">
+                        <div class="size-7 rounded-lg bg-slate-800 dark:bg-[#242845] text-white flex items-center justify-center font-bold text-xs uppercase">
+                            {{ panel_user.username|default:'A'|slice:':1' }}
+                        </div>
+                        <span class="font-semibold text-slate-700 dark:text-[#c9d1d9] hidden sm:inline text-xs">{{ panel_user.username|default:'root' }}</span>
+                        <a href="/logout/" class="text-slate-400 dark:text-[#a5adc7] hover:text-red-600 dark:hover:text-[#ff7b72] transition p-1" title="Sign Out">
+                            <i class="ti ti-logout text-sm"></i>
+                        </a>
+                    </div>
                 </div>
             </div>
         </div>
