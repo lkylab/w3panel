@@ -628,7 +628,7 @@ def user_website_logs(request, website_id):
     site = get_object_or_404(Website, id=website_id, owner=request.panel_user)
     from services.webserver import get_website_logs
     log_type = request.GET.get('type', 'error')
-    if log_type not in ('error', 'access'):
+    if log_type not in ('error', 'access', 'stderr'):
         log_type = 'error'
     logs = get_website_logs(site, log_type=log_type, lines=150)
 

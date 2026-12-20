@@ -17,6 +17,9 @@
             <a href="?type=access" class="px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 {% if log_type == 'access' %}bg-blue-50 text-blue-700 border border-blue-200{% else %}text-slate-600 hover:bg-slate-100{% endif %}">
                 <i class="ti ti-activity"></i> Raw Access Log
             </a>
+            <a href="?type=stderr" class="px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 {% if log_type == 'stderr' %}bg-amber-50 text-amber-700 border border-amber-200{% else %}text-slate-600 hover:bg-slate-100{% endif %}">
+                <i class="ti ti-terminal-2"></i> PHP Stderr Log
+            </a>
         </div>
         <button onclick="window.location.reload();" class="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900 border border-slate-200 bg-white px-2.5 py-1 rounded-md transition shadow-xs">
             <i class="ti ti-refresh"></i> Refresh
@@ -27,7 +30,7 @@
     <div class="bg-slate-950 rounded-xl border border-slate-800 shadow-sm overflow-hidden">
         <div class="bg-slate-900 px-4 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs text-slate-400 font-mono">
             <div class="flex items-center gap-2">
-                <span class="size-2 rounded-full {% if log_type == 'error' %}bg-red-500{% else %}bg-emerald-500{% endif %} animate-pulse"></span>
+                <span class="size-2 rounded-full {% if log_type == 'error' %}bg-red-500{% elif log_type == 'stderr' %}bg-amber-500{% else %}bg-emerald-500{% endif %} animate-pulse"></span>
                 <span>/var/log/w3panel/{{ site.domain }}_{{ log_type }}.log</span>
             </div>
             <span>Last 150 lines</span>

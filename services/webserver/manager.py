@@ -1062,6 +1062,8 @@ def create_vhost(website, ssl_cert: str = '', ssl_key: str = '', aliases: list =
                 ssl_key=ssl_key,
             )
         if framework != 'nodejs':
+            if not _ensure_ols_stderr_log(domain, username):
+                logger.debug(f"Could not pre-create LSAPI stderr log for {domain}")
             try:
                 sync_htaccess_php_user_ini(website)
             except Exception as e:
@@ -1353,6 +1355,44 @@ def _website_log_file(domain: str, log_type: str) -> Path:
     """
     log_dir = Path(os.environ.get('W3PANEL_LOG_DIR', '/var/log/w3panel'))
     return log_dir / f"{domain}_{log_type}.log"
+
+
+def _ensure_ols_stderr_log(domain: str, username: str = '') -> bool:
+    """Pre-create the per-domain LSAPI stderr log so lsphp (LSAPI_STDERR_LOG)
+    can write it: the log directory is not writable by tenant extUser accounts.
+
+    Ownership: tenant sites run lsphp as extUser {username}; system sites run
+    it as nobody (member of www-data via ensure_webserver_configured). Best
+    effort — if ownership cannot be set, lsphp falls back to the server
+    stderr.log and nothing breaks.
+    """
+    log_file = _website_log_file(domain, 'stderr')
+    if not _write_privileged_file(log_file, ''):
+        return False
+
+    owner = username if username and username != 'w3panel' else 'nobody'
+    group = username if username and username != 'w3panel' else 'www-data'
+    try:
+        import pwd
+        pwd.getpwnam(owner)
+        import grp
+        grp.getgrnam(group)
+    except KeyError:
+        return True  # Log file created; owner account not present on this host.
+
+    if os.geteuid() == 0:
+        prefix = []
+    elif _has_sudo():
+        prefix = ['sudo', '-n']
+    else:
+        return True  # Cannot chown without privileges; keep the created file.
+    try:
+        subprocess.run(prefix + ['chown', f'{owner}:{group}', str(log_file)], capture_output=True, timeout=3)
+        subprocess.run(prefix + ['chmod', '664', str(log_file)], capture_output=True, timeout=3)
+        return True
+    except Exception as e:
+        logger.debug(f"Could not set ownership of stderr log {log_file}: {e}")
+        return True
 
 
 def get_domain_bandwidth_mb(domain: str) -> float:
@@ -1684,6 +1724,10 @@ websocketProxy {{
     else:
         proc_name = f"w3p_lsphp_{slug}"
         lsphp_bin = get_lsphp_bin(php_version)
+        # Per-domain stderr so LSAPI messages ("Reached max children process
+        # limit", PHP errors) land in the site's own log instead of the shared
+        # /usr/local/lsws/logs/stderr.log (forum.openlitespeed.org #3895).
+        stderr_log = _website_log_file(domain, 'stderr')
         suexec_block = ""
         if username and username != 'w3panel':
             suexec_block = f"\n  extUser                 {username}\n  extGroup                {username}"
@@ -1693,6 +1737,7 @@ websocketProxy {{
             user_base = _get_users_base_dir() / username
             php_ini_override_block = f"""
 phpIniOverride  {{
+  php_admin_value log_errors on
   php_admin_value open_basedir "{user_base}:/tmp"
   php_admin_value upload_tmp_dir {user_base}/tmp
   php_admin_value session.save_path {user_base}/sessions
@@ -1714,6 +1759,7 @@ phpIniOverride  {{
   env                     PHP_LSAPI_CHILDREN=35
   env                     LSAPI_AVOID_FORK=200M
   env                     LSPHP_ENABLE_USER_INI=on
+  env                     LSAPI_STDERR_LOG={stderr_log}
   initTimeout             60
   retryTimeout            0
   persistConn             1

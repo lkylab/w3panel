@@ -36,6 +36,7 @@ class IsolatedWebserverEnvMixin:
             'W3PANEL_OLS_MODULES_DIR': str(root / 'lsws' / 'modules'),
             'W3PANEL_PHP_POOL_DIR': str(root / 'php'),
             'W3PANEL_SSL_DIR': str(root / 'ssl'),
+            'W3PANEL_LOG_DIR': str(root / 'log'),
         }
         for d in self.env_dirs.values():
             Path(d).mkdir(parents=True, exist_ok=True)
@@ -118,6 +119,11 @@ class WebserverDriverTests(IsolatedWebserverEnvMixin, TestCase):
         self.assertIn('extUser                 alice', ols_text)
         self.assertIn('extGroup                alice', ols_text)
         self.assertIn('add                     lsapi:w3p_lsphp_example.test php', ols_text)
+        expected_stderr_log = Path(self.env_dirs['W3PANEL_LOG_DIR']) / 'example.test_stderr.log'
+        self.assertIn(f'env                     LSAPI_STDERR_LOG={expected_stderr_log}', ols_text)
+        self.assertIn('php_admin_value log_errors on', ols_text)
+        # LSAPI stderr log is pre-created so extUser lsphp can write it
+        self.assertTrue(expected_stderr_log.exists())
         httpd_conf = (Path(self.env_dirs['W3PANEL_OLS_CONF_DIR']) / 'httpd_config.conf').read_text()
         self.assertIn('virtualHost example.test', httpd_conf)
         self.assertIn('map                     example.test example.test, www.example.test', httpd_conf)
