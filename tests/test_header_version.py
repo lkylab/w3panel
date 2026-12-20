@@ -140,16 +140,18 @@ class AdminHeaderTests(TestCase):
             resp = self.client.get('/dashboard/', SERVER_PORT='2087')
         header_html = self._extract_tag(resp.content.decode('utf-8'), 'header')
         self.assertIn('title="Server Hostname:', header_html)
+        self.assertIn('title="Operating System:', header_html)
         self.assertIn('title="Web Server Engine:', header_html)
         self.assertIn('Apache HTTP', header_html)
         self.assertNotIn('Gunicorn', header_html)
         self.assertNotIn('Ports 80', header_html)
-        # OS/kernel live on the dashboard Server Environment panel, not the header
-        html = resp.content.decode('utf-8')
-        self.assertNotIn('title="Operating System:', header_html)
-        self.assertNotIn('title="Kernel Version:', header_html)
-        self.assertIn('Operating System', html)
-        self.assertIn('Kernel', html)
+        # Kernel chip only renders on xl+ screens
+        kernel_match = re.search(r'<span[^>]*title="Kernel Version:[^"]*"[^>]*>', header_html)
+        self.assertIsNotNone(kernel_match)
+        self.assertIn('hidden xl:inline-flex', kernel_match.group(0))
+        # Live CPU usage metric is present and wired to the polling endpoint
+        self.assertIn('id="m-cpu-val"', header_html)
+        self.assertIn("d.cpu + '%'", resp.content.decode('utf-8'))
 
     def test_version_comes_first_and_sidebar_has_no_static_version(self):
         with patch('services.database.get_db_admin_tools_status', return_value={'phpmyadmin_available': False, 'pgadmin4_available': False}):

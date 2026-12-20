@@ -254,10 +254,10 @@
         </div>
     </div>
 
-    <!-- Recent Activity & Server Specs -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Recent Activity -->
+    <div class="grid grid-cols-1 gap-6">
         <!-- Activity Log -->
-        <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <div class="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div class="border-b border-slate-200 px-5 py-3.5 flex items-center justify-between">
                 <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
                     <i class="ti ti-history text-blue-600"></i> Audit & Activity Trail
@@ -300,45 +300,6 @@
                             <td colspan="3" class="p-8 text-center text-slate-400 text-xs">No activity logged yet.</td>
                         </tr>
                         {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- Server System Info -->
-        <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <div class="border-b border-slate-200 px-5 py-3.5 flex items-center justify-between">
-                <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
-                    <i class="ti ti-server text-indigo-600"></i> Server Environment
-                </h3>
-            </div>
-            <div class="p-5">
-                <table class="w-full text-xs">
-                    <tbody class="divide-y divide-slate-100">
-                        <tr>
-                            <td class="py-2.5 text-slate-400 font-medium">Server Hostname</td>
-                            <td class="py-2.5 font-mono text-slate-900 text-right">{{ system.hostname|default:"localhost" }}</td>
-                        </tr>
-                        <tr>
-                            <td class="py-2.5 text-slate-400 font-medium">Operating System</td>
-                            <td class="py-2.5 font-mono text-slate-900 text-right">{{ system.os|default:"Linux" }}</td>
-                        </tr>
-                        <tr>
-                            <td class="py-2.5 text-slate-400 font-medium">Kernel Version</td>
-                            <td class="py-2.5 font-mono text-slate-900 text-right">{{ system.kernel|default:"-" }}</td>
-                        </tr>
-                        <tr>
-                            <td class="py-2.5 text-slate-400 font-medium">Web Server Engine</td>
-                            <td class="py-2.5 text-right font-mono w3-accent-label text-emerald-700 font-semibold">{{ system.webserver_meta.label|default:"Nginx" }} (Ports 80 & 443)</td>
-                        </tr>
-                        {% if databases.mariadb_installed or databases.postgresql_installed %}
-                        <tr>
-                            <td class="py-2.5 text-slate-400 font-medium">Installed Databases</td>
-                            <td class="py-2.5 text-right font-mono text-blue-700 font-semibold">
-                                {% if databases.mariadb_installed %}MariaDB{% endif %}{% if databases.mariadb_installed and databases.postgresql_installed %} &amp; {% endif %}{% if databases.postgresql_installed %}PostgreSQL{% endif %}
-                            </td>
-                        </tr>
-                        {% endif %}
                     </tbody>
                 </table>
             </div>

@@ -30,7 +30,7 @@
                 </a>
                 <div class="h-5 w-px bg-slate-200 dark:border-[#262b42] shrink-0 hidden lg:block"></div>
                 <div class="hidden lg:flex items-center gap-3 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0 overflow-hidden">
-                    <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0 hidden xl:inline-flex" title="W3Panel Version">v{{ panel_version }}</span>
+                    <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">v{{ panel_version }}</span>
                     <span class="inline-flex items-center gap-1.5 min-w-0" title="Server Hostname: {{ system.hostname|default:'localhost' }}">
                         <i class="ti ti-server text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[140px]">{{ system.hostname|default:"localhost" }}</span>
@@ -41,6 +41,14 @@
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">{{ system.ip }}</span>
                     </button>
                     {% endif %}
+                    <span class="inline-flex items-center gap-1.5 min-w-0" title="Operating System: {{ system.os|default:'Linux' }}">
+                        <i class="ti ti-device-desktop text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                        <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[150px]">{{ system.os|default:"Linux" }}</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 min-w-0 hidden xl:inline-flex" title="Kernel Version: {{ system.kernel|default:'-' }}">
+                        <i class="ti ti-cpu text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
+                        <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[140px]">{{ system.kernel|default:"-" }}</span>
+                    </span>
                     {% if initial_setup_completed and system.webserver_meta %}
                     <span class="inline-flex items-center gap-1.5 shrink-0" title="Web Server Engine: {{ system.webserver_meta.label }}">
                         <i class="ti ti-world-www text-sm text-slate-500 dark:text-[#a5adc7]"></i>
@@ -87,6 +95,13 @@
                     <span id="m-load-val" class="font-mono font-medium text-slate-800 dark:text-[#e8eaf2]">{{ metrics.load|default:'0.00' }}</span>
                     <span id="m-load5-val" class="font-mono text-slate-500 dark:text-[#a5adc7]">{{ metrics.load5|default:'0.00' }}</span>
                     <span id="m-load15-val" class="font-mono text-slate-400 dark:text-[#70789a]">{{ metrics.load15|default:'0.00' }}</span>
+                </div>
+
+                <!-- CPU Usage -->
+                <div class="hidden md:flex items-center gap-1.5 bg-slate-50 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2.5 py-1 rounded-lg" title="CPU Usage">
+                    <i class="ti ti-cpu text-slate-400 dark:text-[#a5adc7]"></i>
+                    <span class="text-slate-500 dark:text-[#a5adc7] font-semibold">CPU:</span>
+                    <span id="m-cpu-val" class="font-mono font-medium text-slate-800 dark:text-[#e8eaf2]">{{ metrics.cpu|default:'0' }}%</span>
                 </div>
 
                 <!-- RAM Usage Meter -->
@@ -212,6 +227,12 @@
                 const ramVal = document.querySelector('#m-ram-val');
                 if (ramBar) { ramBar.style.width = d.ram_percent + '%'; ramBar.className = 'h-full rounded-full transition-all ' + getBarColor(d.ram_percent); }
                 if (ramVal) ramVal.textContent = d.ram_used + 'MB';
+
+                const cpuVal = document.querySelector('#m-cpu-val');
+                if (cpuVal) {
+                    cpuVal.textContent = d.cpu + '%';
+                    cpuVal.className = 'font-mono font-medium transition-colors ' + (d.cpu > 80 ? 'text-red-600 dark:text-[#ff7b72]' : (d.cpu > 50 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-800 dark:text-[#e8eaf2]'));
+                }
 
                 const loadVal = document.querySelector('#m-load-val');
                 const load5Val = document.querySelector('#m-load5-val');
