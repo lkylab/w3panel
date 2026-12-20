@@ -659,6 +659,37 @@ def admin_terminal_exec(request):
         return JsonResponse({'stderr': str(e), 'returncode': 1})
 
 
+def admin_terminal_complete(request):
+    """Tab autocomplete for admin terminal."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST method required'}, status=405)
+
+    line = request.POST.get('line', '')
+    try:
+        cursor = int(request.POST.get('cursor', len(line)))
+    except (TypeError, ValueError):
+        cursor = len(line)
+
+    try:
+        from services.webserver.manager import _has_sudo
+        from packages.core.utils import complete_terminal_command
+        has_sudo = _has_sudo()
+        default_cwd = '/root' if (has_sudo or os.geteuid() == 0) else str(Path.home())
+        result = complete_terminal_command(
+            request,
+            line=line,
+            cursor=cursor,
+            default_cwd=default_cwd,
+            session_key='admin_terminal_cwd',
+            use_sudo=has_sudo,
+            timeout=5,
+            home_dir=default_cwd,
+        )
+        return JsonResponse(result)
+    except Exception:
+        return JsonResponse({'line': line, 'cursor': cursor, 'matches': [], 'truncated': False})
+
+
 def admin_user_delete(request, user_id):
     """Delete a user and clean up their tenant resources."""
     if request.method == 'POST':

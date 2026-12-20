@@ -135,6 +135,9 @@ EOF
 chmod +x /usr/local/bin/w3panel-test
 
 chown -R "$PANEL_USER":"$PANEL_USER" "$INSTALL_DIR"
+mkdir -p "$INSTALL_DIR/db" "$INSTALL_DIR/logs"
+chmod 700 "$INSTALL_DIR/db" "$INSTALL_DIR/logs"
+chmod 600 "$INSTALL_DIR/db/panel.db" "$INSTALL_DIR/db/secret_key" 2>/dev/null || true
 success "Panel source files updated"
 
 info "Updating Python dependencies..."

@@ -102,6 +102,7 @@ urlpatterns = [
     # Web Terminal
     path('terminal/', views.admin_terminal, name='admin_terminal'),
     path('terminal/exec/', views.admin_terminal_exec, name='admin_terminal_exec'),
+    path('terminal/complete/', views.admin_terminal_complete, name='admin_terminal_complete'),
 
     # API metrics
     path('api/metrics/', views.api_metrics, name='admin_api_metrics'),

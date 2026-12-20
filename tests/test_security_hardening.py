@@ -363,12 +363,125 @@ class HostAndUserPanelHardeningTests(TestCase):
         fake_run.assert_not_called()
 
         # POSIX account present but no sandbox runner (sudo) -> hard fail
-        with patch('pwd.getpwnam', return_value=MagicMock(pw_uid=10001)), \
+        with patch('pwd.getpwnam', return_value=MagicMock(pw_uid=10001, pw_gid=10001, pw_dir='/home/sectenant')), \
+                patch('grp.getgrgid', return_value=MagicMock(gr_name='sectenant')), \
+                patch('grp.getgrall', return_value=[]), \
                 patch('services.webserver.manager._has_sudo', return_value=False), \
                 patch('packages.core.utils.subprocess.run', fake_run):
             resp = c.post('/user/terminal/exec/', {'command': 'whoami'}, **extra)
         self.assertEqual(resp.status_code, 403)
         fake_run.assert_not_called()
+
+    def test_user_terminal_blocks_privileged_uid_gid_groups_and_reserved_names(self):
+        c, extra = self._login('sectenant', url='/user/login/', port='2083')
+        self.tenant.shell_enabled = True
+        self.tenant.save()
+        fake_run = MagicMock()
+
+        # UID < 1000 (root / system user)
+        for bad_pw in (
+            MagicMock(pw_uid=0, pw_gid=0, pw_dir='/root'),
+            MagicMock(pw_uid=999, pw_gid=999, pw_dir='/opt/w3panel'),
+            MagicMock(pw_uid=10001, pw_gid=0, pw_dir='/home/sectenant'),
+        ):
+            with patch('pwd.getpwnam', return_value=bad_pw), \
+                    patch('grp.getgrgid', return_value=MagicMock(gr_name='sectenant')), \
+                    patch('grp.getgrall', return_value=[]), \
+                    patch('services.webserver.manager._has_sudo', return_value=True), \
+                    patch('packages.core.utils.subprocess.run', fake_run):
+                for ep in ('/user/terminal/exec/', '/user/terminal/complete/'):
+                    resp = c.post(ep, {'command': 'id', 'line': 'ls ', 'cursor': '3'}, **extra)
+                    self.assertEqual(resp.status_code, 403, f'{ep} allowed {bad_pw}')
+        fake_run.assert_not_called()
+
+        # Privileged supplementary group membership (sudo / docker / lxd)
+        for bad_grp in ('sudo', 'docker', 'lxd', 'root'):
+            with patch('pwd.getpwnam', return_value=MagicMock(pw_uid=10001, pw_gid=10001, pw_dir='/home/sectenant')), \
+                    patch('grp.getgrgid', return_value=MagicMock(gr_name='sectenant')), \
+                    patch('grp.getgrall', return_value=[MagicMock(gr_name=bad_grp, gr_mem=['sectenant'])]), \
+                    patch('services.webserver.manager._has_sudo', return_value=True), \
+                    patch('packages.core.utils.subprocess.run', fake_run):
+                resp = c.post('/user/terminal/exec/', {'command': 'id'}, **extra)
+                self.assertEqual(resp.status_code, 403, f'Allowed group {bad_grp}')
+        fake_run.assert_not_called()
+
+        # Reserved usernames denied even if POSIX user exists with high UID
+        orig = self.tenant.username
+        self.tenant.username = 'w3panel'
+        self.tenant.save(update_fields=['username'])
+        try:
+            with patch('pwd.getpwnam', return_value=MagicMock(pw_uid=10001, pw_gid=10001, pw_dir='/opt/w3panel')), \
+                    patch('grp.getgrgid', return_value=MagicMock(gr_name='w3panel')), \
+                    patch('grp.getgrall', return_value=[]), \
+                    patch('services.webserver.manager._has_sudo', return_value=True), \
+                    patch('packages.core.utils.subprocess.run', fake_run):
+                resp = c.post('/user/terminal/exec/', {'command': 'id'}, **extra)
+                self.assertEqual(resp.status_code, 403)
+        finally:
+            self.tenant.username = orig
+            self.tenant.save(update_fields=['username'])
+        fake_run.assert_not_called()
+
+    def test_terminal_cmd_builder_sanitizes_env_and_blocks_root(self):
+        from packages.core.utils import _build_terminal_cmd
+
+        for bad_user in ('root', 'w3panel', '-u', '../etc'):
+            with self.assertRaises(ValueError):
+                _build_terminal_cmd('id', sudo_user=bad_user, use_sudo=True)
+
+        argv, proc_cwd = _build_terminal_cmd('id', sudo_user='alice', use_sudo=True, home_dir='/home/alice')
+        self.assertEqual(proc_cwd, '/')
+        self.assertEqual(argv[:6], ['sudo', '-n', '-H', '-u', 'alice', '--'])
+        self.assertIn('env', argv)
+        self.assertIn('-i', argv)
+        self.assertIn('HOME=/home/alice', argv)
+        self.assertIn('USER=alice', argv)
+
+    def test_terminal_tab_autocomplete_behavior_and_injection_safety(self):
+        from django.test import RequestFactory
+        from packages.core.utils import complete_terminal_command
+
+        req = RequestFactory().post('/user/terminal/complete/')
+        req.session = {'user_terminal_cwd': '/tmp'}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'alpha.txt').write_text('a')
+            Path(tmp, 'alpine').mkdir()
+            Path(tmp, 'beta.log').write_text('b')
+            req.session['user_terminal_cwd'] = tmp
+
+            # Single file match adds trailing space
+            r1 = complete_terminal_command(req, 'cat bet', 7, tmp, 'user_terminal_cwd', use_sudo=False)
+            self.assertEqual(r1['line'], 'cat beta.log ')
+            self.assertEqual(r1['cursor'], len('cat beta.log '))
+
+            # cd completes directories only with trailing slash
+            r2 = complete_terminal_command(req, 'cd al', 5, tmp, 'user_terminal_cwd', use_sudo=False)
+            self.assertEqual(r2['line'], 'cd alpine/')
+            self.assertEqual(r2['cursor'], len('cd alpine/'))
+
+            # Multiple matches expand to common prefix (alp) and list candidates
+            r3 = complete_terminal_command(req, 'ls a', 4, tmp, 'user_terminal_cwd', use_sudo=False)
+            self.assertEqual(r3['line'], 'ls alp')
+            self.assertIn('alpha.txt', r3['matches'])
+            self.assertIn('alpine/', r3['matches'])
+
+            # Injection payload in token must NOT be executed
+            marker = Path(tmp, 'pwned')
+            complete_terminal_command(
+                req, f'ls $(touch {marker})', len(f'ls $(touch {marker})'), tmp, 'user_terminal_cwd', use_sudo=False
+            )
+            self.assertFalse(marker.exists())
+
+            # Tilde expansion preserves ~/ prefix
+            r4 = complete_terminal_command(req, 'cat ~/bet', 9, tmp, 'user_terminal_cwd', use_sudo=False, home_dir=tmp)
+            self.assertEqual(r4['line'], 'cat ~/beta.log ')
+
+        # Verify both templates bind Tab key to autocomplete()
+        tpl_root = Path(__file__).resolve().parent.parent / 'templates'
+        for rel in ('admin/terminal.html', 'user/terminal.html'):
+            content = (tpl_root / rel).read_text(encoding='utf-8')
+            self.assertIn('@keydown.tab.prevent="autocomplete()"', content)
 
     def test_sync_system_user_shell_provisions_missing_tenant_account(self):
         from services.webserver import manager as wm

@@ -110,6 +110,13 @@ MIDDLEWARE = [
 # Database
 DB_DIR = BASE_DIR / 'db'
 DB_DIR.mkdir(exist_ok=True)
+try:
+    os.chmod(DB_DIR, 0o700)
+    db_file = DB_DIR / 'panel.db'
+    if db_file.exists():
+        os.chmod(db_file, 0o600)
+except OSError:
+    pass
 
 DATABASES = {
     'default': {

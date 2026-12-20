@@ -2220,12 +2220,70 @@ def user_sso(request):
     return redirect('user_dashboard')
 
 
-def _get_user_terminal_home(user):
-    user_home = Path(f"/home/{user.username}")
-    if not user_home.exists():
-        user_home = Path(f"/tmp/w3panel_test/users/{user.username}")
-        user_home.mkdir(parents=True, exist_ok=True)
-    return str(user_home)
+_PRIVILEGED_GROUPS = frozenset({
+    'root', 'sudo', 'wheel', 'admin', 'adm', 'docker', 'lxd', 'shadow', 'disk',
+})
+_TENANT_USERNAME_RE = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$')
+
+
+def _get_user_terminal_home(user, pw_entry=None):
+    username = getattr(user, 'username', '') or ''
+    if not _TENANT_USERNAME_RE.fullmatch(username):
+        return '/'
+    if pw_entry is not None and isinstance(getattr(pw_entry, 'pw_dir', None), str) and pw_entry.pw_dir:
+        return pw_entry.pw_dir
+    env_users_dir = os.environ.get('W3PANEL_USERS_DIR')
+    if env_users_dir:
+        return str(Path(env_users_dir) / username)
+    return str(Path('/home') / username)
+
+
+def _validate_tenant_terminal_user(user):
+    """Fail-closed validation ensuring tenant terminal never runs as root/w3panel/privileged user."""
+    import grp
+    import pwd
+    from services.webserver.manager import _has_sudo, _RESERVED_HOSTING_USERNAMES
+
+    if not user:
+        return False, None, 'Unauthorized', 401
+    if getattr(user, 'role', None) != 'user':
+        return False, None, 'Client terminal is restricted to tenant accounts.', 403
+    if not getattr(user, 'shell_enabled', False):
+        return False, None, 'Terminal/SSH access is not enabled for your account.', 403
+
+    username = getattr(user, 'username', '') or ''
+    if not _TENANT_USERNAME_RE.fullmatch(username) or username.lower() in _RESERVED_HOSTING_USERNAMES:
+        return False, None, 'Terminal sandbox denied: account username is not permitted.', 403
+
+    try:
+        pw_entry = pwd.getpwnam(username)
+    except KeyError:
+        return False, None, 'Terminal sandbox unavailable: tenant POSIX account or sandbox runner is missing.', 403
+
+    pw_uid = getattr(pw_entry, 'pw_uid', None)
+    pw_gid = getattr(pw_entry, 'pw_gid', None)
+    if not isinstance(pw_uid, int) or pw_uid < 1000:
+        return False, None, 'Terminal sandbox denied: privileged or system UID is not permitted.', 403
+    if not isinstance(pw_gid, int) or pw_gid == 0:
+        return False, None, 'Terminal sandbox denied: privileged primary group is not permitted.', 403
+
+    try:
+        primary_group = grp.getgrgid(pw_gid).gr_name
+        if primary_group in _PRIVILEGED_GROUPS:
+            return False, None, 'Terminal sandbox denied: privileged group membership detected.', 403
+    except KeyError:
+        pass
+
+    for gr in grp.getgrall():
+        if gr.gr_name in _PRIVILEGED_GROUPS and username in gr.gr_mem:
+            return False, None, 'Terminal sandbox denied: privileged group membership detected.', 403
+
+    # The sandbox must run strictly as the tenant POSIX user via sudo.
+    # Never fall back to executing as the panel process user (root-equivalent).
+    if not _has_sudo():
+        return False, None, 'Terminal sandbox unavailable: tenant POSIX account or sandbox runner is missing.', 403
+
+    return True, pw_entry, '', 200
 
 
 def user_terminal(request):
@@ -2245,43 +2303,23 @@ def user_terminal_exec(request):
         return JsonResponse({'error': 'POST method required'}, status=405)
 
     user = request.panel_user
-    if not user:
-        return JsonResponse({'error': 'Unauthorized'}, status=401)
-
-    if not getattr(user, 'shell_enabled', False):
-        return JsonResponse({'error': 'Terminal/SSH access is not enabled for your account.'}, status=403)
+    ok, pw_entry, err_msg, err_status = _validate_tenant_terminal_user(user)
+    if not ok:
+        return JsonResponse({'error': err_msg}, status=err_status)
 
     cmd = request.POST.get('command', '').strip()
     if not cmd:
         return JsonResponse({'stdout': '', 'stderr': '', 'returncode': 0})
 
-    # Dangerous blacklist protection
+    # Basic safety filter (real isolation is enforced by OS user permissions)
     blocked = ['rm -rf /', 'mkfs', ':(){ :|:& };:', 'dd if=']
     if any(b in cmd for b in blocked):
         return JsonResponse({'stderr': 'Command rejected by security filter.', 'returncode': 1})
 
-    user_home = _get_user_terminal_home(user)
+    user_home = _get_user_terminal_home(user, pw_entry=pw_entry)
 
     try:
-        import pwd
-        from services.webserver.manager import _has_sudo
         from packages.core.utils import run_terminal_command
-
-        posix_user_exists = False
-        try:
-            pwd.getpwnam(user.username)
-            posix_user_exists = True
-        except KeyError:
-            posix_user_exists = False
-
-        # The sandbox must run strictly as the tenant POSIX user via sudo.
-        # Never fall back to executing as the panel process user (root-equivalent).
-        if not (posix_user_exists and _has_sudo()):
-            return JsonResponse(
-                {'error': 'Terminal sandbox unavailable: tenant POSIX account or sandbox runner is missing.'},
-                status=403,
-            )
-
         result = run_terminal_command(
             request,
             cmd,
@@ -2297,6 +2335,41 @@ def user_terminal_exec(request):
         return JsonResponse({'stderr': 'Command execution timed out after 15 seconds.', 'returncode': 124})
     except Exception as e:
         return JsonResponse({'stderr': str(e), 'returncode': 1})
+
+
+def user_terminal_complete(request):
+    """Tab autocomplete inside the tenant terminal sandbox."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST method required'}, status=405)
+
+    user = request.panel_user
+    ok, pw_entry, err_msg, err_status = _validate_tenant_terminal_user(user)
+    if not ok:
+        return JsonResponse({'error': err_msg}, status=err_status)
+
+    line = request.POST.get('line', '')
+    try:
+        cursor = int(request.POST.get('cursor', len(line)))
+    except (TypeError, ValueError):
+        cursor = len(line)
+
+    user_home = _get_user_terminal_home(user, pw_entry=pw_entry)
+    try:
+        from packages.core.utils import complete_terminal_command
+        result = complete_terminal_command(
+            request,
+            line=line,
+            cursor=cursor,
+            default_cwd=user_home,
+            session_key='user_terminal_cwd',
+            sudo_user=user.username,
+            use_sudo=True,
+            timeout=5,
+            home_dir=user_home,
+        )
+        return JsonResponse(result)
+    except Exception:
+        return JsonResponse({'line': line, 'cursor': cursor, 'matches': [], 'truncated': False})
 
 
 # ===========================================================================

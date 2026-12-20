@@ -83,4 +83,5 @@ urlpatterns = [
     # Web Terminal
     path('terminal/', views.user_terminal, name='user_terminal'),
     path('terminal/exec/', views.user_terminal_exec, name='user_terminal_exec'),
+    path('terminal/complete/', views.user_terminal_complete, name='user_terminal_complete'),
 ]

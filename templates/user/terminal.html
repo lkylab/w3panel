@@ -55,6 +55,11 @@
             <span class="text-slate-500 uppercase tracking-wider text-[10px] font-bold shrink-0 mr-1">Quick:</span>
             <button type="button" @click="runQuick('df -h')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="Disk space usage">disk (df -h)</button>
             <button type="button" @click="runQuick('du -sh * 2>/dev/null | sort -hr | head -n 15')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="Folder sizes in current directory">dir size</button>
+            <button type="button" @click="runQuick('find . -type f -mmin -60 -ls 2>/dev/null | head -n 50')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="Files modified in the last 1 hour (change -60 to minutes, e.g. -360 for 6h)">modified (1h)</button>
+            <button type="button" @click="runQuick('find . -type f \\( -name &quot;*.php&quot; -o -name &quot;*.phtml&quot; -o -name &quot;*.js&quot; \\) -mmin -60 -ls 2>/dev/null | head -n 50')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="PHP/JS scripts modified in the last 1 hour (change -60 to minutes)">modified scripts</button>
+            <button type="button" @click="runQuick('find . -type f -perm -0002 -ls 2>/dev/null | head -n 50')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="World-writable files in current directory">world-writable</button>
+            <button type="button" @click="runQuick('find . -maxdepth 3 -name &quot;.*&quot; -ls 2>/dev/null | head -n 50')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="Hidden files and directories (depth 3)">hidden files</button>
+            <button type="button" @click="runQuick('find . -type f -printf &quot;%s %p\\n&quot; 2>/dev/null | sort -rn | head -n 20')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="Largest files in current directory">largest files</button>
             <button type="button" @click="runQuick('free -h')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="Memory usage">free ram</button>
             <button type="button" @click="runQuick('uptime')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="System uptime and load">uptime</button>
             <button type="button" @click="runQuick('ps aux --sort=-%mem | head -n 15')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition whitespace-nowrap" title="Top memory processes">processes</button>
@@ -93,7 +98,7 @@
             <form x-show="!loading" @submit.prevent="executeCommand()" class="flex items-center gap-1.5 pt-0.5">
                 {% csrf_token %}
                 <span class="text-slate-400 shrink-0"><span class="text-emerald-400 font-bold">{{ request.panel_user.username }}</span>:<span class="text-blue-400 font-semibold" x-text="cwd || '~'"></span>$</span>
-                <input x-ref="cmdInput" type="text" x-model="currentCommand" @keydown.up.prevent="prevHistory()" @keydown.down.prevent="nextHistory()" @keydown.ctrl.l.prevent="clearConsole()" autocomplete="off" spellcheck="false" autofocus class="flex-1 min-w-0 bg-transparent border-0 p-0 text-slate-100 font-mono text-xs outline-none focus:outline-none focus:ring-0 caret-emerald-400">
+                <input x-ref="cmdInput" type="text" x-model="currentCommand" @keydown.tab.prevent="autocomplete()" @keydown.up.prevent="prevHistory()" @keydown.down.prevent="nextHistory()" @keydown.ctrl.l.prevent="clearConsole()" autocomplete="off" spellcheck="false" autofocus class="flex-1 min-w-0 bg-transparent border-0 p-0 text-slate-100 font-mono text-xs outline-none focus:outline-none focus:ring-0 caret-emerald-400">
             </form>
         </div>
     </div>
@@ -105,6 +110,7 @@ function webTerminal() {
     return {
         currentCommand: '',
         loading: false,
+        completing: false,
         cwd: '~',
         history: [],
         cmdList: [],
@@ -162,9 +168,55 @@ function webTerminal() {
             }
         },
 
+        async autocomplete() {
+            if (this.loading || this.completing) return;
+            const input = this.$refs.cmdInput;
+            const line = this.currentCommand;
+            const cursor = input && typeof input.selectionStart === 'number' ? input.selectionStart : line.length;
+            this.completing = true;
+            try {
+                const formData = new FormData();
+                formData.append('line', line);
+                formData.append('cursor', String(cursor));
+                formData.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
+
+                const resp = await fetch('{% url "user_terminal_complete" %}', {
+                    method: 'POST',
+                    body: formData,
+                });
+                const data = await resp.json();
+                if (typeof data.line === 'string') {
+                    const changed = data.line !== line;
+                    this.currentCommand = data.line;
+                    if (!changed && Array.isArray(data.matches) && data.matches.length > 1) {
+                        const list = data.matches.join('  ') + (data.truncated ? '  ...' : '');
+                        this.history.push({ cmd: line, cwd: this.cwd, output: list, error: '' });
+                    }
+                    this.$nextTick(() => {
+                        const pos = typeof data.cursor === 'number' ? data.cursor : this.currentCommand.length;
+                        if (input) {
+                            input.focus();
+                            input.setSelectionRange(pos, pos);
+                        }
+                        const screen = document.getElementById('terminal-screen');
+                        if (screen) screen.scrollTop = screen.scrollHeight;
+                    });
+                }
+            } catch (_) {
+            } finally {
+                this.completing = false;
+            }
+        },
+
         runQuick(cmd) {
             this.currentCommand = cmd;
-            this.executeCommand();
+            this.$nextTick(() => {
+                const input = this.$refs.cmdInput;
+                if (input) {
+                    input.focus();
+                    input.setSelectionRange(cmd.length, cmd.length);
+                }
+            });
         },
 
         prevHistory() {

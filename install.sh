@@ -247,6 +247,9 @@ if [[ -n "$TMP_SRC" && -d "$TMP_SRC" ]]; then
 fi
 
 chown -R "$PANEL_USER":"$PANEL_USER" "$INSTALL_DIR"
+mkdir -p "$INSTALL_DIR/db" "$INSTALL_DIR/logs"
+chmod 700 "$INSTALL_DIR/db" "$INSTALL_DIR/logs"
+chmod 600 "$INSTALL_DIR/db/panel.db" "$INSTALL_DIR/db/secret_key" 2>/dev/null || true
 success "Files installed to $INSTALL_DIR"
 
 # ── Python virtual environment ────────────────────────────────────────────────
@@ -266,6 +269,8 @@ chown -R "$PANEL_USER":"$PANEL_USER" "$LOG_DIR" "$DB_DIR"
 export DJANGO_SETTINGS_MODULE=panel.settings
 
 sudo -u "$PANEL_USER" "$VENV_DIR/bin/python" manage.py migrate --run-syncdb
+chmod 700 "$INSTALL_DIR/db"
+chmod 600 "$INSTALL_DIR/db/panel.db" "$INSTALL_DIR/db/secret_key" 2>/dev/null || true
 sudo -u "$PANEL_USER" "$VENV_DIR/bin/python" manage.py collectstatic --noinput
 success "Migrations and static files complete"
 
