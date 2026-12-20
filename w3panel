@@ -18,23 +18,11 @@ PANEL_USER="w3panel"
 ADMIN_UNIT="w3panel-admin"
 USER_UNIT="w3panel-user"
 
-usage() {
-    cat <<'EOF'
-Usage: w3panel <command> [args]
-
-Commands:
-  status           Show service status and version
-  start            Start admin and user services
-  stop             Stop admin and user services
-  restart          Restart admin and user services
-  version          Show installed version
-  update [args]    Update the panel (passes args to update.sh)
-  manage <args>    Run manage.py as the w3panel user
-EOF
-}
-
-require_root()      { [[ $EUID -eq 0 ]] || die "Run as root: sudo w3panel $1"; }
-require_installed() { [[ -d "$INSTALL_DIR" ]] || die "W3Panel is not installed at $INSTALL_DIR."; }
+ALL_COMMANDS=(
+    status info start stop restart logs version update
+    user package site webserver db dns mail ftp cron backup token setting
+    help
+)
 
 get_version() {
     local VER="" COMMIT=""
@@ -45,6 +33,153 @@ get_version() {
         COMMIT="$(tr -d '[:space:]' < "$INSTALL_DIR/.w3panel_commit" || true)"
     fi
     echo "${VER}${COMMIT:+ (${COMMIT:0:7})}"
+}
+
+usage() {
+    local VER
+    VER="$(get_version 2>/dev/null || true)"
+    if [[ -n "$VER" ]]; then
+        echo "W3Panel ${VER}"
+    else
+        echo "W3Panel"
+    fi
+    cat <<'EOF'
+Usage: w3panel <command> [args]
+
+Panel & Services:
+  status                    Show service status and version
+  info                      Show resource summary
+  start | stop | restart    Control admin and user services
+  logs [admin|user]         Tail panel service logs
+  version                   Show installed version
+  update [args]             Update the panel
+
+Accounts & Hosting:
+  user <action> ...         list, create, passwd, shell, suspend, unsuspend,
+                            delete, fix-home, disable-2fa
+  package <action> ...      list, create, delete
+  site <action> ...         list, create, delete, suspend, unsuspend, php, ssl, reload
+  webserver <action> ...    status, switch, reload
+
+Services & Data:
+  db <action> ...           list, create, delete, users, create-user, delete-user
+  dns <action> ...          list, add, delete, export
+  mail <action> ...         list, create, delete, forwarder-*, catchall-*
+  ftp <action> ...          list, create, delete
+  cron <action> ...         list, add, delete, sync
+  backup <action> ...       list, create, delete, run-schedules
+  token <action> ...        list, create, delete
+  setting <action> ...      list, get, set
+
+Run `w3panel <group>` to list actions, or `w3panel <group> <action> --help`.
+Secrets are read from stdin (--password-stdin), environment variables
+(W3PANEL_PASSWORD, W3PANEL_DB_PASSWORD, W3PANEL_MAIL_PASSWORD,
+W3PANEL_FTP_PASSWORD), or an interactive prompt.
+EOF
+}
+
+group_help() {
+    local grp="$1"
+    echo "Usage: w3panel ${grp} <action> [args]"
+    echo "Available actions:"
+    case "$grp" in
+        user)
+            cat <<'EOF'
+  list | create <username> | passwd <username> | shell <username> on|off
+  suspend <username> | unsuspend <username> | delete <username> [--yes]
+  fix-home <username> | disable-2fa <username>
+EOF
+            ;;
+        package)
+            echo "  list | create <name> | delete <name>"
+            ;;
+        site)
+            cat <<'EOF'
+  list [--user <u>] | create <domain> --user <u> | delete <domain> [--yes]
+  suspend <domain> | unsuspend <domain> | php <domain> <ver>
+  ssl <domain> [--email <e>] | reload
+EOF
+            ;;
+        webserver)
+            echo "  status | switch <nginx|apache|openlitespeed> | reload"
+            ;;
+        db)
+            cat <<'EOF'
+  list [--user <u>] | create <name> --user <u> | delete <name> [--yes]
+  users [--user <u>] | create-user <db_user> --user <u> | delete-user <db_user> [--yes]
+EOF
+            ;;
+        dns)
+            echo "  list <domain> | add <domain> <type> <name> <value> | delete <domain> <id> | export <domain>"
+            ;;
+        mail)
+            cat <<'EOF'
+  list [--user <u>] | create <email> --user <u> | delete <email> [--yes]
+  forwarder-list | forwarder-add <src> <dst> --user <u> | forwarder-delete <src>
+  catchall-list | catchall-set <domain> <action> --user <u> | catchall-delete <domain>
+EOF
+            ;;
+        ftp)
+            echo "  list [--user <u>] | create <ftp_user> --user <u> [--dir /] | delete <ftp_user> [--yes]"
+            ;;
+        cron)
+            echo "  list [--user <u>] | add --user <u> --schedule <s> --command <c> | delete <id> | sync <u>"
+            ;;
+        backup)
+            echo "  list [--user <u>] | create <u> | delete <id> [--yes] | run-schedules [--force]"
+            ;;
+        token)
+            echo "  list [--user <u>] | create <name> --user <u> | delete <id>"
+            ;;
+        setting)
+            echo "  list | get <key> | set <key> <value>"
+            ;;
+    esac
+}
+
+suggest_from() {
+    local input="$1"
+    shift
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$input" "$@" <<'PY'
+import difflib, sys
+query, choices = sys.argv[1].lower(), sys.argv[2:]
+matches = difflib.get_close_matches(query, choices, n=3, cutoff=0.45)
+if not matches:
+    matches = [c for c in choices if c.startswith(query)]
+if matches:
+    print("Did you mean: " + ", ".join(matches) + "?", file=sys.stderr)
+PY
+    fi
+}
+
+group_actions() {
+    case "$1" in
+        user)      echo "list create passwd shell suspend unsuspend delete fix-home disable-2fa" ;;
+        package)   echo "list create delete" ;;
+        site)      echo "list create delete suspend unsuspend php ssl reload" ;;
+        webserver) echo "status switch reload" ;;
+        db)        echo "list create delete users create-user delete-user" ;;
+        dns)       echo "list add delete export" ;;
+        mail)      echo "list create delete forwarder-list forwarder-add forwarder-delete catchall-list catchall-set catchall-delete" ;;
+        ftp)       echo "list create delete" ;;
+        cron)      echo "list add delete sync" ;;
+        backup)    echo "list create delete run-schedules" ;;
+        token)     echo "list create delete" ;;
+        setting)   echo "list get set" ;;
+    esac
+}
+
+require_root()      { [[ $EUID -eq 0 ]] || die "Run as root: sudo w3panel $1"; }
+require_installed() { [[ -d "$INSTALL_DIR" ]] || die "W3Panel is not installed at $INSTALL_DIR."; }
+
+run_cli() {
+    require_root "$1"
+    require_installed
+    cd "$INSTALL_DIR"
+    exec sudo --preserve-env=W3PANEL_PASSWORD,W3PANEL_DB_PASSWORD,W3PANEL_MAIL_PASSWORD,W3PANEL_FTP_PASSWORD \
+        -u "$PANEL_USER" env DJANGO_SETTINGS_MODULE=panel.settings \
+        "$VENV_DIR/bin/python" "$INSTALL_DIR/manage.py" w3cli "$@"
 }
 
 CMD="${1:-}"
@@ -68,26 +203,54 @@ case "$CMD" in
         systemctl "$CMD" "$ADMIN_UNIT" "$USER_UNIT"
         success "Services ${CMD}ed"
         ;;
+    logs)
+        require_root "$CMD"
+        case "${2:-all}" in
+            admin) exec journalctl -u "$ADMIN_UNIT" -n 100 -f ;;
+            user)  exec journalctl -u "$USER_UNIT" -n 100 -f ;;
+            all)   exec journalctl -u "$ADMIN_UNIT" -u "$USER_UNIT" -n 100 -f ;;
+            *)     die "Usage: w3panel logs [admin|user]" ;;
+        esac
+        ;;
     version)
         VER="$(get_version 2>/dev/null || true)"
         echo "${VER:-unknown}"
         ;;
     update)
-        # Root check and install check are handled by update.sh itself.
         [[ -x "$INSTALL_DIR/update.sh" ]] || die "Run as root: sudo w3panel update"
         shift
         exec "$INSTALL_DIR/update.sh" "$@"
         ;;
-    manage)
-        require_root "$CMD"
-        require_installed
-        shift
-        cd "$INSTALL_DIR"
-        sudo -u "$PANEL_USER" env DJANGO_SETTINGS_MODULE=panel.settings \
-            "$VENV_DIR/bin/python" "$INSTALL_DIR/manage.py" "$@"
+    info)
+        run_cli "$@"
+        ;;
+    user|package|site|webserver|db|dns|mail|ftp|cron|backup|token|setting)
+        if [[ $# -lt 2 || "${2:-}" == "-h" || "${2:-}" == "--help" ]]; then
+            group_help "$CMD"
+            exit 0
+        fi
+        # Check action validity and suggest close matches before invoking Python
+        read -r -a VALID_ACTIONS <<< "$(group_actions "$CMD")"
+        FOUND=0
+        for act in "${VALID_ACTIONS[@]}"; do
+            if [[ "$act" == "$2" ]]; then
+                FOUND=1
+                break
+            fi
+        done
+        if [[ "$FOUND" -eq 0 ]]; then
+            error "Unknown action '${2}' for '${CMD}'."
+            suggest_from "$2" "${VALID_ACTIONS[@]}"
+            echo "" >&2
+            group_help "$CMD" >&2
+            exit 1
+        fi
+        run_cli "$@"
         ;;
     *)
         error "Unknown command: $CMD"
+        suggest_from "$CMD" "${ALL_COMMANDS[@]}"
+        echo "" >&2
         usage >&2
         exit 1
         ;;
