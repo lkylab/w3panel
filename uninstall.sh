@@ -38,6 +38,7 @@ systemctl daemon-reload
 # Remove files
 info "Removing installation files..."
 rm -rf "$INSTALL_DIR" "$ETC_DIR" "$VAR_DIR" "$LOG_DIR"
+rm -f /usr/local/bin/w3panel /usr/local/bin/w3panel-update /usr/local/bin/w3panel-test
 
 # Remove system user
 info "Removing system user..."

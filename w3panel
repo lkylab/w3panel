@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# =============================================================================
+# W3Panel v2 CLI
+# Usage: w3panel <command> [args]
+# =============================================================================
+set -euo pipefail
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
+
+info()    { echo -e "${CYAN}[INFO]${NC}  $*"; }
+success() { echo -e "${GREEN}[OK]${NC}    $*"; }
+error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+die()     { error "$*"; exit 1; }
+
+INSTALL_DIR="/usr/local/w3panel"
+VENV_DIR="$INSTALL_DIR/venv"
+PANEL_USER="w3panel"
+ADMIN_UNIT="w3panel-admin"
+USER_UNIT="w3panel-user"
+
+usage() {
+    cat <<'EOF'
+Usage: w3panel <command> [args]
+
+Commands:
+  status           Show service status and version
+  start            Start admin and user services
+  stop             Stop admin and user services
+  restart          Restart admin and user services
+  version          Show installed version
+  update [args]    Update the panel (passes args to update.sh)
+  manage <args>    Run manage.py as the w3panel user
+EOF
+}
+
+require_root()      { [[ $EUID -eq 0 ]] || die "Run as root: sudo w3panel $1"; }
+require_installed() { [[ -d "$INSTALL_DIR" ]] || die "W3Panel is not installed at $INSTALL_DIR."; }
+
+get_version() {
+    local VER="" COMMIT=""
+    if [[ -r "$INSTALL_DIR/.w3panel_version" ]]; then
+        VER="$(tr -d '[:space:]' < "$INSTALL_DIR/.w3panel_version" || true)"
+    fi
+    if [[ -r "$INSTALL_DIR/.w3panel_commit" ]]; then
+        COMMIT="$(tr -d '[:space:]' < "$INSTALL_DIR/.w3panel_commit" || true)"
+    fi
+    echo "${VER}${COMMIT:+ (${COMMIT:0:7})}"
+}
+
+CMD="${1:-}"
+case "$CMD" in
+    ""|-h|--help|help)
+        usage
+        ;;
+    status)
+        STATE="$(systemctl is-active "$ADMIN_UNIT" 2>/dev/null || true)"
+        printf '%-16s %s\n' "$ADMIN_UNIT:" "${STATE:-unknown}"
+        STATE="$(systemctl is-active "$USER_UNIT" 2>/dev/null || true)"
+        printf '%-16s %s\n' "$USER_UNIT:" "${STATE:-unknown}"
+        VER="$(get_version 2>/dev/null || true)"
+        if [[ -n "$VER" ]]; then
+            printf '%-16s %s\n' "version:" "$VER"
+        fi
+        ;;
+    start|stop|restart)
+        require_root "$CMD"
+        require_installed
+        systemctl "$CMD" "$ADMIN_UNIT" "$USER_UNIT"
+        success "Services ${CMD}ed"
+        ;;
+    version)
+        VER="$(get_version 2>/dev/null || true)"
+        echo "${VER:-unknown}"
+        ;;
+    update)
+        # Root check and install check are handled by update.sh itself.
+        [[ -x "$INSTALL_DIR/update.sh" ]] || die "Run as root: sudo w3panel update"
+        shift
+        exec "$INSTALL_DIR/update.sh" "$@"
+        ;;
+    manage)
+        require_root "$CMD"
+        require_installed
+        shift
+        cd "$INSTALL_DIR"
+        sudo -u "$PANEL_USER" env DJANGO_SETTINGS_MODULE=panel.settings \
+            "$VENV_DIR/bin/python" "$INSTALL_DIR/manage.py" "$@"
+        ;;
+    *)
+        error "Unknown command: $CMD"
+        usage >&2
+        exit 1
+        ;;
+esac

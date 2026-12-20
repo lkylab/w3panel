@@ -89,7 +89,7 @@ else
 fi
 
 info "Updating panel files in ${INSTALL_DIR}..."
-cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt,install.sh} "$INSTALL_DIR/"
+cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt,install.sh,w3panel} "$INSTALL_DIR/"
 [[ -f "$SRC_DIR/VERSION" ]] && cp "$SRC_DIR/VERSION" "$INSTALL_DIR/VERSION" || true
 if [[ -n "$TARGET_COMMIT" ]]; then
     printf '%s\n' "$TARGET_COMMIT" > "$COMMIT_FILE"
@@ -111,6 +111,14 @@ if [[ -f "$SRC_DIR/update.sh" ]]; then
     chmod +x "$INSTALL_DIR/update.sh.tmp"
     mv -f "$INSTALL_DIR/update.sh.tmp" "$INSTALL_DIR/update.sh"
     ln -sf "$INSTALL_DIR/update.sh" /usr/local/bin/w3panel-update
+fi
+
+# Install CLI
+if [[ -f "$SRC_DIR/w3panel" ]]; then
+    cp "$SRC_DIR/w3panel" "$INSTALL_DIR/w3panel.tmp"
+    chmod +x "$INSTALL_DIR/w3panel.tmp"
+    mv -f "$INSTALL_DIR/w3panel.tmp" "$INSTALL_DIR/w3panel"
+    ln -sf "$INSTALL_DIR/w3panel" /usr/local/bin/w3panel
 fi
 
 # Install test runner helper

@@ -202,7 +202,7 @@ else
     SRC_DIR="$TMP_SRC"
 fi
 
-cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt,install.sh} "$INSTALL_DIR/"
+cp -r "$SRC_DIR"/{apps,packages,panel,services,static,templates,tests,manage.py,requirements.txt,install.sh,w3panel} "$INSTALL_DIR/"
 [[ -f "$SRC_DIR/VERSION" ]] && cp "$SRC_DIR/VERSION" "$INSTALL_DIR/VERSION" || true
 git -C "$SRC_DIR" rev-parse HEAD > "$INSTALL_DIR/.w3panel_commit" 2>/dev/null || true
 PANEL_VER="$(git -C "$SRC_DIR" describe --tags --exact-match HEAD 2>/dev/null || git -C "$SRC_DIR" describe --tags --abbrev=7 2>/dev/null || true)"
@@ -218,6 +218,12 @@ if [[ -f "$SRC_DIR/update.sh" ]]; then
     cp "$SRC_DIR/update.sh" "$INSTALL_DIR/"
     chmod +x "$INSTALL_DIR/update.sh"
     ln -sf "$INSTALL_DIR/update.sh" /usr/local/bin/w3panel-update
+fi
+
+# Install CLI
+if [[ -f "$INSTALL_DIR/w3panel" ]]; then
+    chmod +x "$INSTALL_DIR/w3panel"
+    ln -sf "$INSTALL_DIR/w3panel" /usr/local/bin/w3panel
 fi
 
 # Install test runner helper
