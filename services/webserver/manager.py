@@ -425,12 +425,13 @@ def _write_privileged_file(target_path: Path, content: str) -> bool:
 
 def _remove_privileged_file(target_path: Path) -> bool:
     """Remove file directly or escalate with sudo -n rm if permission denied."""
-    if not target_path.exists():
-        return True
     try:
+        if not target_path.exists():
+            return True
         target_path.unlink()
         return True
     except (PermissionError, OSError):
+        # Unreadable parent dir or unlink failure — escalate when possible
         if not _has_sudo():
             return False
         try:
