@@ -278,6 +278,29 @@ def admin_users(request):
     })
 
 
+def admin_user_check_username(request):
+    """Pre-submit check for panel/OS username, group, and home directory conflicts."""
+    user = getattr(request, 'panel_user', None)
+    if not user or user.role not in ('admin', 'reseller'):
+        return JsonResponse({'available': False, 'error': 'Unauthorized.'}, status=403)
+
+    username = (request.GET.get('username') or '').strip()
+    if not username:
+        return JsonResponse({'available': False, 'error': 'Username is required.'})
+    if not re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$', username):
+        return JsonResponse({
+            'available': False,
+            'error': 'Invalid username. Use letters, digits, underscores, or hyphens.',
+        })
+
+    from services.webserver import check_hosting_username_conflict
+    conflict_err = check_hosting_username_conflict(username)
+    if conflict_err:
+        return JsonResponse({'available': False, 'error': conflict_err})
+
+    return JsonResponse({'available': True})
+
+
 def admin_user_create(request):
     """Create user, with optional primary domain auto-provisioning."""
     packages = Package.objects.all()
@@ -435,7 +458,7 @@ def admin_user_edit(request, user_id):
         target_user.save()
 
         from services.webserver import sync_system_user_shell, sync_system_user_status
-        if shell_changed:
+        if shell_changed or shell_enabled:
             sync_system_user_shell(target_user.username, shell_enabled)
         if status_changed:
             sync_system_user_status(target_user.username, is_active)

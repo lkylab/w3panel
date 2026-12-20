@@ -433,7 +433,15 @@ def user_endpoint(request):
         if domain and Website.objects.filter(domain=domain).exists():
             return JsonResponse({'error': f'Domain {domain} already exists'}, status=409)
 
-        user = User.objects.create_user(username=username, email=email, password=password, role=role)
+        shell_enabled = bool(body.get('shell_enabled', False))
+        user = User.objects.create_user(
+            username=username, email=email, password=password, role=role,
+            shell_enabled=shell_enabled,
+        )
+
+        from services.webserver import sync_system_user_shell, sync_system_user_password
+        sync_system_user_shell(user.username, shell_enabled)
+        sync_system_user_password(user.username, password)
 
         site_data = None
         if domain:

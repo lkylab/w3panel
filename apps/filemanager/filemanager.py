@@ -48,6 +48,125 @@ def err(msg, status=200):
     return JsonResponse({'status': 0, 'error': msg}, status=status)
 
 
+def is_dir_accessible(path: str) -> bool:
+    """Return True if path is a directory, falling back to sudo on PermissionError."""
+    try:
+        return Path(path).is_dir()
+    except PermissionError:
+        r = _run(['sudo', 'test', '-d', str(path)])
+        return r.returncode == 0
+    except OSError:
+        return False
+
+
+def _parse_find_records(stdout: str, max_entries=None):
+    """Parse NUL-delimited GNU find -printf '%Y\\t%s\\t%m\\t%T@\\t%f\\0' output."""
+    entries = []
+    for rec in stdout.split('\0'):
+        if not rec:
+            continue
+        parts = rec.split('\t', 4)
+        if len(parts) != 5:
+            continue
+        ftype, size_s, mode_s, mtime_s, name = parts
+        if not name or name == '.trash_info.json':
+            continue
+        is_dir = (ftype == 'd')
+        try:
+            size = 4096 if is_dir else int(size_s)
+        except ValueError:
+            size = 4096 if is_dir else 0
+        perms = mode_s.zfill(4)[-4:] if mode_s.isdigit() else ('0755' if is_dir else '0644')
+        try:
+            mtime_ts = int(float(mtime_s))
+        except ValueError:
+            mtime_ts = 0
+        entries.append({
+            'name': name,
+            'is_dir': is_dir,
+            'size': size,
+            'perms': perms,
+            'mtime_ts': mtime_ts,
+        })
+        if max_entries is not None and len(entries) >= max_entries:
+            break
+    return entries
+
+
+def scan_dir_entries(path: str, max_entries=1000):
+    """List direct children of path with metadata, falling back to sudo on PermissionError."""
+    entries = []
+    try:
+        with os.scandir(path) as it:
+            for entry in it:
+                if max_entries is not None and len(entries) >= max_entries:
+                    break
+                name = entry.name
+                if name == '.trash_info.json':
+                    continue
+                is_dir = entry.is_dir()
+                size = 0
+                perms = '0755' if is_dir else '0644'
+                mtime_ts = 0
+                try:
+                    st = entry.stat()
+                    size = 4096 if is_dir else st.st_size
+                    mode_oct = oct(st.st_mode)
+                    perms = mode_oct[-4:] if len(mode_oct) >= 4 else mode_oct[-3:].zfill(4)
+                    mtime_ts = int(st.st_mtime)
+                except Exception:
+                    pass
+                entries.append({
+                    'name': name,
+                    'is_dir': is_dir,
+                    'size': size,
+                    'perms': perms,
+                    'mtime_ts': mtime_ts,
+                })
+        return entries
+    except PermissionError:
+        r = _run(['sudo', 'find', str(path), '-mindepth', '1', '-maxdepth', '1',
+                  '-printf', r'%Y\t%s\t%m\t%T@\t%f\0'])
+        if r.returncode != 0:
+            return []
+        return _parse_find_records(r.stdout, max_entries=max_entries)
+    except OSError:
+        return []
+
+
+def list_all_dirs(base: str, max_depth: int = 5):
+    """Return sorted relative directory paths under base (including hidden dirs)."""
+    dirs_found = ['']
+    perm_denied = False
+
+    def _on_err(err):
+        nonlocal perm_denied
+        if isinstance(err, PermissionError):
+            perm_denied = True
+
+    base_real = os.path.realpath(base)
+    try:
+        for root, dirs, _ in os.walk(base_real, onerror=_on_err):
+            rel_root = os.path.relpath(root, base_real)
+            if rel_root != '.':
+                dirs_found.append(rel_root)
+            if rel_root.count(os.sep) >= max_depth:
+                dirs.clear()
+    except PermissionError:
+        perm_denied = True
+
+    if perm_denied:
+        r = _run(['sudo', 'find', base_real, '-mindepth', '1', '-maxdepth', str(max_depth + 1),
+                  '-type', 'd', '-printf', r'%P\0'])
+        if r.returncode == 0:
+            for rel in r.stdout.split('\0'):
+                if not rel:
+                    continue
+                dirs_found.append(rel)
+
+    return sorted(set(dirs_found))
+
+
 def list_dir(base, rel_path, page=1, per_page=100, sort='name', reverse=False, search=''):
     """List directory contents via sudo ls."""
     target = _safe_path(base, rel_path) if rel_path else os.path.realpath(base)
@@ -587,9 +706,17 @@ def search_files(base: str, rel_path: str = '', query: str = '',
     """
     import time
     target = _safe_path(base, rel_path) if rel_path else os.path.realpath(base)
-    if not target or not os.path.exists(target):
+    if not target:
         return ok({'results': []})
-    if os.path.isfile(target):
+    try:
+        target_exists = os.path.exists(target)
+        target_is_file = os.path.isfile(target) if target_exists else False
+    except PermissionError:
+        target_exists = _run(['sudo', 'test', '-e', target]).returncode == 0
+        target_is_file = _run(['sudo', 'test', '-f', target]).returncode == 0 if target_exists else False
+    if not target_exists:
+        return ok({'results': []})
+    if target_is_file:
         target = os.path.dirname(target)
 
     base_real = os.path.realpath(base)
@@ -650,98 +777,108 @@ def search_files(base: str, rel_path: str = '', query: str = '',
         return ok({'results': []})
 
     results = []
+    perm_denied = False
+
+    def _on_walk_err(err):
+        nonlocal perm_denied
+        if isinstance(err, PermissionError):
+            perm_denied = True
+
+    def _maybe_append(name, rel_p, is_dir, size, perms, mtime_ts):
+        if is_dir:
+            if type_filter not in ('all', 'dirs') or size_filter not in ('all', ''):
+                return
+            if q_low and q_low not in name.lower():
+                return
+            if min_mtime > 0 and mtime_ts < min_mtime:
+                return
+            if max_mtime > 0 and mtime_ts > max_mtime:
+                return
+            results.append({
+                'name': name,
+                'rel_path': rel_p,
+                'is_dir': True,
+                'size': 4096,
+                'perms': perms,
+                'mtime_ts': mtime_ts,
+            })
+        else:
+            if name == '.trash_info.json' or type_filter == 'dirs':
+                return
+            if q_low and q_low not in name.lower():
+                return
+            ext = os.path.splitext(name)[1].lower()
+            if type_filter == 'code' and ext not in CODE_EXTS:
+                return
+            if type_filter == 'images' and ext not in IMAGE_EXTS:
+                return
+            if type_filter == 'archives' and ext not in ARCHIVE_EXTS:
+                return
+            if min_mtime > 0 and mtime_ts < min_mtime:
+                return
+            if max_mtime > 0 and mtime_ts > max_mtime:
+                return
+            if calc_min_size >= 0 and size < calc_min_size:
+                return
+            if calc_max_size >= 0 and size > calc_max_size:
+                return
+            results.append({
+                'name': name,
+                'rel_path': rel_p,
+                'is_dir': False,
+                'size': size,
+                'perms': perms,
+                'mtime_ts': mtime_ts,
+            })
+
     try:
-        for root, dirs, files in os.walk(target):
-            # Exclude hidden directories except .trash
-            dirs[:] = [d for d in dirs if not d.startswith('.') or d in ('.trash',)]
-
-            # Check directories
-            include_dirs = type_filter in ('all', 'dirs') and size_filter in ('all', '')
-            if include_dirs:
-                for d in list(dirs):
-                    if q_low and q_low not in d.lower():
-                        continue
-                    full_p = os.path.join(root, d)
-                    try:
-                        st = os.stat(full_p)
-                        perms = oct(st.st_mode)[-4:] if len(oct(st.st_mode)) >= 4 else oct(st.st_mode)[-3:].zfill(4)
-                        mtime_ts = int(st.st_mtime)
-                    except Exception:
-                        perms = "0755"
-                        mtime_ts = 0
-
-                    if min_mtime > 0 and mtime_ts < min_mtime:
-                        continue
-                    if max_mtime > 0 and mtime_ts > max_mtime:
-                        continue
-
-                    rel_p = os.path.relpath(full_p, base_real)
-                    results.append({
-                        'name': d,
-                        'rel_path': rel_p,
-                        'is_dir': True,
-                        'size': 4096,
-                        'perms': perms,
-                        'mtime_ts': mtime_ts,
-                    })
-                    if len(results) >= max_results:
-                        break
+        for root, dirs, files in os.walk(target, onerror=_on_walk_err):
+            for d in list(dirs):
+                full_p = os.path.join(root, d)
+                try:
+                    st = os.stat(full_p)
+                    perms = oct(st.st_mode)[-4:] if len(oct(st.st_mode)) >= 4 else oct(st.st_mode)[-3:].zfill(4)
+                    mtime_ts = int(st.st_mtime)
+                except Exception:
+                    perms = "0755"
+                    mtime_ts = 0
+                _maybe_append(d, os.path.relpath(full_p, base_real), True, 4096, perms, mtime_ts)
+                if len(results) >= max_results:
+                    break
 
             if len(results) >= max_results:
                 break
 
-            # Check files
-            if type_filter != 'dirs':
-                for f in files:
-                    if f == '.trash_info.json':
-                        continue
-                    if f.startswith('.') and f not in ('.htaccess', '.env', '.trash'):
-                        continue
-                    if q_low and q_low not in f.lower():
-                        continue
-
-                    ext = os.path.splitext(f)[1].lower()
-                    if type_filter == 'code' and ext not in CODE_EXTS:
-                        continue
-                    if type_filter == 'images' and ext not in IMAGE_EXTS:
-                        continue
-                    if type_filter == 'archives' and ext not in ARCHIVE_EXTS:
-                        continue
-
-                    full_p = os.path.join(root, f)
-                    try:
-                        st = os.stat(full_p)
-                        size = st.st_size
-                        perms = oct(st.st_mode)[-4:] if len(oct(st.st_mode)) >= 4 else oct(st.st_mode)[-3:].zfill(4)
-                        mtime_ts = int(st.st_mtime)
-                    except Exception:
-                        size = 0
-                        perms = "0644"
-                        mtime_ts = 0
-
-                    if min_mtime > 0 and mtime_ts < min_mtime:
-                        continue
-                    if max_mtime > 0 and mtime_ts > max_mtime:
-                        continue
-                    if calc_min_size >= 0 and size < calc_min_size:
-                        continue
-                    if calc_max_size >= 0 and size > calc_max_size:
-                        continue
-
-                    rel_p = os.path.relpath(full_p, base_real)
-                    results.append({
-                        'name': f,
-                        'rel_path': rel_p,
-                        'is_dir': False,
-                        'size': size,
-                        'perms': perms,
-                        'mtime_ts': mtime_ts,
-                    })
-                    if len(results) >= max_results:
-                        break
+            for f in files:
+                full_p = os.path.join(root, f)
+                try:
+                    st = os.stat(full_p)
+                    size = st.st_size
+                    perms = oct(st.st_mode)[-4:] if len(oct(st.st_mode)) >= 4 else oct(st.st_mode)[-3:].zfill(4)
+                    mtime_ts = int(st.st_mtime)
+                except Exception:
+                    size = 0
+                    perms = "0644"
+                    mtime_ts = 0
+                _maybe_append(f, os.path.relpath(full_p, base_real), False, size, perms, mtime_ts)
+                if len(results) >= max_results:
+                    break
 
             if len(results) >= max_results:
                 break
+
+        if perm_denied:
+            results.clear()
+            r = _run(['sudo', 'find', target, '-mindepth', '1',
+                      '-printf', r'%Y\t%s\t%m\t%T@\t%P\0'])
+            if r.returncode == 0:
+                for entry in _parse_find_records(r.stdout, max_entries=None):
+                    rel_from_target = entry['name']
+                    name = os.path.basename(rel_from_target)
+                    rel_p = os.path.relpath(os.path.join(target, rel_from_target), base_real)
+                    _maybe_append(name, rel_p, entry['is_dir'], entry['size'], entry['perms'], entry['mtime_ts'])
+                    if len(results) >= max_results:
+                        break
     except Exception as e:
         return err(f"Search error: {str(e)}")
 

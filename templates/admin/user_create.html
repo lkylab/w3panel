@@ -14,16 +14,21 @@
     </div>
 
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm" x-data="userCreateForm()">
-        <form method="post" class="space-y-5">
+        <form method="post" class="space-y-5" @submit.prevent="submitForm($el)">
             {% csrf_token %}
             <div>
                 <label for="username" class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Username *</label>
                 <div class="mt-1.5 relative">
                     <input type="text" id="username" name="username" required
+                           x-model="username"
+                           @input.debounce.300ms="checkUsername()"
+                           @blur="checkUsername()"
                            placeholder="johndoe"
-                           class="w-full rounded-lg border border-gray-300 px-3.5 py-2.5 pl-10 text-gray-900 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 outline-none">
+                           :class="usernameError ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : 'border-gray-300 focus:border-blue-600 focus:ring-blue-600/20'"
+                           class="w-full rounded-lg border px-3.5 py-2.5 pl-10 text-gray-900 text-sm focus:ring-2 outline-none">
                     <i class="ti ti-user absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"></i>
                 </div>
+                <p x-show="usernameError" x-cloak x-text="usernameError" class="mt-1 text-xs text-red-600"></p>
             </div>
 
             <div>
@@ -133,7 +138,9 @@
 
             <div class="pt-4 border-t border-gray-100 flex justify-end gap-3">
                 <a href="{% url 'admin_users' %}" class="px-4 py-2 text-sm text-gray-600 hover:text-gray-900">Cancel</a>
-                <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold shadow-sm transition">
+                <button type="submit" :disabled="checkingUsername || Boolean(usernameError)"
+                        :class="(checkingUsername || usernameError) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-blue-500'"
+                        class="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-semibold shadow-sm transition">
                     <i class="ti ti-check"></i> Create Account
                 </button>
             </div>
@@ -144,12 +151,52 @@
 <script>
 function userCreateForm() {
     return {
+        username: '',
+        usernameError: '',
+        checkingUsername: false,
+        checkedUsername: '',
         domain: '',
         framework: 'none',
         phpVersion: '{{ default_php|default:"8.3"|escapejs }}',
         nodePort: 3000,
         password: '',
         showPassword: false,
+        async checkUsername() {
+            const val = (this.username || '').trim();
+            if (!val) {
+                this.usernameError = '';
+                this.checkedUsername = '';
+                return false;
+            }
+            if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(val)) {
+                this.usernameError = 'Invalid username. Use letters, digits, underscores, or hyphens.';
+                this.checkedUsername = val;
+                return false;
+            }
+            this.checkingUsername = true;
+            try {
+                const resp = await fetch('{% url "admin_user_check_username" %}?username=' + encodeURIComponent(val), {
+                    headers: { 'Accept': 'application/json' }
+                });
+                const data = await resp.json();
+                if ((this.username || '').trim() !== val) return false;
+                this.checkedUsername = val;
+                this.usernameError = data.available ? '' : (data.error || 'Username is not available.');
+                return Boolean(data.available);
+            } catch (e) {
+                this.usernameError = 'Could not verify username availability.';
+                return false;
+            } finally {
+                this.checkingUsername = false;
+            }
+        },
+        async submitForm(form) {
+            if (!form.reportValidity()) return;
+            const ok = await this.checkUsername();
+            if (ok) {
+                form.submit();
+            }
+        },
         generatePassword() {
             const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%&*';
             let res = '';

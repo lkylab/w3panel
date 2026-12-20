@@ -934,7 +934,7 @@ def user_files(request):
     # 1. Base directory resolution (<users_base>/{username})
     from services.webserver.manager import _get_users_base_dir
     base_path = _get_users_base_dir() / username
-    if not base_path.exists():
+    if not fm.is_dir_accessible(str(base_path)):
         try:
             base_path.mkdir(parents=True, exist_ok=True)
             subprocess.run(['sudo', 'chown', '-R', f'{username}:{username}', str(base_path)], timeout=5)
@@ -954,7 +954,7 @@ def user_files(request):
         current_rel = ''
 
     # Validate that requested directory exists
-    if current_rel and (not target_dir.exists() or not target_dir.is_dir()):
+    if current_rel and not fm.is_dir_accessible(str(target_dir)):
         messages.error(request, f'Directory "/{current_rel}" does not exist.')
         return redirect('/filemanager/')
 
@@ -1307,32 +1307,16 @@ def user_files(request):
                         'icon': _file_icon(name, is_dir),
                         'rel_path': it['rel_path'],
                     })
-        elif os.path.exists(target_dir):
+        elif fm.is_dir_accessible(str(target_dir)):
             trash_info = fm._load_trash_info(base_str) if current_rel == '.trash' else {}
-            listed = 0
-            for entry in os.scandir(target_dir):
-                # Cap directory listings to keep huge folders from flooding the page
-                if listed >= 1000:
-                    break
-                name = entry.name
-                if name == '.trash_info.json':
-                    continue
-                if current_rel != '.trash' and name.startswith('.') and name not in ('.htaccess', '.env', '.trash'):
-                    continue
-                is_dir = entry.is_dir()
-                size = 0
-                perms = "0755" if is_dir else "0644"
-                mtime_str = "-"
-                mtime_ts = 0
-                try:
-                    st = entry.stat()
-                    size = st.st_size if not is_dir else 4096
-                    perms = oct(st.st_mode)[-4:] if len(oct(st.st_mode)) >= 4 else oct(st.st_mode)[-3:].zfill(4)
-                    mtime_ts = int(st.st_mtime)
-                    dt = timezone.datetime.fromtimestamp(st.st_mtime)
-                    mtime_str = _format_mtime(dt)
-                except Exception:
-                    pass
+            # Cap directory listings to keep huge folders from flooding the page
+            for entry in fm.scan_dir_entries(str(target_dir), max_entries=1000):
+                name = entry['name']
+                is_dir = entry['is_dir']
+                size = entry['size']
+                perms = entry['perms']
+                mtime_ts = entry['mtime_ts']
+                mtime_str = _format_mtime(timezone.datetime.fromtimestamp(mtime_ts)) if mtime_ts else "-"
 
                 ext = os.path.splitext(name)[1].lower()
                 is_archive = ext in ('.zip', '.tar', '.gz', '.tgz', '.bz2', '.xz', '.rar', '.7z')
@@ -1360,32 +1344,26 @@ def user_files(request):
                     'original_path': orig_path,
                     'deleted_at': deleted_at,
                 })
-                listed += 1
     except Exception as e:
         logger.warning(f"File manager scandir error: {e}")
 
     # Build folder directory tree for Left Pane
     folder_tree = []
     try:
-        if os.path.exists(base_str):
-            for entry in os.scandir(base_str):
-                if entry.is_dir():
-                    name = entry.name
-                    if name.startswith('.') and name not in ('.trash',):
-                        continue
+        if fm.is_dir_accessible(base_str):
+            for entry in fm.scan_dir_entries(base_str, max_entries=None):
+                if entry['is_dir']:
+                    name = entry['name']
                     rel = name
                     subdirs = []
-                    try:
-                        for sub in os.scandir(entry.path):
-                            if sub.is_dir() and not sub.name.startswith('.'):
-                                subdirs.append({
-                                    'name': sub.name,
-                                    'path': f"{rel}/{sub.name}",
-                                    'is_active': (current_rel == f"{rel}/{sub.name}" or current_rel.startswith(f"{rel}/{sub.name}/")),
-                                })
-                        subdirs.sort(key=lambda s: s['name'].lower())
-                    except Exception:
-                        pass
+                    for sub in fm.scan_dir_entries(os.path.join(base_str, name), max_entries=None):
+                        if sub['is_dir']:
+                            subdirs.append({
+                                'name': sub['name'],
+                                'path': f"{rel}/{sub['name']}",
+                                'is_active': (current_rel == f"{rel}/{sub['name']}" or current_rel.startswith(f"{rel}/{sub['name']}/")),
+                            })
+                    subdirs.sort(key=lambda s: s['name'].lower())
                     folder_tree.append({
                         'name': name,
                         'path': rel,
@@ -1409,20 +1387,11 @@ def user_files(request):
         parent_path = '/'.join(parent_parts)
 
     # Gather all existing directories under user's home for tab autocompletion & validation
-    all_directories = ['']
     try:
-        if os.path.exists(base_str):
-            for root, dirs, _ in os.walk(base_str):
-                dirs[:] = [d for d in dirs if not d.startswith('.') or d in ('.trash',)]
-                rel_root = os.path.relpath(root, base_str)
-                if rel_root != '.':
-                    all_directories.append(rel_root)
-                depth = rel_root.count(os.sep)
-                if depth >= 5:
-                    dirs.clear()
+        all_directories = fm.list_all_dirs(base_str, max_depth=5)
     except Exception as e:
         logger.warning(f"Error building directory list: {e}")
-    all_directories = sorted(list(set(all_directories)))
+        all_directories = ['']
 
     items_sorted = sorted(items, key=lambda x: (not x['is_dir'], x['name'].lower()))
 
@@ -1432,9 +1401,9 @@ def user_files(request):
         'parent_path': parent_path,
         'breadcrumbs': crumbs,
         'items': items_sorted,
-        'items_json': json.dumps(items_sorted),
+        'items_json': items_sorted,
         'folder_tree': folder_tree,
-        'valid_directories_json': json.dumps(all_directories),
+        'valid_directories_json': all_directories,
         'search_query': search_query,
         'search_scope': search_scope,
         'time_filter': time_filter,

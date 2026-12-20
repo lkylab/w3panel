@@ -481,7 +481,7 @@ def check_hosting_username_conflict(username: str) -> str | None:
             pass
 
     home_path = _get_users_base_dir() / clean
-    if home_path.exists():
+    if home_path.exists() or home_path.is_symlink():
         return f'Home directory "{home_path}" already exists on the server.'
 
     return None
@@ -501,13 +501,27 @@ def _ensure_system_user(username: str, home_dir: Path) -> str:
 
     if _has_sudo() and not os.environ.get('W3PANEL_USERS_DIR'):
         try:
+            home_existed = home_dir.exists()
             cmd = ['sudo', '-n', 'useradd', '-m', '-s', '/bin/false', '-d', str(home_dir), username]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
             if res.returncode == 0:
                 logger.info(f"Created system user {username}")
+                if home_existed:
+                    try:
+                        pw = pwd.getpwnam(username)
+                        if home_dir.stat().st_uid != pw.pw_uid:
+                            ch = subprocess.run(
+                                ['sudo', '-n', 'chown', '-RP', f'{username}:{username}', str(home_dir)],
+                                capture_output=True, text=True, timeout=10,
+                            )
+                            if ch.returncode != 0:
+                                logger.warning(f"Failed to chown existing home dir {home_dir} for {username}: {ch.stderr.strip()}")
+                    except Exception as e:
+                        logger.warning(f"Could not verify ownership of existing home dir {home_dir} for {username}: {e}")
                 return username
+            logger.warning(f"Failed to create system user {username} (rc={res.returncode}): {res.stderr.strip()}")
         except Exception as e:
-            logger.debug(f"Could not create system user {username}: {e}")
+            logger.warning(f"Could not create system user {username}: {e}")
 
     for fallback in ['w3panel', 'www-data']:
         try:
@@ -541,14 +555,26 @@ def _get_user_group(user: str) -> str:
 
 
 def sync_system_user_shell(username: str, shell_enabled: bool) -> bool:
-    """Update POSIX shell for tenant user (/bin/bash if enabled, /bin/false if disabled)."""
+    """Update POSIX shell for tenant user (/bin/bash if enabled, /bin/false if disabled).
+    Creates the missing tenant POSIX account first when running with sudo outside test overrides.
+    """
+    clean = (username or '').strip()
+    if not clean or not re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$', clean):
+        return False
+    if clean.lower() in _RESERVED_HOSTING_USERNAMES:
+        return False
     shell = '/bin/bash' if shell_enabled else '/bin/false'
     if _has_sudo():
         try:
-            res = subprocess.run(['sudo', '-n', 'usermod', '-s', shell, username], capture_output=True, timeout=3)
+            ensured = _ensure_system_user(clean, _get_users_base_dir() / clean)
+            if ensured != clean:
+                return False
+            res = subprocess.run(['sudo', '-n', 'usermod', '-s', shell, clean], capture_output=True, text=True, timeout=3)
+            if res.returncode != 0:
+                logger.warning(f"Failed to update shell for {clean} (rc={res.returncode}): {res.stderr.strip()}")
             return res.returncode == 0
         except Exception as e:
-            logger.debug(f"Could not update shell for {username}: {e}")
+            logger.warning(f"Could not update shell for {clean}: {e}")
     return False
 
 

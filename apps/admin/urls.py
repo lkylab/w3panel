@@ -16,6 +16,7 @@ urlpatterns = [
     
     # Accounts
     path('users/', views.admin_users, name='admin_users'),
+    path('users/check-username/', views.admin_user_check_username, name='admin_user_check_username'),
     path('users/create/', views.admin_user_create, name='admin_user_create'),
     path('users/<int:user_id>/edit/', views.admin_user_edit, name='admin_user_edit'),
     path('users/<int:user_id>/autologin/', views.admin_user_autologin, name='admin_user_autologin'),

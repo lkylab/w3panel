@@ -370,6 +370,132 @@ class HostAndUserPanelHardeningTests(TestCase):
         self.assertEqual(resp.status_code, 403)
         fake_run.assert_not_called()
 
+    def test_sync_system_user_shell_provisions_missing_tenant_account(self):
+        from services.webserver import manager as wm
+
+        calls = []
+
+        def fake_subproc(cmd, **kw):
+            calls.append(cmd)
+            return CompletedProcess(args=cmd, returncode=0, stdout='', stderr='')
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('W3PANEL_USERS_DIR', None)
+            with patch('services.webserver.manager._has_sudo', return_value=True), \
+                    patch('pwd.getpwnam', side_effect=KeyError('sid')), \
+                    patch('services.webserver.manager.subprocess.run', side_effect=fake_subproc):
+                self.assertTrue(wm.sync_system_user_shell('sid', True))
+                self.assertFalse(wm.sync_system_user_shell('root', True))
+                self.assertFalse(wm.sync_system_user_shell('w3panel', True))
+
+        self.assertEqual(calls, [
+            ['sudo', '-n', 'useradd', '-m', '-s', '/bin/false', '-d', '/home/sid', 'sid'],
+            ['sudo', '-n', 'usermod', '-s', '/bin/bash', 'sid'],
+        ])
+
+    def test_ensure_system_user_chowns_existing_home_dir_and_logs_warnings(self):
+        from services.webserver import manager as wm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home_dir = Path(tmp, 'sid')
+            home_dir.mkdir()
+            calls = []
+
+            def fake_subproc(cmd, **kw):
+                calls.append(cmd)
+                return CompletedProcess(args=cmd, returncode=0, stdout='', stderr='')
+
+            pw_calls = [KeyError('sid'), MagicMock(pw_uid=999999)]
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop('W3PANEL_USERS_DIR', None)
+                with patch('services.webserver.manager._has_sudo', return_value=True), \
+                        patch('pwd.getpwnam', side_effect=pw_calls), \
+                        patch('services.webserver.manager.subprocess.run', side_effect=fake_subproc):
+                    self.assertEqual(wm._ensure_system_user('sid', home_dir), 'sid')
+
+            self.assertEqual(calls, [
+                ['sudo', '-n', 'useradd', '-m', '-s', '/bin/false', '-d', str(home_dir), 'sid'],
+                ['sudo', '-n', 'chown', '-RP', 'sid:sid', str(home_dir)],
+            ])
+
+            # Non-zero useradd logs warning instead of failing silently
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop('W3PANEL_USERS_DIR', None)
+                with patch('services.webserver.manager._has_sudo', return_value=True), \
+                        patch('pwd.getpwnam', side_effect=KeyError('badu')), \
+                        patch('services.webserver.manager.subprocess.run',
+                              return_value=CompletedProcess(args=[], returncode=9, stdout='', stderr='boom')), \
+                        self.assertLogs('w3panel.webserver', level='WARNING') as cm:
+                    self.assertNotEqual(wm._ensure_system_user('badu', home_dir), 'badu')
+            self.assertTrue(any('boom' in m for m in cm.output))
+
+    def test_admin_user_check_username_endpoint_and_form_hook(self):
+        c, extra = self._login('secadmin', url='/login/', port='2087')
+        with tempfile.TemporaryDirectory() as users_dir:
+            (Path(users_dir) / 'takenhome').mkdir()
+            with patch('services.webserver.manager._get_users_base_dir', return_value=Path(users_dir)):
+                # Clean username passes
+                with patch('pwd.getpwnam', side_effect=KeyError), \
+                        patch('grp.getgrnam', side_effect=KeyError):
+                    r_ok = c.get('/users/check-username/?username=freshuser', **extra)
+                self.assertEqual(r_ok.status_code, 200)
+                self.assertTrue(r_ok.json()['available'])
+
+                # Existing home directory rejected
+                with patch('pwd.getpwnam', side_effect=KeyError), \
+                        patch('grp.getgrnam', side_effect=KeyError):
+                    r_home = c.get('/users/check-username/?username=takenhome', **extra)
+                self.assertFalse(r_home.json()['available'])
+                self.assertIn('Home directory', r_home.json()['error'])
+
+                # Existing OS user rejected
+                with patch('pwd.getpwnam', return_value=MagicMock(pw_uid=1001)):
+                    r_sys = c.get('/users/check-username/?username=osuser', **extra)
+                self.assertFalse(r_sys.json()['available'])
+
+                # Invalid format & reserved name rejected
+                r_inv = c.get('/users/check-username/?username=bad!name', **extra)
+                self.assertFalse(r_inv.json()['available'])
+                r_res = c.get('/users/check-username/?username=root', **extra)
+                self.assertFalse(r_res.json()['available'])
+
+        # User-create page includes the pre-submit check URL
+        form_resp = c.get('/users/create/', **extra)
+        self.assertContains(form_resp, '/users/check-username/')
+
+    def test_api_user_create_syncs_shell_and_password(self):
+        import hashlib
+        from packages.core.models import APIToken
+        raw_tok = 'apitok_shell_sync_123456'
+        APIToken.objects.create(
+            user=self.admin,
+            name='t',
+            token_hash=hashlib.sha256(raw_tok.encode()).hexdigest(),
+        )
+        c = Client()
+        with tempfile.TemporaryDirectory() as users_dir, \
+                patch('services.webserver.manager._get_users_base_dir', return_value=Path(users_dir)), \
+                patch('pwd.getpwnam', side_effect=KeyError), \
+                patch('grp.getgrnam', side_effect=KeyError), \
+                patch('services.webserver.sync_system_user_shell', return_value=True) as mock_shell, \
+                patch('services.webserver.sync_system_user_password', return_value=True) as mock_pw, \
+                patch('apps.api.views.create_user_php_pool', return_value={}):
+            resp = c.post(
+                '/api/v1/users/',
+                data=json.dumps({
+                    'username': 'apisid',
+                    'password': 'StrongPassword1!',
+                    'email': 'apisid@local.test',
+                    'shell_enabled': True,
+                }),
+                content_type='application/json',
+                HTTP_AUTHORIZATION=f'Bearer {raw_tok}',
+                SERVER_PORT='2087',
+            )
+        self.assertEqual(resp.status_code, 201)
+        mock_shell.assert_called_once_with('apisid', True)
+        mock_pw.assert_called_once_with('apisid', 'StrongPassword1!')
+
     def test_filemanager_compress_rejects_traversal_items(self):
         from apps.filemanager import filemanager as fm
         fake = CompletedProcess(args=[], returncode=0, stdout='', stderr='')
