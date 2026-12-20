@@ -11,26 +11,26 @@
 {% endblock %}
 
 {% block body %}
-<div x-data="{ sidebarOpen: window.innerWidth >= 1024, searchFilter: '' }" class="flex flex-col min-h-screen bg-slate-100 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] transition-colors duration-200">
+<div x-data="{ sidebarOpen: false, searchFilter: '' }" @resize.window="if (window.innerWidth >= 1024) sidebarOpen = false" class="flex flex-col min-h-screen bg-slate-100 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] transition-colors duration-200">
 
     <!-- Top Host Header -->
     <header class="sticky top-0 z-40 border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur transition-colors duration-200">
         <div class="flex h-14 items-center justify-between gap-4 px-4 sm:px-6">
-            <div class="flex items-center gap-3 min-w-0">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0">
                 {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
-                <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] shrink-0">
+                <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] shrink-0" aria-label="Toggle navigation">
                     <i class="ti ti-menu-2 text-base"></i>
                 </button>
                 {% endif %}
-                <a href="{% if not initial_setup_completed and panel_user and panel_user.role == 'admin' %}/wizards/{% else %}/dashboard{% endif %}" class="flex items-center gap-2.5 font-bold text-slate-900 dark:text-white tracking-wide shrink-0">
+                <a href="{% if not initial_setup_completed and panel_user and panel_user.role == 'admin' %}/wizards/{% else %}/dashboard{% endif %}" class="flex items-center gap-2.5 font-bold text-slate-900 dark:text-white tracking-wide shrink-0" title="W3Host Manager">
                     <div class="flex items-center justify-center size-8 rounded-lg bg-blue-600 text-white font-black text-xs shadow-sm shadow-blue-500/30">
                         W3
                     </div>
-                    <span class="text-sm font-bold leading-tight">W3Host Manager</span>
+                    <span class="text-sm font-bold leading-tight hidden sm:inline">W3Host Manager</span>
                 </a>
-                <div class="h-5 w-px bg-slate-200 dark:bg-[#262b42] shrink-0"></div>
-                <div class="flex items-center gap-3 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0 overflow-hidden">
-                    <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0" title="W3Panel Version">W3Panel v{{ panel_version }}</span>
+                <div class="h-5 w-px bg-slate-200 dark:border-[#262b42] shrink-0 hidden lg:block"></div>
+                <div class="hidden lg:flex items-center gap-3 text-xs text-slate-600 dark:text-[#a5adc7] min-w-0 overflow-hidden">
+                    <span class="inline-flex items-center rounded-md bg-slate-100 dark:bg-[#151726] border border-slate-200 dark:border-[#262b42] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#c9d1d9] shrink-0 hidden xl:inline-flex" title="W3Panel Version">v{{ panel_version }}</span>
                     <span class="inline-flex items-center gap-1.5 min-w-0" title="Server Hostname: {{ system.hostname|default:'localhost' }}">
                         <i class="ti ti-server text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[140px]">{{ system.hostname|default:"localhost" }}</span>
@@ -41,14 +41,6 @@
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">{{ system.ip }}</span>
                     </button>
                     {% endif %}
-                    <span class="inline-flex items-center gap-1.5 min-w-0" title="Operating System: {{ system.os|default:'Linux' }}">
-                        <i class="ti ti-building-community text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
-                        <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[150px]">{{ system.os|default:"Linux" }}</span>
-                    </span>
-                    <span class="inline-flex items-center gap-1.5 min-w-0" title="Kernel Version: {{ system.kernel|default:'-' }}">
-                        <i class="ti ti-cpu text-sm text-slate-500 dark:text-[#a5adc7] shrink-0"></i>
-                        <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2] truncate max-w-[140px]">{{ system.kernel|default:"-" }}</span>
-                    </span>
                     {% if initial_setup_completed and system.webserver_meta %}
                     <span class="inline-flex items-center gap-1.5 shrink-0" title="Web Server Engine: {{ system.webserver_meta.label }}">
                         <i class="ti ti-world-www text-sm text-slate-500 dark:text-[#a5adc7]"></i>
@@ -56,13 +48,13 @@
                     </span>
                     {% endif %}
                     {% if databases.mariadb_installed %}
-                    <span class="inline-flex items-center gap-1.5 shrink-0" title="Installed Database: MariaDB">
+                    <span class="inline-flex items-center gap-1.5 shrink-0 hidden xl:inline-flex" title="Installed Database: MariaDB">
                         <i class="ti ti-database text-sm text-slate-500 dark:text-[#a5adc7]"></i>
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">MariaDB</span>
                     </span>
                     {% endif %}
                     {% if databases.postgresql_installed %}
-                    <span class="inline-flex items-center gap-1.5 shrink-0" title="Installed Database: PostgreSQL">
+                    <span class="inline-flex items-center gap-1.5 shrink-0 hidden xl:inline-flex" title="Installed Database: PostgreSQL">
                         <i class="ti ti-brand-databricks text-sm text-slate-500 dark:text-[#a5adc7]"></i>
                         <span class="font-mono font-semibold text-slate-800 dark:text-[#e8eaf2]">PostgreSQL</span>
                     </span>
@@ -71,26 +63,21 @@
             </div>
 
             <!-- Host Server Metrics & Controls -->
-            <div class="flex items-center gap-2 sm:gap-4 text-xs shrink-0">
+            <div class="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0">
                 <!-- Command Palette -->
                 <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
                     <i class="ti ti-search text-base"></i>
                 </button>
 
                 <!-- Color Scheme -->
-                {% include "partials/scheme_picker.html" %}
+                <div class="hidden sm:block">
+                    {% include "partials/scheme_picker.html" %}
+                </div>
 
                 <!-- Theme Toggle -->
-                <button type="button" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle dark/light theme">
+                <button type="button" class="theme-toggle-btn w3-theme-toggle" onclick="toggleTheme()" title="Toggle dark/light theme" aria-label="Toggle theme">
                     <i class="ti ti-moon text-base"></i>
                 </button>
-
-                {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
-                <a href="/users/" class="w3-portal-btn inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition shadow-xs" title="W3Client Portal">
-                    <i class="ti ti-layout-grid"></i>
-                    <span>Client Portal</span>
-                </a>
-                {% endif %}
 
                 <!-- Server Load Average -->
                 {% if metrics %}
@@ -130,7 +117,7 @@
         {% if initial_setup_completed or not panel_user or panel_user.role != 'admin' %}
         <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 top-14 z-20 bg-slate-950/50 lg:hidden"></div>
         <!-- W3Host Sidebar -->
-        <aside class="fixed top-14 bottom-0 left-0 z-30 flex w-64 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-transform duration-200" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'">
+        <aside class="fixed top-14 bottom-0 left-0 z-30 flex w-64 flex-col border-r border-slate-800 bg-slate-900 text-slate-300 transition-transform duration-200 -translate-x-full lg:translate-x-0" :class="sidebarOpen ? 'translate-x-0' : ''">
             <!-- Search Features Input -->
             <div class="p-2.5 border-b border-slate-800/80 bg-slate-950/30">
                 <div class="relative">
@@ -160,7 +147,9 @@
                         text-slate-300 dark:text-[#e8eaf2] hover:text-white hover:bg-slate-800 dark:hover:bg-[#1c2031]
                     {% endif %}">
                     <span class="flex items-center gap-2.5"><i class="ti ti-bell text-sm shrink-0"></i> Notifications</span>
-                    <span class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-slate-800 dark:bg-[#242845] px-1 text-[10px] font-medium text-slate-300 dark:text-[#a5adc7]">0</span>
+                    {% if unread_notifications_count %}
+                    <span class="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500/90 px-1 text-[10px] font-bold text-white">{{ unread_notifications_count }}</span>
+                    {% endif %}
                 </a>
 
                 <div class="my-2 h-px bg-slate-800/80"></div>

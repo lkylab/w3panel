@@ -271,10 +271,12 @@
                         <span class="text-slate-400 font-medium">Primary Domain</span>
                         <span class="font-mono text-blue-600 font-semibold truncate max-w-[150px]">{{ primary_domain }}</span>
                     </div>
+                    {% if server_ip %}
                     <div class="flex items-center justify-between border-b border-slate-100 pb-2">
                         <span class="text-slate-400 font-medium">Shared IP Address</span>
-                        <span class="font-mono text-slate-700">127.0.0.1</span>
+                        <span class="font-mono text-slate-700">{{ server_ip }}</span>
                     </div>
+                    {% endif %}
                     <div class="flex items-center justify-between border-b border-slate-100 pb-2">
                         <span class="text-slate-400 font-medium">Home Directory</span>
                         <span class="font-mono text-[11px] text-slate-500 truncate max-w-[150px]" title="/home/{{ panel_user.username }}">/home/{{ panel_user.username }}</span>
@@ -363,7 +365,7 @@
                     <!-- PHP Version -->
                     <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
                         <span class="text-slate-400 font-medium">PHP Version</span>
-                        <span class="font-mono font-semibold text-slate-800">8.3</span>
+                        <span class="font-mono font-semibold text-slate-800">{{ user_php|default:"8.3" }}</span>
                     </div>
                 </div>
             </div>

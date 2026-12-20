@@ -192,6 +192,10 @@ def user_dashboard(request):
     db_tools['phpmyadmin_url'] = '/databases/launch/phpmyadmin/' if db_tools['phpmyadmin_available'] else ''
     db_tools['pgadmin4_url'] = '/databases/launch/pgadmin4/' if db_tools['pgadmin4_available'] else ''
 
+    server_ip = SystemSetting.get('server_ip', '') or ''
+    default_php = SystemSetting.get('default_php', '8.3') or '8.3'
+    user_php = first_site.php_version if (first_site and getattr(first_site, 'php_version', None)) else default_php
+
     return render(request, 'user/dashboard.html', {
         **_user_sidebar_context(request, 'dashboard'),
         'websites': websites,
@@ -211,6 +215,8 @@ def user_dashboard(request):
         'disk_percent': round(disk_percent, 1),
         'bandwidth_used_gb': round(bandwidth_used_gb, 2),
         'bandwidth_percent': round(bandwidth_percent, 1),
+        'server_ip': server_ip,
+        'user_php': user_php,
         'primary_domain': primary_domain,
         'db_tools': db_tools,
     })

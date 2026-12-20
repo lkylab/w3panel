@@ -42,3 +42,4 @@ local_settings.py
 
 # Frontend build deps (compiled output lives in static/)
 frontend/node_modules/
+tmp-test/

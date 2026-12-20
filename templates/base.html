@@ -55,7 +55,7 @@
             root.classList.remove('dark', 'light');
             root.classList.add(theme);
             
-            document.querySelectorAll('.theme-toggle-btn, .theme-toggle').forEach(function(btn) {
+            document.querySelectorAll('.w3-theme-toggle, .theme-toggle').forEach(function(btn) {
                 btn.setAttribute('title', isDark ? 'Switch to light theme' : 'Switch to dark theme');
                 var icon = btn.querySelector('i');
                 if (icon) {

@@ -196,6 +196,51 @@ def admin_dashboard(request):
         'databases': Database.objects.count(),
         'plugins': len(PluginManager().list_plugins()),
     }
+
+    def _core_services_status():
+        """Active/stopped counts for installed core daemons (60s cached)."""
+        from services.database import is_mariadb_installed, is_postgresql_installed
+        from services.mail import is_mail_stack_installed
+        from services.webserver import get_active_webserver, resolve_webserver_unit
+
+        units = []
+        try:
+            ws = get_active_webserver()
+            if ws:
+                units.append(resolve_webserver_unit(ws) if ws == 'openlitespeed' else ws)
+        except Exception:
+            pass
+        try:
+            if is_mariadb_installed():
+                units.append('mariadb')
+        except Exception:
+            pass
+        try:
+            if is_postgresql_installed():
+                units.append('postgresql')
+        except Exception:
+            pass
+        try:
+            if is_mail_stack_installed():
+                units.extend(['postfix@-', 'dovecot'])
+        except Exception:
+            pass
+
+        running = stopped = 0
+        for unit in units:
+            try:
+                res = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=3)
+                state = (res.stdout or '').strip().lower()
+                if state == 'active':
+                    running += 1
+                elif state in ('inactive', 'failed'):
+                    stopped += 1
+            except Exception:
+                pass
+        return {'running': running, 'stopped': stopped}
+
+    from packages.core.utils import cached_status
+    stats['core_services'] = cached_status('dashboard_core_services', _core_services_status)
     
     cpu_percent = psutil.cpu_percent(interval=0.1)
     ram = psutil.virtual_memory()
@@ -729,7 +774,6 @@ def admin_features(request):
 
 def admin_websites(request):
     """Websites and domains are managed per account inside W3Client Portal (Port 2083)."""
-    messages.info(request, "Websites and domains are managed per account inside W3Client Portal. Click 'W3Client' next to any account to manage their websites.")
     return redirect('admin_users')
 
 

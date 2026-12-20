@@ -17,12 +17,12 @@
 {% endblock %}
 
 {% block body %}
-<div x-data="{ sidebarOpen: window.innerWidth >= 1024, toolSearch: '' }" class="flex min-h-screen bg-slate-100/70 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] flex-col transition-colors duration-200">
+<div x-data="{ sidebarOpen: false, toolSearch: '' }" @resize.window="if (window.innerWidth >= 1024) sidebarOpen = false" class="flex min-h-screen bg-slate-100/70 dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2] flex-col transition-colors duration-200">
 
     <div class="flex flex-1 min-h-0">
         <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"></div>
         <!-- W3Client Sidebar Navigation -->
-        <aside class="fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-slate-200 dark:border-[#262b42] bg-white dark:bg-[#101322] transition-transform duration-200" :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'">
+        <aside class="fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-slate-200 dark:border-[#262b42] bg-white dark:bg-[#101322] transition-transform duration-200 -translate-x-full lg:translate-x-0" :class="sidebarOpen ? 'translate-x-0' : ''">
             <div class="flex h-14 items-center justify-between border-b border-slate-200 dark:border-[#262b42] px-5">
                 <a href="/" class="flex items-center gap-2 font-black text-slate-900 dark:text-[#e8eaf2] tracking-tight text-base">
                     <div class="size-7 rounded-lg bg-[#ff6c2c] flex items-center justify-center text-white font-black text-xs shadow-xs">
@@ -59,7 +59,7 @@
                     </div>
                     <div class="flex-1 min-w-0">
                         <div class="text-xs font-bold text-slate-900 dark:text-[#e8eaf2] truncate">{{ panel_user.username|default:'User' }}</div>
-                        <div class="text-[11px] text-slate-400 dark:text-[#a5adc7] font-mono truncate">Port 2083</div>
+                        <div class="text-[11px] text-slate-400 dark:text-[#a5adc7] truncate">{{ panel_user.email|default:'' }}</div>
                     </div>
                     <a href="/logout/" title="Sign Out" class="text-slate-400 dark:text-[#a5adc7] hover:text-red-600 dark:hover:text-[#ff7b72] transition p-1">
                         <i class="ti ti-logout text-base"></i>
@@ -71,37 +71,39 @@
         <!-- Main Workspace -->
         <div class="flex-1 lg:ml-60 flex flex-col min-w-0">
             <!-- User Top Bar -->
-            <header class="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur px-6 transition-colors duration-200">
-                <div class="flex items-center gap-4 flex-1 max-w-lg">
-                    <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031]">
+            <header class="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-slate-200 dark:border-[#262b42] bg-white/95 dark:bg-[#171a2b]/95 backdrop-blur px-4 sm:px-6 transition-colors duration-200">
+                <div class="flex items-center gap-4 flex-1 min-w-0 max-w-lg">
+                    <button @click="sidebarOpen = !sidebarOpen" class="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-[#262b42] text-slate-500 dark:text-[#a5adc7] hover:bg-slate-100 dark:hover:bg-[#1c2031] shrink-0" aria-label="Toggle navigation">
                         <i class="ti ti-menu-2 text-base"></i>
                     </button>
-                    <div class="relative w-full">
+                    <div class="relative w-full hidden md:block">
                         <input type="search" placeholder="Search tools..." x-model="toolSearch" class="w-full rounded-lg border border-slate-200 dark:border-[#262b42] bg-slate-50 dark:bg-[#101322] px-3 py-1.5 pl-8 text-xs text-slate-800 dark:text-[#e8eaf2] placeholder-slate-400 dark:placeholder-[#70789a] focus:border-[#ff6c2c] focus:ring-1 focus:ring-[#ff6c2c] focus:bg-white dark:focus:bg-[#101322] outline-none transition">
                         <i class="ti ti-search absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#a5adc7] text-xs"></i>
                     </div>
                 </div>
 
-                <div class="flex items-center gap-2 sm:gap-3 text-xs">
+                <div class="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0">
                     <!-- Command Palette -->
                     <button type="button" id="w3-cmdk-trigger" class="theme-toggle-btn" title="Quick search (Ctrl+K)" aria-label="Open command palette">
                         <i class="ti ti-command text-base"></i>
                     </button>
 
                     <!-- Color Scheme -->
-                    {% include "partials/scheme_picker.html" %}
+                    <div class="hidden sm:block">
+                        {% include "partials/scheme_picker.html" %}
+                    </div>
 
                     <!-- Theme Toggle -->
-                    <button type="button" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle dark/light theme">
+                    <button type="button" class="theme-toggle-btn w3-theme-toggle" onclick="toggleTheme()" title="Toggle dark/light theme" aria-label="Toggle theme">
                         <i class="ti ti-moon text-base"></i>
                     </button>
 
-                    <a href="/websites/create/" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#ff6c2c] hover:bg-orange-600 text-white rounded-lg font-bold transition shadow-xs">
-                        <i class="ti ti-plus text-xs"></i> Add Domain
+                    <a href="/websites/create/" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-[#ff6c2c] hover:bg-orange-600 text-white rounded-lg font-bold transition shadow-xs" title="Add Domain">
+                        <i class="ti ti-plus text-xs"></i> <span class="hidden sm:inline">Add Domain</span>
                     </a>
-                    <div class="h-4 w-px bg-slate-200 dark:bg-[#262b42]"></div>
-                    <a href="/logout/" class="flex items-center gap-1 text-slate-500 dark:text-[#a5adc7] hover:text-slate-900 dark:hover:text-[#e8eaf2] font-medium">
-                        <i class="ti ti-logout text-sm"></i> Logout
+                    <div class="h-4 w-px bg-slate-200 dark:border-[#262b42] hidden sm:block"></div>
+                    <a href="/logout/" class="flex items-center gap-1 text-slate-500 dark:text-[#a5adc7] hover:text-slate-900 dark:hover:text-[#e8eaf2] font-medium" title="Logout">
+                        <i class="ti ti-logout text-sm"></i> <span class="hidden sm:inline">Logout</span>
                     </a>
                 </div>
             </header>

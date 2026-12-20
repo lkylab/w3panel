@@ -5,8 +5,8 @@
 {% block header_title %}Backup &amp; Restore{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+<div class="space-y-6" x-data="{ mode: 'backup' }">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Backup &amp; Restore</h2>
         <div class="flex items-center gap-2 text-xs font-medium">
             <a href="{% url 'user_backups' %}" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white">Backups</a>
@@ -15,12 +15,23 @@
         </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <!-- Create Backup -->
-        <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-            <h3 class="font-semibold text-slate-900 dark:text-slate-100 mb-4 text-sm flex items-center gap-2">
-                <i class="ti ti-archive text-blue-600"></i> Create Backup
-            </h3>
+    <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
+        <!-- Backup / Restore mode switch -->
+        <div class="flex border-b border-slate-200 dark:border-slate-800" role="tablist" aria-label="Backup or restore">
+            <button type="button" @click="mode = 'backup'" role="tab" :aria-selected="mode === 'backup'"
+                :class="mode === 'backup' ? 'text-blue-600 dark:text-blue-400 border-b-2 border-blue-600 dark:border-blue-400 bg-blue-50/60 dark:bg-blue-500/10' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-b-2 border-transparent'"
+                class="flex-1 sm:flex-none sm:px-6 inline-flex items-center justify-center gap-2 px-4 py-3 text-xs font-bold transition outline-none">
+                <i class="ti ti-archive"></i> Create Backup
+            </button>
+            <button type="button" @click="mode = 'restore'" role="tab" :aria-selected="mode === 'restore'"
+                :class="mode === 'restore' ? 'text-emerald-600 dark:text-emerald-400 border-b-2 border-emerald-600 dark:border-emerald-400 bg-emerald-50/60 dark:bg-emerald-500/10' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-b-2 border-transparent'"
+                class="flex-1 sm:flex-none sm:px-6 inline-flex items-center justify-center gap-2 px-4 py-3 text-xs font-bold transition outline-none">
+                <i class="ti ti-restore"></i> Restore from Archive
+            </button>
+        </div>
+
+        <!-- Create Backup form -->
+        <div x-show="mode === 'backup'" x-cloak class="p-5">
             <form method="post" action="{% url 'user_backups' %}" class="space-y-4">
                 {% csrf_token %}
                 <input type="hidden" name="scope_submitted" value="1">
@@ -52,26 +63,23 @@
                     </div>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+                <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-700 dark:text-slate-300">
                     <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_files" checked> Files</label>
                     <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_databases" checked> Databases</label>
                     <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_emails" checked> Emails</label>
                     <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="include_ssl_dns" checked> SSL &amp; DNS</label>
                 </div>
 
-                <div class="flex justify-end">
-                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
+                <div class="flex sm:justify-end">
+                    <button type="submit" class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
                         <i class="ti ti-archive"></i> Generate Backup
                     </button>
                 </div>
             </form>
         </div>
 
-        <!-- Upload & Restore -->
-        <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-            <h3 class="font-semibold text-slate-900 dark:text-slate-100 mb-4 text-sm flex items-center gap-2">
-                <i class="ti ti-upload text-emerald-600"></i> Restore from Archive Upload
-            </h3>
+        <!-- Upload & Restore form -->
+        <div x-show="mode === 'restore'" x-cloak class="p-5">
             <form method="post" action="{% url 'user_backup_upload_restore' %}" enctype="multipart/form-data" class="space-y-4" id="userUploadForm">
                 {% csrf_token %}
                 <div>
@@ -79,7 +87,7 @@
                     <input type="file" name="archive" id="userArchiveInput" required accept=".tar.gz,.tgz,.tar.zst,.tar" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 dark:text-slate-100">
                 </div>
 
-                <div class="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+                <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-700 dark:text-slate-300">
                     <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="restore_files" checked> Files</label>
                     <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="restore_databases" checked> Databases</label>
                     <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="restore_emails" checked> Emails</label>
@@ -88,11 +96,11 @@
 
                 <div id="userInspectPreview" class="hidden rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2.5 text-xs font-mono text-slate-700 dark:text-slate-200"></div>
 
-                <div class="flex justify-end gap-2">
-                    <button type="button" onclick="inspectUserArchive()" class="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-medium transition">
+                <div class="flex flex-col sm:flex-row sm:justify-end gap-2">
+                    <button type="button" onclick="inspectUserArchive()" class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-medium transition">
                         <i class="ti ti-search"></i> Inspect
                     </button>
-                    <button type="submit" onclick="return confirm('Restore selected components from uploaded archive?');" class="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
+                    <button type="submit" onclick="return confirm('Restore selected components from uploaded archive?');" class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
                         <i class="ti ti-restore"></i> Upload &amp; Restore
                     </button>
                 </div>
@@ -103,7 +111,7 @@
     <!-- Backups Table -->
     <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-sm">
         <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm">
+            <table class="w-full min-w-[820px] text-left text-sm">
                 <thead class="bg-slate-50/70 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                     <tr>
                         <th class="px-5 py-3">Archive File</th>

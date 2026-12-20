@@ -914,7 +914,7 @@ function fileManagerApp() {
         <!-- Right: Theme Toggle, Return to User Panel & Logout -->
         <div class="flex items-center gap-2.5 shrink-0 text-xs">
             <!-- Theme Toggle Button -->
-            <button type="button" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle dark/light theme">
+            <button type="button" class="theme-toggle-btn w3-theme-toggle" onclick="toggleTheme()" title="Toggle dark/light theme">
                 <i class="ti ti-moon text-base"></i>
             </button>
 
@@ -1295,7 +1295,7 @@ function fileManagerApp() {
     <div class="flex flex-1 min-h-0 overflow-hidden">
         
         <!-- LEFT PANE: Directory / Folder Tree -->
-        <aside x-show="folderTreeOpen" x-transition:enter="transition ease-out duration-150" x-transition:enter-start="-translate-x-full" x-transition:enter-end="translate-x-0"
+        <aside x-show="folderTreeOpen" x-cloak x-transition:enter="transition ease-out duration-150" x-transition:enter-start="-translate-x-full" x-transition:enter-end="translate-x-0"
                class="w-64 bg-[#fbfbfb] dark:bg-[#151726] border-r border-[#d1d5db] dark:border-[#262b42] flex flex-col shrink-0 overflow-hidden select-none">
             
             <!-- Collapse / Expand All Button Bar -->

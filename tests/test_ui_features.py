@@ -5,6 +5,8 @@ admin custom CSS sanitization, and tabbed per-site workspace.
 from pathlib import Path
 from unittest.mock import patch
 
+import re
+
 from django.conf import settings
 from django.test import TestCase, Client
 
@@ -79,7 +81,14 @@ class UIFeaturesTests(TestCase):
         self.assertIn("var defaultScheme = 'slate';", html)
         self.assertIn('data-w3-scheme-choice="classic"', html)
         self.assertIn('data-w3-copy="198.51.100.10"', html)
-        self.assertIn('w3-portal-btn', html)
+        # Header exposes exactly one theme toggle (search + palette keep their own icons/titles)
+        self.assertIn('w3-theme-toggle', html)
+        header_html = re.search(r'<header\b[^>]*>.*?</header>', html, re.DOTALL).group(0)
+        self.assertEqual(header_html.count('w3-theme-toggle'), 1)
+        self.assertIn('title="Quick search (Ctrl+K)"', header_html)
+        self.assertIn('title="Color scheme"', header_html)
+        # Client Portal link removed from the admin header
+        self.assertNotIn('W3Client Portal', header_html)
         self.assertIn('w3-accent-label', html)
         self.assertIn('lg:ml-64', html)
         self.assertIn('/static/css/tailwind.css', html)

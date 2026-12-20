@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -867,3 +868,42 @@ class BackupEngineTests(TestCase):
 
         self.assertIn('checksum mismatch', str(ctx.exception))
         self.assertFalse((install_dir / 'restic').exists())
+
+
+class BackupRestoreToggleUITests(TestCase):
+    """Backup & Restore page must show exactly one form at a time (mode switch)."""
+
+    def setUp(self):
+        SystemSetting.set('initial_setup_completed', 'true')
+        self.admin = User.objects.create_user('toggleadmin', 'admin@example.test', 'Pass123!', role='admin')
+        self.user_a = User.objects.create_user('togglesuer', 'alice@example.test', 'Pass123!', role='user')
+
+    def _assert_single_form_ui(self, html: str):
+        # Mode switch exists with both options
+        self.assertIn('mode = \'backup\'', html)
+        self.assertIn('mode = \'restore\'', html)
+        self.assertIn("Create Backup", html)
+        self.assertIn("Restore from Archive", html)
+        # Both forms render but are Alpine-gated: only one visible at a time
+        backup_panel = re.search(r'<div x-show="mode === \'backup\'"[^>]*>', html)
+        restore_panel = re.search(r'<div x-show="mode === \'restore\'"[^>]*>', html)
+        self.assertIsNotNone(backup_panel, 'backup form panel missing')
+        self.assertIsNotNone(restore_panel, 'restore form panel missing')
+        for panel in (backup_panel.group(0), restore_panel.group(0)):
+            self.assertIn('x-cloak', panel, 'form panel must start hidden until Alpine picks a mode')
+        # The old two-card side-by-side layout must be gone
+        self.assertNotIn('grid grid-cols-1 lg:grid-cols-2 gap-6', html)
+
+    def test_admin_backups_page_uses_mode_switch(self):
+        client = Client()
+        client.post('/login/', {'username': 'toggleadmin', 'password': 'Pass123!'}, SERVER_PORT='2087')
+        resp = client.get('/backups/', SERVER_PORT='2087')
+        self.assertEqual(resp.status_code, 200)
+        self._assert_single_form_ui(resp.content.decode('utf-8'))
+
+    def test_user_backups_page_uses_mode_switch(self):
+        client = Client()
+        client.post('/user/login/', {'username': 'togglesuer', 'password': 'Pass123!'}, SERVER_PORT='2083')
+        resp = client.get('/user/backups/', SERVER_PORT='2083')
+        self.assertEqual(resp.status_code, 200)
+        self._assert_single_form_ui(resp.content.decode('utf-8'))
