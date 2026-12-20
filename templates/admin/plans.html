@@ -5,65 +5,12 @@
 {% block page_title %}Hosting Packages{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-6" x-data="{ showModal: false }" @keydown.escape.window="showModal = false">
     <div class="flex items-center justify-between">
         <h2 class="text-lg font-bold text-gray-900">Hosting Packages</h2>
-        <button @click="showModal = true" x-data="{ showModal: false }" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
+        <button type="button" @click="showModal = true" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition shadow-sm">
             <i class="ti ti-plus text-base"></i> Add New Package
         </button>
-    </div>
-
-    <!-- Create Package Form -->
-    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
-        <h3 class="font-semibold text-gray-900 mb-4 text-sm flex items-center gap-2">
-            <i class="ti ti-package text-blue-600"></i> Create Hosting Plan
-        </h3>
-        <form method="post" class="space-y-4">
-            {% csrf_token %}
-            <div class="grid grid-cols-2 gap-4">
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Package Name *</label>
-                    <input type="text" name="name" required placeholder="Standard Plan" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Description</label>
-                    <input type="text" name="description" placeholder="Ideal for small businesses" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                </div>
-            </div>
-
-            <div class="grid grid-cols-3 sm:grid-cols-6 gap-3">
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">Websites</label>
-                    <input type="number" name="websites_limit" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">Databases</label>
-                    <input type="number" name="databases_limit" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">FTP Users</label>
-                    <input type="number" name="ftp_limit" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">Emails</label>
-                    <input type="number" name="email_limit" value="10" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">Disk (MB)</label>
-                    <input type="number" name="disk_limit_mb" value="10240" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">Bandwidth (GB)</label>
-                    <input type="number" name="bandwidth_limit_gb" value="100" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
-                </div>
-            </div>
-
-            <div class="flex justify-end pt-2">
-                <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold shadow-sm transition">
-                    <i class="ti ti-check"></i> Save Package
-                </button>
-            </div>
-        </form>
     </div>
 
     <!-- Package Table -->
@@ -104,11 +51,70 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="7" class="px-5 py-8 text-center text-gray-400 text-sm">No custom packages created. Use the form above to add one.</td>
+                        <td colspan="7" class="px-5 py-8 text-center text-gray-400 text-sm">No custom packages created.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- Create Package Modal -->
+    <div x-show="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" style="display: none;" x-cloak>
+        <div class="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4" @click.away="showModal = false">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="font-bold text-gray-900 text-sm flex items-center gap-2">
+                    <i class="ti ti-package text-blue-600"></i> Create Hosting Plan
+                </h3>
+                <button type="button" @click="showModal = false" class="text-gray-400 hover:text-gray-600"><i class="ti ti-x text-base"></i></button>
+            </div>
+            <form method="post" class="space-y-4">
+                {% csrf_token %}
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Package Name *</label>
+                        <input type="text" name="name" required placeholder="Standard Plan" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Description</label>
+                        <input type="text" name="description" placeholder="Ideal for small businesses" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Websites</label>
+                        <input type="number" name="websites_limit" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Databases</label>
+                        <input type="number" name="databases_limit" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">FTP Users</label>
+                        <input type="number" name="ftp_limit" value="5" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Emails</label>
+                        <input type="number" name="email_limit" value="10" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Disk (MB)</label>
+                        <input type="number" name="disk_limit_mb" value="10240" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Bandwidth (GB)</label>
+                        <input type="number" name="bandwidth_limit_gb" value="100" class="mt-1 w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm outline-none">
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="showModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                        <i class="ti ti-check"></i> Save Package
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

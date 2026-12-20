@@ -5,7 +5,7 @@
 {% block page_title %}Email Accounts{% endblock %}
 
 {% block content %}
-<div class="space-y-6" x-data="{ activeTab: 'mailboxes', editModal: false, editEmail: '', editAction: '', editQuota: 1024, catchallAction: 'fail' }">
+<div class="space-y-6" x-data="{ activeTab: 'mailboxes', mailboxModal: false, forwarderModal: false, autoresponderModal: false, catchallModal: false, editModal: false, editEmail: '', editAction: '', editQuota: 1024, catchallAction: 'fail' }" @keydown.escape.window="mailboxModal = false; forwarderModal = false; autoresponderModal = false; catchallModal = false; editModal = false">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
             <h2 class="text-lg font-bold text-gray-900">Email Manager</h2>
@@ -30,42 +30,11 @@
     </div>
 
     <!-- Mailboxes Section -->
-    <div x-show="activeTab === 'mailboxes'" class="space-y-6">
-        <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
-            <h3 class="font-semibold text-gray-900 mb-4 text-sm flex items-center gap-2">
-                <i class="ti ti-mail-plus text-blue-600"></i> Add Mail Account
-            </h3>
-            <form method="post" class="space-y-4">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="create_mailbox">
-                <div class="grid grid-cols-1 sm:grid-cols-5 gap-4">
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Mailbox User *</label>
-                        <input type="text" name="username" required placeholder="contact" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
-                        <select name="domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
-                            {% for w in websites %}
-                            <option value="{{ w.domain }}">@{{ w.domain }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Password *</label>
-                        <input type="password" name="password" required placeholder="••••••••" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Quota (MB)</label>
-                        <input type="number" name="quota" value="1024" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none">
-                    </div>
-                    <div class="flex items-end">
-                        <button type="submit" class="w-full inline-flex justify-center items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold shadow-sm transition">
-                            <i class="ti ti-check"></i> Create Mailbox
-                        </button>
-                    </div>
-                </div>
-            </form>
+    <div x-show="activeTab === 'mailboxes'" class="space-y-4">
+        <div class="flex justify-end">
+            <button type="button" @click="mailboxModal = true" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                <i class="ti ti-mail-plus text-sm"></i> Add Mail Account
+            </button>
         </div>
 
         <div class="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
@@ -130,38 +99,11 @@
     </div>
 
     <!-- Forwarders Section -->
-    <div x-show="activeTab === 'forwarders'" class="space-y-6" style="display: none;">
-        <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
-            <h3 class="font-semibold text-gray-900 mb-4 text-sm flex items-center gap-2">
-                <i class="ti ti-arrow-forward-up text-blue-600"></i> Add Email Forwarder
-            </h3>
-            <form method="post" class="space-y-4">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="create_forwarder">
-                <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Source Address *</label>
-                        <input type="text" name="source_user" required placeholder="sales" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
-                        <select name="source_domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
-                            {% for w in websites %}
-                            <option value="{{ w.domain }}">@{{ w.domain }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Destination (comma-separated) *</label>
-                        <input type="text" name="destination" required placeholder="manager@external.com" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                    </div>
-                    <div class="flex items-end">
-                        <button type="submit" class="w-full inline-flex justify-center items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold shadow-sm transition">
-                            <i class="ti ti-check"></i> Add Forwarder
-                        </button>
-                    </div>
-                </div>
-            </form>
+    <div x-show="activeTab === 'forwarders'" class="space-y-4" style="display: none;">
+        <div class="flex justify-end">
+            <button type="button" @click="forwarderModal = true" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                <i class="ti ti-arrow-forward-up text-sm"></i> Add Email Forwarder
+            </button>
         </div>
 
         <div class="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
@@ -209,46 +151,11 @@
     </div>
 
     <!-- Autoresponders Section -->
-    <div x-show="activeTab === 'autoresponders'" class="space-y-6" style="display: none;">
-        <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
-            <h3 class="font-semibold text-gray-900 mb-4 text-sm flex items-center gap-2">
-                <i class="ti ti-message-reply text-blue-600"></i> Add Autoresponder
-            </h3>
-            <form method="post" class="space-y-4">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="create_autoresponder">
-                <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Email User *</label>
-                        <input type="text" name="ar_user" required placeholder="support" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
-                        <select name="ar_domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
-                            {% for w in websites %}
-                            <option value="{{ w.domain }}">@{{ w.domain }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Interval (Hours)</label>
-                        <input type="number" name="ar_interval" value="24" min="1" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Subject *</label>
-                        <input type="text" name="ar_subject" required placeholder="Out of Office" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
-                    </div>
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Reply Message *</label>
-                    <textarea name="ar_body" rows="3" required placeholder="We received your email and will respond shortly." class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600"></textarea>
-                </div>
-                <div class="flex justify-end">
-                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold shadow-sm transition">
-                        <i class="ti ti-check"></i> Save Autoresponder
-                    </button>
-                </div>
-            </form>
+    <div x-show="activeTab === 'autoresponders'" class="space-y-4" style="display: none;">
+        <div class="flex justify-end">
+            <button type="button" @click="autoresponderModal = true" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                <i class="ti ti-message-reply text-sm"></i> Add Autoresponder
+            </button>
         </div>
 
         <div class="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
@@ -289,40 +196,11 @@
     </div>
 
     <!-- Default Address (Catch-All) Section -->
-    <div x-show="activeTab === 'catchall'" class="space-y-6" style="display: none;">
-        <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
-            <h3 class="font-semibold text-gray-900 mb-4 text-sm flex items-center gap-2">
-                <i class="ti ti-route text-blue-600"></i> Default Address (Catch-All)
-            </h3>
-            <form method="post" class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="set_catchall">
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
-                    <select name="catchall_domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
-                        {% for w in websites %}
-                        <option value="{{ w.domain }}">{{ w.domain }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Unrouted Mail Action</label>
-                    <select name="catchall_action" x-model="catchallAction" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
-                        <option value="fail">Reject with Error (Recommended)</option>
-                        <option value="forward">Forward to Email Address</option>
-                        <option value="discard">Discard Silently</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Forward Destination</label>
-                    <input type="email" name="catchall_destination" :disabled="catchallAction !== 'forward'" placeholder="admin@domain.com" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600 disabled:bg-gray-100">
-                </div>
-                <div class="flex items-end">
-                    <button type="submit" class="w-full inline-flex justify-center items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold shadow-sm transition">
-                        <i class="ti ti-check"></i> Save Rule
-                    </button>
-                </div>
-            </form>
+    <div x-show="activeTab === 'catchall'" class="space-y-4" style="display: none;">
+        <div class="flex justify-end">
+            <button type="button" @click="catchallModal = true" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                <i class="ti ti-route text-sm"></i> Set Default Address
+            </button>
         </div>
 
         <div class="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
@@ -391,6 +269,180 @@
                     {% endfor %}
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- Add Mail Account Modal -->
+    <div x-show="mailboxModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" style="display: none;" x-cloak>
+        <div class="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 space-y-4" @click.away="mailboxModal = false">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="font-bold text-gray-900 text-sm flex items-center gap-2">
+                    <i class="ti ti-mail-plus text-blue-600"></i> Add Mail Account
+                </h3>
+                <button type="button" @click="mailboxModal = false" class="text-gray-400 hover:text-gray-600"><i class="ti ti-x text-base"></i></button>
+            </div>
+            <form method="post" class="space-y-4">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="create_mailbox">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Mailbox User *</label>
+                        <input type="text" name="username" required placeholder="contact" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
+                        <select name="domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
+                            {% for w in websites %}
+                            <option value="{{ w.domain }}">@{{ w.domain }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Password *</label>
+                        <input type="password" name="password" required placeholder="••••••••" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Quota (MB)</label>
+                        <input type="number" name="quota" value="1024" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none">
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="mailboxModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                        <i class="ti ti-check"></i> Create Mailbox
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Add Email Forwarder Modal -->
+    <div x-show="forwarderModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" style="display: none;" x-cloak>
+        <div class="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 space-y-4" @click.away="forwarderModal = false">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="font-bold text-gray-900 text-sm flex items-center gap-2">
+                    <i class="ti ti-arrow-forward-up text-blue-600"></i> Add Email Forwarder
+                </h3>
+                <button type="button" @click="forwarderModal = false" class="text-gray-400 hover:text-gray-600"><i class="ti ti-x text-base"></i></button>
+            </div>
+            <form method="post" class="space-y-4">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="create_forwarder">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Source Address *</label>
+                        <input type="text" name="source_user" required placeholder="sales" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
+                        <select name="source_domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
+                            {% for w in websites %}
+                            <option value="{{ w.domain }}">@{{ w.domain }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Destination (comma-separated) *</label>
+                    <input type="text" name="destination" required placeholder="manager@external.com" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="forwarderModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                        <i class="ti ti-check"></i> Add Forwarder
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Add Autoresponder Modal -->
+    <div x-show="autoresponderModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" style="display: none;" x-cloak>
+        <div class="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 space-y-4" @click.away="autoresponderModal = false">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="font-bold text-gray-900 text-sm flex items-center gap-2">
+                    <i class="ti ti-message-reply text-blue-600"></i> Add Autoresponder
+                </h3>
+                <button type="button" @click="autoresponderModal = false" class="text-gray-400 hover:text-gray-600"><i class="ti ti-x text-base"></i></button>
+            </div>
+            <form method="post" class="space-y-4">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="create_autoresponder">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Email User *</label>
+                        <input type="text" name="ar_user" required placeholder="support" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
+                        <select name="ar_domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
+                            {% for w in websites %}
+                            <option value="{{ w.domain }}">@{{ w.domain }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Interval (Hours)</label>
+                        <input type="number" name="ar_interval" value="24" min="1" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Subject *</label>
+                        <input type="text" name="ar_subject" required placeholder="Out of Office" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Reply Message *</label>
+                    <textarea name="ar_body" rows="3" required placeholder="We received your email and will respond shortly." class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600"></textarea>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="autoresponderModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                        <i class="ti ti-check"></i> Save Autoresponder
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Default Address (Catch-All) Modal -->
+    <div x-show="catchallModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" style="display: none;" x-cloak>
+        <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4" @click.away="catchallModal = false">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="font-bold text-gray-900 text-sm flex items-center gap-2">
+                    <i class="ti ti-route text-blue-600"></i> Default Address (Catch-All)
+                </h3>
+                <button type="button" @click="catchallModal = false" class="text-gray-400 hover:text-gray-600"><i class="ti ti-x text-base"></i></button>
+            </div>
+            <form method="post" class="space-y-4">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="set_catchall">
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Domain *</label>
+                    <select name="catchall_domain" required class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
+                        {% for w in websites %}
+                        <option value="{{ w.domain }}">{{ w.domain }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Unrouted Mail Action</label>
+                    <select name="catchall_action" x-model="catchallAction" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white outline-none focus:border-blue-600">
+                        <option value="fail">Reject with Error (Recommended)</option>
+                        <option value="forward">Forward to Email Address</option>
+                        <option value="discard">Discard Silently</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">Forward Destination</label>
+                    <input type="email" name="catchall_destination" :disabled="catchallAction !== 'forward'" placeholder="admin@domain.com" class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-600 disabled:bg-gray-100">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="catchallModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition">
+                        <i class="ti ti-check"></i> Save Rule
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 
