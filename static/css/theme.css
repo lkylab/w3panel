@@ -1025,7 +1025,7 @@ a:hover {
 .gap-3 { gap: 12px; }
 .gap-4 { gap: 16px; }
 
-.hidden { display: none !important; }
+.hidden { display: none; }
 .visible { visibility: visible; }
 .invisible { visibility: hidden; }
 
