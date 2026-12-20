@@ -11,7 +11,7 @@
 [x-cloak]{display:none!important}
 body, html {
     font-family: 'Open Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    font-size: 13px;
+    font-size: 0.875rem;
     color: var(--text-primary);
     background-color: var(--bg-primary);
 }
@@ -825,7 +825,7 @@ function fileManagerApp() {
                 <div class="size-6 rounded bg-[#ff6c2c] flex items-center justify-center text-white font-bold text-xs shadow-xs group-hover:scale-105 transition">
                     <i class="ti ti-folder text-sm"></i>
                 </div>
-                <span class="text-xs font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-[#ff6c2c] transition">W3File Manager</span>
+                <span class="text-sm font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-[#ff6c2c] transition">W3File Manager</span>
             </a>
             <button type="button" @click="folderTreeOpen = !folderTreeOpen"
                     class="ml-1 p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition"
@@ -1420,7 +1420,7 @@ function fileManagerApp() {
 
             <!-- FILES & DIRECTORIES TABLE -->
             <div class="flex-1 overflow-x-auto" x-ref="fileTable">
-                <table class="w-full text-left border-collapse table-fixed text-xs select-none fm-table">
+                <table class="w-full text-left border-collapse table-fixed text-sm select-none fm-table">
                     <!-- Column Widths -->
                     <colgroup>
                         <col style="width: 32px;">
@@ -1526,7 +1526,7 @@ function fileManagerApp() {
                         </tr>
                     </thead>
 
-                    <tbody class="divide-y divide-[#edf1f5] dark:divide-[#262b42] text-[13px]">
+                    <tbody class="divide-y divide-[#edf1f5] dark:divide-[#262b42]">
                         {% if current_path %}
                         <!-- Parent Directory Row (Hidden when search is active) -->
                         <tr x-show="!isSearchActive" class="fm-row hover:bg-[#f2f7fb] dark:hover:bg-[#1c2031] transition cursor-pointer" @dblclick="window.location.href='/filemanager/?path={{ parent_path }}'">
