@@ -260,7 +260,9 @@ def admin_dashboard(request):
         'load15': round(load[2], 2),
     }
     
-    activity_logs = AuditLog.objects.select_related('user').all()[:10]
+    activity_logs = list(AuditLog.objects.select_related('user').all()[:10])
+    for log in activity_logs:
+        log.action_display = log.action.replace('_', ' ').title()
     
     os_name = platform.system()
     try:
