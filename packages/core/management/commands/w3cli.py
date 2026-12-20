@@ -306,6 +306,21 @@ class Command(BaseCommand):
             raise CommandError(f'Unknown command group: {group}')
         handler(opts)
 
+    def _write_table(self, headers, rows, empty_msg='No records found.'):
+        if not rows:
+            self.stdout.write(empty_msg)
+            return
+        str_rows = [[str(c) for c in row] for row in rows]
+        widths = [
+            max([len(h)] + [len(r[i]) for r in str_rows])
+            for i, h in enumerate(headers)
+        ]
+        sep = '  '
+        self.stdout.write(sep.join(h.ljust(widths[i]) for i, h in enumerate(headers)).rstrip())
+        self.stdout.write(sep.join('-' * widths[i] for i in range(len(headers))).rstrip())
+        for r in str_rows:
+            self.stdout.write(sep.join(r[i].ljust(widths[i]) for i in range(len(headers))).rstrip())
+
     def _cmd_info(self, opts):
         from services.webserver import get_active_webserver
         self.stdout.write(f"webserver: {get_active_webserver()}")
@@ -329,11 +344,17 @@ class Command(BaseCommand):
         act = opts['action']
 
         if act == 'list':
+            rows = []
             for u in User.objects.select_related('package').order_by('username'):
-                pkg = u.package.name if u.package else '-'
-                status = 'active' if u.is_active else 'suspended'
-                sh = 'on' if u.shell_enabled else 'off'
-                self.stdout.write(f"{u.username:<20} {u.role:<8} {status:<10} shell={sh:<3} pkg={pkg:<14} {u.email}")
+                rows.append([
+                    u.username,
+                    u.role,
+                    'active' if u.is_active else 'suspended',
+                    'on' if u.shell_enabled else 'off',
+                    u.package.name if u.package else '-',
+                    u.email or '-',
+                ])
+            self._write_table(['USERNAME', 'ROLE', 'STATUS', 'SHELL', 'PACKAGE', 'EMAIL'], rows, 'No users found.')
             return
 
         if act == 'create':
@@ -443,11 +464,13 @@ class Command(BaseCommand):
     def _cmd_package(self, opts):
         act = opts['action']
         if act == 'list':
-            for p in Package.objects.order_by('name'):
-                self.stdout.write(
-                    f"{p.name:<20} sites={p.websites_limit} dbs={p.databases_limit} "
-                    f"mail={p.email_limit} ftp={p.ftp_limit} disk={p.disk_limit_mb}MB bw={p.bandwidth_limit_gb}GB"
-                )
+            rows = [
+                [p.name, p.websites_limit, p.databases_limit, p.email_limit, p.ftp_limit,
+                 f"{p.disk_limit_mb} MB" if p.disk_limit_mb >= 0 else 'unlimited',
+                 f"{p.bandwidth_limit_gb} GB" if p.bandwidth_limit_gb >= 0 else 'unlimited']
+                for p in Package.objects.order_by('name')
+            ]
+            self._write_table(['NAME', 'SITES', 'DBS', 'MAIL', 'FTP', 'DISK', 'BANDWIDTH'], rows, 'No packages found.')
             return
         if act == 'create':
             pkg, created = Package.objects.get_or_create(
@@ -481,10 +504,12 @@ class Command(BaseCommand):
             qs = Website.objects.select_related('owner').order_by('domain')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for s in qs:
-                st = 'active' if s.is_active else 'suspended'
-                ssl = 'ssl' if s.ssl_enabled else '-'
-                self.stdout.write(f"{s.domain:<30} owner={s.owner.username:<14} php={s.php_version:<4} {s.framework:<10} {st:<9} {ssl}")
+            rows = [
+                [s.domain, s.owner.username, s.php_version, s.framework,
+                 'active' if s.is_active else 'suspended', 'yes' if s.ssl_enabled else 'no']
+                for s in qs
+            ]
+            self._write_table(['DOMAIN', 'OWNER', 'PHP', 'FRAMEWORK', 'STATUS', 'SSL'], rows, 'No websites found.')
             return
         if act == 'create':
             user = _get_user(opts['user'])
@@ -572,8 +597,8 @@ class Command(BaseCommand):
             qs = Database.objects.select_related('owner').order_by('name')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for d in qs:
-                self.stdout.write(f"{d.name:<28} type={d.db_type:<10} db_user={d.db_user:<20} owner={d.owner.username}")
+            rows = [[d.name, d.db_type, d.db_user or '-', d.owner.username] for d in qs]
+            self._write_table(['NAME', 'TYPE', 'DB USER', 'OWNER'], rows, 'No databases found.')
             return
         if act == 'create':
             owner = _get_user(opts['user'])
@@ -603,8 +628,8 @@ class Command(BaseCommand):
             qs = DatabaseUser.objects.select_related('owner').order_by('username')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for u in qs:
-                self.stdout.write(f"{u.username:<24} type={u.db_type:<10} owner={u.owner.username}")
+            rows = [[u.username, u.db_type, u.owner.username] for u in qs]
+            self._write_table(['DB USER', 'TYPE', 'OWNER'], rows, 'No database users found.')
             return
         if act == 'create-user':
             owner = _get_user(opts['user'])
@@ -633,9 +658,11 @@ class Command(BaseCommand):
         act = opts['action']
         site = _get_site(opts['domain'])
         if act == 'list':
-            for r in site.dns_records.order_by('record_type', 'name'):
-                prio = f" prio={r.priority}" if r.priority is not None else ''
-                self.stdout.write(f"{r.id:<5} {r.record_type:<6} {r.name:<20} {r.value} ttl={r.ttl}{prio}")
+            rows = [
+                [r.id, r.record_type, r.name, r.value, r.ttl, r.priority if r.priority is not None else '-']
+                for r in site.dns_records.order_by('record_type', 'name')
+            ]
+            self._write_table(['ID', 'TYPE', 'NAME', 'VALUE', 'TTL', 'PRIO'], rows, 'No DNS records found.')
             return
         if act == 'add':
             rec = DNSRecord.objects.create(
@@ -672,8 +699,8 @@ class Command(BaseCommand):
             qs = Mailbox.objects.select_related('owner').order_by('email')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for m in qs:
-                self.stdout.write(f"{m.email:<35} quota={m.quota_mb}MB owner={m.owner.username}")
+            rows = [[m.email, f"{m.quota_mb} MB", m.owner.username] for m in qs]
+            self._write_table(['EMAIL', 'QUOTA', 'OWNER'], rows, 'No mailboxes found.')
             return
         if act == 'create':
             owner = _get_user(opts['user'])
@@ -703,8 +730,8 @@ class Command(BaseCommand):
             qs = EmailForwarder.objects.select_related('owner').order_by('source')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for f in qs:
-                self.stdout.write(f"{f.source:<30} -> {f.destination} owner={f.owner.username}")
+            rows = [[f.source, f.destination, f.owner.username] for f in qs]
+            self._write_table(['SOURCE', 'DESTINATION', 'OWNER'], rows, 'No forwarders found.')
             return
         if act == 'forwarder-add':
             owner = _get_user(opts['user'])
@@ -730,8 +757,8 @@ class Command(BaseCommand):
             qs = EmailCatchAll.objects.select_related('owner').order_by('domain')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for c in qs:
-                self.stdout.write(f"{c.domain:<30} {c.action}:{c.destination} owner={c.owner.username}")
+            rows = [[c.domain, c.action, c.destination or '-', c.owner.username] for c in qs]
+            self._write_table(['DOMAIN', 'ACTION', 'DESTINATION', 'OWNER'], rows, 'No catch-alls found.')
             return
         if act == 'catchall-set':
             owner = _get_user(opts['user'])
@@ -762,8 +789,8 @@ class Command(BaseCommand):
             qs = FTPAccount.objects.select_related('owner').order_by('username')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for f in qs:
-                self.stdout.write(f"{f.username:<24} dir={f.directory:<24} owner={f.owner.username}")
+            rows = [[f.username, f.directory, f.owner.username] for f in qs]
+            self._write_table(['USERNAME', 'DIRECTORY', 'OWNER'], rows, 'No FTP accounts found.')
             return
         if act == 'create':
             owner = _get_user(opts['user'])
@@ -794,9 +821,8 @@ class Command(BaseCommand):
             qs = CronJob.objects.select_related('owner').order_by('owner__username', 'id')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for j in qs:
-                st = 'on' if j.is_active else 'off'
-                self.stdout.write(f"{j.id:<5} {j.owner.username:<14} {st:<3} {j.schedule:<15} {j.command}")
+            rows = [[j.id, j.owner.username, 'on' if j.is_active else 'off', j.schedule, j.command] for j in qs]
+            self._write_table(['ID', 'OWNER', 'ACTIVE', 'SCHEDULE', 'COMMAND'], rows, 'No cron jobs found.')
             return
         if act == 'add':
             owner = _get_user(opts['user'])
@@ -832,9 +858,11 @@ class Command(BaseCommand):
             qs = Backup.objects.select_related('owner').order_by('-created_at')
             if opts['user']:
                 qs = qs.filter(owner__username=opts['user'])
-            for b in qs:
-                mb = round((b.size_bytes or 0) / (1024 * 1024), 2)
-                self.stdout.write(f"{b.id:<5} {b.owner.username:<14} {b.status:<10} {mb:>8}MB {b.name}")
+            rows = [
+                [b.id, b.owner.username, b.status, f"{round((b.size_bytes or 0) / (1024 * 1024), 2)} MB", b.name]
+                for b in qs
+            ]
+            self._write_table(['ID', 'OWNER', 'STATUS', 'SIZE', 'NAME'], rows, 'No backups found.')
             return
         if act == 'create':
             owner = _get_user(opts['username'])
@@ -862,9 +890,8 @@ class Command(BaseCommand):
             qs = APIToken.objects.select_related('user').order_by('id')
             if opts['user']:
                 qs = qs.filter(user__username=opts['user'])
-            for t in qs:
-                st = 'active' if t.is_active else 'revoked'
-                self.stdout.write(f"{t.id:<5} {t.user.username:<14} {st:<8} {t.name}")
+            rows = [[t.id, t.user.username, 'active' if t.is_active else 'revoked', t.name] for t in qs]
+            self._write_table(['ID', 'USER', 'STATUS', 'NAME'], rows, 'No API tokens found.')
             return
         if act == 'create':
             user = _get_user(opts['user'])
