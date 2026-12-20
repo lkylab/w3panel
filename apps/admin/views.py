@@ -1523,18 +1523,107 @@ def get_server_stack_status():
     }
 
 
+_HOSTNAME_RE = re.compile(
+    r'^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))*$'
+)
+
+
+def _is_valid_hostname(hostname: str) -> bool:
+    return bool(hostname and _HOSTNAME_RE.match(hostname))
+
+
+def _update_hosts_file(hostname: str, hosts_path: Path | None = None) -> bool:
+    """Update the 127.0.1.1 entry in /etc/hosts (or W3PANEL_HOSTS_FILE)."""
+    from services.webserver.manager import _write_privileged_file
+    target = hosts_path or Path(os.environ.get('W3PANEL_HOSTS_FILE', '/etc/hosts'))
+    short_name = hostname.split('.', 1)[0]
+    new_entry = f"127.0.1.1\t{hostname} {short_name}" if short_name != hostname else f"127.0.1.1\t{hostname}"
+    try:
+        content = target.read_text(encoding='utf-8') if target.exists() else ''
+    except OSError as exc:
+        logger.warning(f"Failed reading {target}: {exc}")
+        return False
+
+    lines = content.splitlines()
+    replaced = False
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith('127.0.1.1') and (len(stripped) == 9 or stripped[9].isspace()):
+            lines[idx] = new_entry
+            replaced = True
+            break
+    if not replaced:
+        lines.append(new_entry)
+
+    return _write_privileged_file(target, '\n'.join(lines) + '\n')
+
+
+def _apply_system_hostname(hostname: str) -> tuple[bool, str]:
+    """Apply OS hostname via hostnamectl (or /etc/hostname + hostname) and update /etc/hosts."""
+    if not _is_valid_hostname(hostname):
+        return False, 'Invalid hostname format.'
+
+    from services.webserver.manager import _write_privileged_file
+
+    hostname_applied = False
+    err_detail = ''
+
+    hostnamectl_bin = _find_bin('hostnamectl')
+    if hostnamectl_bin:
+        try:
+            proc = _run_privileged([hostnamectl_bin, 'set-hostname', hostname], timeout=10)
+            if proc is None:
+                return False, 'No root or passwordless sudo privileges.'
+            if proc.returncode == 0:
+                hostname_applied = True
+            else:
+                err_detail = (proc.stderr or proc.stdout or f'exit {proc.returncode}').strip()
+        except Exception as exc:
+            err_detail = str(exc)
+
+    if not hostname_applied:
+        hostname_file = Path(os.environ.get('W3PANEL_HOSTNAME_FILE', '/etc/hostname'))
+        hostname_bin = _find_bin('hostname')
+        if not _write_privileged_file(hostname_file, f"{hostname}\n"):
+            return False, err_detail or f'Unable to update {hostname_file}.'
+        if hostname_bin:
+            try:
+                proc = _run_privileged([hostname_bin, hostname], timeout=10)
+                if proc is None:
+                    return False, err_detail or 'No root or passwordless sudo privileges.'
+                if proc.returncode != 0:
+                    return False, (proc.stderr or proc.stdout or err_detail or f'exit {proc.returncode}').strip()
+            except Exception as exc:
+                return False, str(exc)
+
+    if not _update_hosts_file(hostname):
+        return False, 'OS hostname updated, but failed to update /etc/hosts.'
+
+    return True, ''
+
+
 def admin_settings(request):
     """General panel & Basic WebHost settings."""
     if request.method == 'POST':
         panel_name = request.POST.get('panel_name', 'W3Panel').strip()
-        server_hostname = request.POST.get('server_hostname', platform.node()).strip()
+        server_hostname = request.POST.get('server_hostname', '').strip() or SystemSetting.get('server_hostname', '') or platform.node()
         server_ip = request.POST.get('server_ip', '').strip()
         primary_ns = request.POST.get('primary_ns', '').strip()
         secondary_ns = request.POST.get('secondary_ns', '').strip()
         admin_email = request.POST.get('admin_email', '').strip()
         default_php = request.POST.get('default_php', '8.3').strip()
         api_rate_limit = request.POST.get('api_rate_limit', '50').strip()
-        
+
+        if not _is_valid_hostname(server_hostname):
+            messages.error(request, 'Invalid server hostname.')
+            return redirect('admin_settings')
+
+        if 'custom_css' in request.POST:
+            custom_css = request.POST.get('custom_css', '')
+            if '<' in custom_css:
+                messages.error(request, 'Custom CSS cannot contain "<" characters.')
+                return redirect('admin_settings')
+
         SystemSetting.set('panel_name', panel_name)
         SystemSetting.set('server_hostname', server_hostname)
         if server_ip:
@@ -1549,11 +1638,13 @@ def admin_settings(request):
         SystemSetting.set('api_rate_limit', api_rate_limit)
 
         if 'custom_css' in request.POST:
-            custom_css = request.POST.get('custom_css', '')
-            if '<' in custom_css:
-                messages.error(request, 'Custom CSS cannot contain "<" characters.')
+            SystemSetting.set('custom_css', request.POST.get('custom_css', '').strip())
+
+        if server_hostname != platform.node():
+            ok, err = _apply_system_hostname(server_hostname)
+            if not ok:
+                messages.warning(request, f'Basic WebHost settings saved, but failed to update OS hostname: {err}')
                 return redirect('admin_settings')
-            SystemSetting.set('custom_css', custom_css.strip())
 
         messages.success(request, 'Basic WebHost settings saved successfully.')
         return redirect('admin_settings')

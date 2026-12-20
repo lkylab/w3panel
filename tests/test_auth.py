@@ -185,12 +185,13 @@ class AuthAndRoleTests(TestCase):
             self.assertEqual(resp_set_get.status_code, 200)
             self.assertNotContains(resp_set_get, 'enable_sury_repo')
 
-            resp_set_post = self.client.post('/settings/', {
-                'panel_name': 'W3Panel',
-                'server_hostname': 'test.host.com',
-                'default_php': '8.3',
-                'api_rate_limit': '50',
-            })
+            with patch('apps.admin.views._apply_system_hostname', return_value=(True, '')):
+                resp_set_post = self.client.post('/settings/', {
+                    'panel_name': 'W3Panel',
+                    'server_hostname': 'test.host.com',
+                    'default_php': '8.3',
+                    'api_rate_limit': '50',
+                })
             self.assertEqual(resp_set_post.status_code, 302)
             self.assertEqual(SystemSetting.get('sury_repo_enabled'), 'true')
 
@@ -802,17 +803,18 @@ class AuthAndRoleTests(TestCase):
         resp_set_get = self.client.get('/settings/')
         self.assertEqual(resp_set_get.status_code, 200)
         self.assertNotContains(resp_set_get, 'enable_sury_repo')
-        resp_set_sury = self.client.post('/settings/', {
-            'panel_name': 'W3Panel',
-            'server_hostname': 'test.host.com',
-            'default_php': '8.3',
-            'api_rate_limit': '60',
-        })
+        from unittest.mock import patch as _patch, MagicMock as _MagicMock
+        with _patch('apps.admin.views._apply_system_hostname', return_value=(True, '')):
+            resp_set_sury = self.client.post('/settings/', {
+                'panel_name': 'W3Panel',
+                'server_hostname': 'test.host.com',
+                'default_php': '8.3',
+                'api_rate_limit': '60',
+            })
         self.assertEqual(resp_set_sury.status_code, 302)
         self.assertEqual(SystemSetting.get('sury_repo_enabled'), 'true')
 
         # 9. Verify wizard_dashboard does not expose or alter sury_repo_enabled
-        from unittest.mock import patch as _patch, MagicMock as _MagicMock
         resp_wiz_get = self.client.get('/wizards/')
         self.assertEqual(resp_wiz_get.status_code, 200)
         self.assertNotContains(resp_wiz_get, 'enable_sury_repo')
