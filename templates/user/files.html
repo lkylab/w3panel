@@ -7,6 +7,13 @@
 <link rel="stylesheet" href="{% static 'css/tailwind.css' %}">
 <link rel="stylesheet" href="{% static 'vendor/tabler-icons/tabler-icons.min.css' %}">
 <script defer src="{% static 'vendor/alpine/alpine.min.js' %}"></script>
+{% if editing_file %}
+<link rel="stylesheet" href="{% static 'vendor/codemirror/lib/codemirror.css' %}">
+<link rel="stylesheet" href="{% static 'vendor/codemirror/theme/material-darker.css' %}">
+<link rel="stylesheet" href="{% static 'vendor/codemirror/addon/lint/lint.css' %}">
+<link rel="stylesheet" href="{% static 'vendor/codemirror/addon/dialog/dialog.css' %}">
+<link rel="stylesheet" href="{% static 'vendor/codemirror/addon/fold/foldgutter.css' %}">
+{% endif %}
 <style>
 [x-cloak]{display:none!important}
 body, html {
@@ -98,6 +105,76 @@ html.dark .fm-row-selected {
 }
 html.dark .fm-row:hover:not(.fm-row-selected) {
     background-color: #1c2031;
+}
+
+/* === File Manager CodeMirror Editor === */
+.fm-editor-host .CodeMirror {
+    height: 100%;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    user-select: text;
+    -webkit-user-select: text;
+}
+.fm-editor-host .CodeMirror-gutters {
+    border-right: 1px solid #e2e8f0;
+    background-color: #f8fafc;
+}
+.fm-editor-host .CodeMirror-linenumber {
+    color: #94a3b8;
+    padding: 0 8px 0 6px;
+}
+html.dark .fm-editor-host .CodeMirror.cm-s-material-darker {
+    background-color: #0b0d14;
+    color: #e2e8f0;
+}
+html.dark .fm-editor-host .CodeMirror.cm-s-material-darker .CodeMirror-gutters {
+    background-color: #101322;
+    border-right: 1px solid #262b42;
+}
+html.dark .fm-editor-host .CodeMirror.cm-s-material-darker .CodeMirror-linenumber {
+    color: #5b6482;
+}
+html.dark .fm-editor-host .CodeMirror-activeline-background {
+    background: rgba(99, 102, 241, 0.08);
+}
+.fm-editor-host .CodeMirror-lint-line-error {
+    background: rgba(239, 68, 68, 0.12) !important;
+}
+.fm-editor-host .CodeMirror-lint-line-warning {
+    background: rgba(245, 158, 11, 0.12) !important;
+}
+.fm-editor-host .CodeMirror-dialog {
+    background: #ffffff;
+    color: #0f172a;
+    border-bottom: 1px solid #cbd5e1;
+    font-size: 12px;
+    padding: 6px 10px;
+}
+html.dark .fm-editor-host .CodeMirror-dialog {
+    background: #151726;
+    color: #e8eaf2;
+    border-bottom: 1px solid #262b42;
+}
+.fm-editor-host .CodeMirror-dialog input {
+    font-family: 'JetBrains Mono', monospace;
+    background: transparent;
+    color: inherit;
+    border: 1px solid #64748b;
+    border-radius: 3px;
+    padding: 1px 6px;
+    outline: none;
+}
+.CodeMirror-lint-tooltip {
+    z-index: 9999 !important;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    max-width: 520px;
+    background: #1e293b;
+    color: #f8fafc;
+    border: 1px solid #475569;
+    border-radius: 4px;
+    padding: 5px 8px;
 }
 </style>
 {% endblock %}
@@ -1300,35 +1377,51 @@ function fileManagerApp() {
         <main class="flex-1 flex flex-col min-w-0 overflow-y-auto bg-white dark:bg-[#101322]">
             {% if editing_file %}
             <!-- In-Browser Code Editor -->
-            <div class="flex-1 flex flex-col min-h-0 bg-slate-950 text-white">
-                <div class="flex items-center justify-between px-4 py-2 bg-slate-900 border-b border-slate-800">
-                    <div class="flex items-center gap-2 font-mono text-xs">
-                        <i class="ti ti-file-code text-blue-400 text-base"></i>
-                        <span class="text-slate-400">Editing:</span>
-                        <span class="font-bold text-white">{{ editing_file }}</span>
+            <div class="flex-1 flex flex-col min-h-0 bg-white dark:bg-[#0b0d14] text-slate-800 dark:text-[#e8eaf2]">
+                <div class="flex items-center justify-between gap-2 px-3 py-2 bg-[#f7f9fa] dark:bg-[#151726] border-b border-[#d1d5db] dark:border-[#262b42] shrink-0">
+                    <div class="flex items-center gap-2 font-mono text-xs min-w-0">
+                        <i class="ti ti-file-code text-[#2b78b8] dark:text-[#79c0ff] text-base shrink-0"></i>
+                        <span class="font-bold text-slate-900 dark:text-white truncate">{{ editing_file }}</span>
                     </div>
-                    <a href="/filemanager/?path={{ current_path }}" class="text-xs text-slate-300 hover:text-white flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-3 py-1 rounded transition">
-                        <i class="ti ti-arrow-left text-sm"></i> Back to Explorer
-                    </a>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <select id="fm-editor-lang" aria-label="Editor language"
+                                class="rounded border border-slate-300 dark:border-[#262b42] bg-white dark:bg-[#101322] px-2 py-1 text-xs font-mono text-slate-700 dark:text-[#e8eaf2] outline-none">
+                            {% for lang in editor_languages %}
+                            <option value="{{ lang }}" {% if lang == editing_language %}selected{% endif %}>{{ lang|upper }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="button" id="fm-check-syntax-btn"
+                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-[#262b42] bg-white dark:bg-[#1c2031] hover:bg-slate-100 dark:hover:bg-[#242845] text-xs font-semibold text-slate-700 dark:text-[#e8eaf2] transition">
+                            <i class="ti ti-shield-check text-sm text-[#2b78b8] dark:text-[#79c0ff]"></i>
+                            <span>Check Syntax</span>
+                        </button>
+                        <a href="/filemanager/?path={{ current_path }}" class="text-xs text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 bg-white dark:bg-[#1c2031] hover:bg-slate-100 dark:hover:bg-[#242845] border border-slate-300 dark:border-[#262b42] px-2.5 py-1 rounded transition">
+                            <i class="ti ti-arrow-left text-sm"></i> Back to Explorer
+                        </a>
+                    </div>
                 </div>
 
-                <form method="post" action="/filemanager/?path={{ current_path }}" class="flex-1 flex flex-col min-h-0 p-3 space-y-2">
+                <form id="fm-editor-form" method="post" action="/filemanager/?path={{ current_path }}" class="flex-1 flex flex-col min-h-0">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="save_file">
                     <input type="hidden" name="file_path" value="{{ editing_file }}">
 
-                    <div class="flex-1 rounded border border-slate-800 overflow-hidden bg-slate-950 flex flex-col min-h-0">
-                        <textarea name="content" spellcheck="false"
-                                  class="w-full h-full flex-1 bg-slate-950 p-4 font-mono text-xs text-emerald-400 outline-none leading-relaxed resize-none selection:bg-slate-700 selection:text-white">{{ file_content }}</textarea>
+                    <div class="fm-editor-host flex-1 min-h-0 overflow-hidden bg-white dark:bg-[#0b0d14]">
+                        <textarea id="fm-code-editor" name="content" spellcheck="false"
+                                  class="w-full h-full flex-1 bg-white dark:bg-[#0b0d14] p-4 font-mono text-xs text-slate-900 dark:text-[#e8eaf2] outline-none leading-relaxed resize-none">{{ file_content }}</textarea>
                     </div>
 
-                    <div class="flex items-center justify-between pt-1 shrink-0">
-                        <div class="text-xs text-slate-500 font-mono">
-                            UTF-8 Encoded • Live Disk Write
+                    <div id="fm-syntax-errors" hidden
+                         class="max-h-32 overflow-y-auto border-t border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300 text-xs font-mono shrink-0"></div>
+
+                    <div class="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#f7f9fa] dark:bg-[#151726] border-t border-[#d1d5db] dark:border-[#262b42] shrink-0">
+                        <div class="flex items-center gap-3 text-xs font-mono min-w-0">
+                            <span id="fm-syntax-status" class="truncate text-slate-500 dark:text-[#a5adc7]">UTF-8</span>
+                            <span id="fm-cursor-pos" class="text-slate-400 dark:text-[#70789a] shrink-0">Ln 1, Col 1</span>
                         </div>
-                        <div class="flex items-center gap-2">
-                            <a href="/filemanager/?path={{ current_path }}" class="px-3 py-1.5 text-xs font-semibold text-slate-400 hover:text-white transition">Cancel</a>
-                            <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#2b78b8] hover:bg-[#236499] text-white rounded text-xs font-bold uppercase tracking-wider shadow-sm transition">
+                        <div class="flex items-center gap-2 shrink-0">
+                            <a href="/filemanager/?path={{ current_path }}" class="px-3 py-1 text-xs font-semibold text-slate-600 dark:text-[#a5adc7] hover:text-slate-900 dark:hover:text-white transition">Cancel</a>
+                            <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-1 bg-[#2b78b8] hover:bg-[#236499] text-white rounded text-xs font-bold uppercase tracking-wider shadow-sm transition">
                                 <i class="ti ti-device-floppy text-sm"></i> Save Changes
                             </button>
                         </div>
@@ -2307,4 +2400,299 @@ function fileManagerApp() {
     </div>
 
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% if editing_file %}
+<script src="{% static 'vendor/codemirror/lib/codemirror.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/xml/xml.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/javascript/javascript.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/css/css.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/htmlmixed/htmlmixed.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/clike/clike.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/php/php.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/python/python.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/shell/shell.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/sql/sql.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/yaml/yaml.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/properties/properties.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/nginx/nginx.js' %}"></script>
+<script src="{% static 'vendor/codemirror/mode/markdown/markdown.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/lint/lint.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/edit/matchbrackets.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/edit/closebrackets.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/edit/closetag.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/selection/active-line.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/search/searchcursor.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/dialog/dialog.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/search/search.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/search/jump-to-line.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/fold/foldcode.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/fold/foldgutter.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/fold/brace-fold.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/fold/xml-fold.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/fold/comment-fold.js' %}"></script>
+<script src="{% static 'vendor/codemirror/addon/comment/comment.js' %}"></script>
+<script>
+(function() {
+    var textarea = document.getElementById('fm-code-editor');
+    var form = document.getElementById('fm-editor-form');
+    var langSelect = document.getElementById('fm-editor-lang');
+    var checkBtn = document.getElementById('fm-check-syntax-btn');
+    var statusEl = document.getElementById('fm-syntax-status');
+    var cursorEl = document.getElementById('fm-cursor-pos');
+    var errorsEl = document.getElementById('fm-syntax-errors');
+    if (!textarea || typeof CodeMirror === 'undefined') return;
+
+    var filePath = '{{ editing_file|escapejs }}';
+    var lowerPath = filePath.toLowerCase();
+    var activeAbort = null;
+    var lastCheckSeq = 0;
+
+    function isDark() {
+        return document.documentElement.classList.contains('dark');
+    }
+
+    function modeForLanguage(lang) {
+        switch (lang) {
+            case 'php': return 'application/x-httpd-php';
+            case 'html': return 'htmlmixed';
+            case 'xml': return 'application/xml';
+            case 'css':
+                if (lowerPath.endsWith('.scss') || lowerPath.endsWith('.sass')) return 'text/x-scss';
+                if (lowerPath.endsWith('.less')) return 'text/x-less';
+                return 'text/css';
+            case 'javascript':
+                if (lowerPath.endsWith('.ts') || lowerPath.endsWith('.tsx')) return 'text/typescript';
+                return 'text/javascript';
+            case 'json': return 'application/json';
+            case 'python': return 'python';
+            case 'shell': return 'text/x-sh';
+            case 'sql': return 'text/x-mysql';
+            case 'yaml': return 'text/x-yaml';
+            case 'ini': return 'text/x-ini';
+            case 'nginx': return 'text/x-nginx-conf';
+            case 'markdown': return 'text/markdown';
+            default: return 'text/plain';
+        }
+    }
+
+    function indentForLanguage(lang) {
+        if (lang === 'json' || lang === 'yaml' || lang === 'html' || lang === 'xml' || lang === 'css' || lang === 'javascript') {
+            return 2;
+        }
+        return 4;
+    }
+
+    function setStatus(text, tone) {
+        if (!statusEl) return;
+        statusEl.textContent = text;
+        statusEl.className = 'truncate ' + (
+            tone === 'error' ? 'text-red-600 dark:text-red-400 font-semibold' :
+            tone === 'ok' ? 'text-emerald-600 dark:text-emerald-400 font-semibold' :
+            'text-slate-500 dark:text-[#a5adc7]'
+        );
+    }
+
+    function renderErrorList(errors, cm) {
+        if (!errorsEl) return;
+        while (errorsEl.firstChild) errorsEl.removeChild(errorsEl.firstChild);
+        if (!errors || !errors.length) {
+            errorsEl.hidden = true;
+            return;
+        }
+        errors.forEach(function(err) {
+            var row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'w-full text-left px-3 py-1 flex items-center gap-2 hover:bg-red-100 dark:hover:bg-red-900/40 border-b border-red-200/70 dark:border-red-900/40 last:border-b-0 transition';
+            var loc = document.createElement('span');
+            loc.className = 'font-bold shrink-0';
+            loc.textContent = 'Line ' + err.line + ':' + (err.column || 1);
+            var msg = document.createElement('span');
+            msg.className = 'truncate';
+            msg.textContent = err.message;
+            row.appendChild(loc);
+            row.appendChild(msg);
+            row.addEventListener('click', function() {
+                var targetLine = Math.max(0, (err.line || 1) - 1);
+                var targetCh = Math.max(0, (err.column || 1) - 1);
+                cm.focus();
+                cm.setCursor({ line: targetLine, ch: targetCh });
+                cm.scrollIntoView({ line: targetLine, ch: targetCh }, 120);
+            });
+            errorsEl.appendChild(row);
+        });
+        errorsEl.hidden = false;
+    }
+
+    function getCsrfToken() {
+        var input = form ? form.querySelector('input[name="csrfmiddlewaretoken"]') : null;
+        return input ? input.value : '';
+    }
+
+    function runSyntaxCheck(text, updateLinting, _options, cm) {
+        var lang = langSelect ? langSelect.value : '{{ editing_language|escapejs }}';
+        var seq = ++lastCheckSeq;
+
+        if (activeAbort) {
+            activeAbort.abort();
+            activeAbort = null;
+        }
+
+        if (lang === 'text' || lang === 'markdown' || lang === 'sql' || lang === 'nginx') {
+            setStatus('UTF-8 • ' + lang.toUpperCase(), 'neutral');
+            renderErrorList([], cm);
+            updateLinting(cm, []);
+            return;
+        }
+
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        activeAbort = controller;
+        setStatus('Checking syntax...', 'neutral');
+
+        var body = new URLSearchParams();
+        body.set('action', 'check_syntax');
+        body.set('file_path', filePath);
+        body.set('language', lang);
+        body.set('content', text);
+
+        fetch('/filemanager/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                'X-CSRFToken': getCsrfToken(),
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: body.toString(),
+            signal: controller ? controller.signal : undefined
+        })
+        .then(function(resp) { return resp.json(); })
+        .then(function(data) {
+            if (seq !== lastCheckSeq) return;
+            if (!data || data.status !== 1) {
+                setStatus((data && data.error) ? data.error : 'Syntax check unavailable', 'neutral');
+                renderErrorList([], cm);
+                updateLinting(cm, []);
+                return;
+            }
+            if (!data.supported) {
+                setStatus('UTF-8 • ' + (data.language || lang).toUpperCase(), 'neutral');
+                renderErrorList([], cm);
+                updateLinting(cm, []);
+                return;
+            }
+            var errors = data.errors || [];
+            var maxLine = Math.max(0, cm.lineCount() - 1);
+            var annotations = errors.map(function(err) {
+                var ln = Math.min(maxLine, Math.max(0, (err.line || 1) - 1));
+                var ch = Math.max(0, (err.column || 1) - 1);
+                var lineText = cm.getLine(ln) || '';
+                var endCh = ch < lineText.length ? lineText.length : ch + 1;
+                return {
+                    from: CodeMirror.Pos(ln, Math.min(ch, lineText.length)),
+                    to: CodeMirror.Pos(ln, endCh),
+                    severity: err.severity === 'warning' ? 'warning' : 'error',
+                    message: err.message
+                };
+            });
+            renderErrorList(errors, cm);
+            updateLinting(cm, annotations);
+            if (errors.length === 0) {
+                setStatus('No syntax errors (' + (data.checker || data.language) + ')', 'ok');
+            } else {
+                var first = errors[0];
+                setStatus(
+                    errors.length + ' syntax error' + (errors.length === 1 ? '' : 's') +
+                    ' • Line ' + first.line + ': ' + first.message,
+                    'error'
+                );
+            }
+        })
+        .catch(function(err) {
+            if (err && err.name === 'AbortError') return;
+            if (seq !== lastCheckSeq) return;
+            setStatus('Syntax check failed', 'neutral');
+            renderErrorList([], cm);
+            updateLinting(cm, []);
+        });
+    }
+
+    var initialLang = langSelect ? langSelect.value : '{{ editing_language|escapejs }}';
+    var editor = CodeMirror.fromTextArea(textarea, {
+        mode: modeForLanguage(initialLang),
+        theme: isDark() ? 'material-darker' : 'default',
+        lineNumbers: true,
+        styleActiveLine: true,
+        matchBrackets: true,
+        autoCloseBrackets: true,
+        autoCloseTags: true,
+        foldGutter: true,
+        indentUnit: indentForLanguage(initialLang),
+        tabSize: indentForLanguage(initialLang),
+        indentWithTabs: false,
+        gutters: ['CodeMirror-lint-markers', 'CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
+        lint: {
+            getAnnotations: runSyntaxCheck,
+            async: true,
+            delay: 600,
+            highlightLines: true,
+            tooltips: true,
+            lintOnChange: true
+        },
+        extraKeys: {
+            'Ctrl-S': function(cm) { cm.save(); if (form) form.submit(); },
+            'Cmd-S': function(cm) { cm.save(); if (form) form.submit(); },
+            'Ctrl-/': 'toggleComment',
+            'Cmd-/': 'toggleComment',
+            'F8': function(cm) { cm.performLint(); },
+            'Tab': function(cm) {
+                if (cm.somethingSelected()) {
+                    cm.indentSelection('add');
+                } else {
+                    cm.replaceSelection(Array(cm.getOption('indentUnit') + 1).join(' '), 'end');
+                }
+            }
+        }
+    });
+
+    editor.on('cursorActivity', function(cm) {
+        if (!cursorEl) return;
+        var pos = cm.getCursor();
+        cursorEl.textContent = 'Ln ' + (pos.line + 1) + ', Col ' + (pos.ch + 1);
+    });
+
+    if (langSelect) {
+        langSelect.addEventListener('change', function() {
+            var lang = langSelect.value;
+            var indent = indentForLanguage(lang);
+            editor.setOption('mode', modeForLanguage(lang));
+            editor.setOption('indentUnit', indent);
+            editor.setOption('tabSize', indent);
+            editor.performLint();
+        });
+    }
+
+    if (checkBtn) {
+        checkBtn.addEventListener('click', function() {
+            editor.performLint();
+        });
+    }
+
+    if (form) {
+        form.addEventListener('submit', function() {
+            editor.save();
+        });
+    }
+
+    var themeObserver = new MutationObserver(function() {
+        editor.setOption('theme', isDark() ? 'material-darker' : 'default');
+    });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+
+    setTimeout(function() {
+        editor.refresh();
+    }, 0);
+})();
+</script>
+{% endif %}
 {% endblock %}

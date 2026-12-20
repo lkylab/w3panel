@@ -1063,6 +1063,13 @@ def user_files(request):
                     messages.error(request, res_data.get('error', f'Failed to create directory "{dirname}".'))
             return redirect(redirect_url)
 
+        elif action == 'check_syntax':
+            from apps.filemanager.syntax import check_syntax
+            file_rel = request.POST.get('file_path', '').strip('/')
+            content = request.POST.get('content', '')
+            language = request.POST.get('language', '').strip()
+            return JsonResponse(check_syntax(file_rel, content, language))
+
         elif action == 'save_file':
             file_rel = request.POST.get('file_path', '').strip('/')
             content = request.POST.get('content', '')
@@ -1235,13 +1242,16 @@ def user_files(request):
             return redirect(redirect_url)
 
     # In-browser Code Editing mode
+    from apps.filemanager.syntax import SUPPORTED_LANGUAGES, detect_language
     edit_rel = request.GET.get('edit', '').strip('/')
     editing_file = None
+    editing_language = 'text'
     file_content = ""
     if edit_rel:
         edit_target = _safe_path(base_str, edit_rel)
         if edit_target and os.path.isfile(edit_target):
             editing_file = edit_rel
+            editing_language = detect_language(edit_rel)
             try:
                 if os.path.getsize(edit_target) > 5 * 1024 * 1024:
                     file_content = "// File exceeds 5 MB limit. Please edit or download locally."
@@ -1414,6 +1424,8 @@ def user_files(request):
         'size_min': request.GET.get('size_min', ''),
         'size_max': request.GET.get('size_max', ''),
         'editing_file': editing_file,
+        'editing_language': editing_language,
+        'editor_languages': SUPPORTED_LANGUAGES,
         'file_content': file_content,
         'base_path_display': f"/home/{username}" + (f"/{current_rel}" if current_rel else ""),
     })
