@@ -607,6 +607,68 @@ def sync_system_user_status(username: str, is_active: bool) -> bool:
     return False
 
 
+def delete_system_user(username: str, remove_home: bool = True) -> bool:
+    """Delete a tenant's Linux POSIX account (stopping its processes) and optionally its home directory."""
+    import pwd
+
+    clean = (username or '').strip()
+    if not clean or not re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$', clean):
+        return False
+    if clean.lower() in _RESERVED_HOSTING_USERNAMES:
+        return False
+    if not (_has_sudo() and not os.environ.get('W3PANEL_USERS_DIR')):
+        return False
+
+    users_base = _get_users_base_dir()
+    home_dir = users_base / clean
+    ok = True
+
+    try:
+        pwd.getpwnam(clean)
+        user_exists = True
+    except KeyError:
+        user_exists = False
+
+    if user_exists:
+        try:
+            pk = subprocess.run(['sudo', '-n', 'pkill', '-u', clean], capture_output=True, text=True, timeout=5)
+            if pk.returncode not in (0, 1):
+                logger.warning(f"pkill -u {clean} exited {pk.returncode}: {pk.stderr.strip()}")
+        except Exception as e:
+            logger.warning(f"Could not stop processes for {clean}: {e}")
+
+        cmd = ['sudo', '-n', 'userdel', '-r', clean] if remove_home else ['sudo', '-n', 'userdel', clean]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            if res.returncode != 0:
+                ok = False
+                logger.warning(f"Failed to delete system user {clean} (rc={res.returncode}): {res.stderr.strip()}")
+        except Exception as e:
+            ok = False
+            logger.warning(f"Could not delete system user {clean}: {e}")
+
+    if remove_home:
+        try:
+            if home_dir.is_symlink():
+                res = subprocess.run(['sudo', '-n', 'unlink', str(home_dir)], capture_output=True, text=True, timeout=5)
+                if res.returncode != 0:
+                    ok = False
+                    logger.warning(f"Failed to unlink home symlink {home_dir}: {res.stderr.strip()}")
+            elif home_dir.exists():
+                base_real = users_base.resolve()
+                home_real = home_dir.resolve()
+                if home_real != base_real and home_real.is_relative_to(base_real):
+                    res = subprocess.run(['sudo', '-n', 'rm', '-rf', str(home_real)], capture_output=True, text=True, timeout=30)
+                    if res.returncode != 0:
+                        ok = False
+                        logger.warning(f"Failed to remove home dir {home_real} for {clean}: {res.stderr.strip()}")
+        except Exception as e:
+            ok = False
+            logger.warning(f"Could not remove home dir {home_dir} for {clean}: {e}")
+
+    return ok
+
+
 
 def _php_ver_nodot(php_version: str = '8.3') -> str:
     raw = str(php_version or '8.3').strip().replace('.', '')

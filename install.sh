@@ -130,12 +130,15 @@ if [[ "$PKG_MGR" == "apt-get" ]]; then
     echo "deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ $(lsb_release -sc) main" > /etc/apt/sources.list.d/php.list
     apt-get -o DPkg::Lock::Timeout=120 update || true
     success "Ondřej Surý (packages.sury.org/php) Multi-PHP repository configured"
+    info "Installing Composer..."
+    apt-get -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends composer || warn "Could not install composer; install it later via W3Packager."
 else
     yum install -y -q \
         python3 python3-pip \
         git curl wget openssl \
         gcc openssl-devel libffi-devel \
         unzip jq
+    yum install -y -q composer || warn "Could not install composer; install it later via W3Packager."
 fi
 success "Core system packages installed"
 

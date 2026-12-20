@@ -496,6 +496,88 @@ class HostAndUserPanelHardeningTests(TestCase):
         mock_shell.assert_called_once_with('apisid', True)
         mock_pw.assert_called_once_with('apisid', 'StrongPassword1!')
 
+    def test_delete_system_user_stops_procs_removes_user_and_guards_reserved(self):
+        from services.webserver import manager as wm
+
+        with tempfile.TemporaryDirectory() as users_dir:
+            home_dir = Path(users_dir, 'sid')
+            home_dir.mkdir()
+            calls = []
+
+            def fake_subproc(cmd, **kw):
+                calls.append(cmd)
+                return CompletedProcess(args=cmd, returncode=0, stdout='', stderr='')
+
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop('W3PANEL_USERS_DIR', None)
+                with patch('services.webserver.manager._get_users_base_dir', return_value=Path(users_dir)), \
+                        patch('services.webserver.manager._has_sudo', return_value=True), \
+                        patch('pwd.getpwnam', return_value=MagicMock(pw_uid=1005)), \
+                        patch('services.webserver.manager.subprocess.run', side_effect=fake_subproc):
+                    self.assertTrue(wm.delete_system_user('sid', remove_home=True))
+                    self.assertFalse(wm.delete_system_user('root', remove_home=True))
+                    self.assertFalse(wm.delete_system_user('w3panel', remove_home=True))
+
+            self.assertEqual(calls, [
+                ['sudo', '-n', 'pkill', '-u', 'sid'],
+                ['sudo', '-n', 'userdel', '-r', 'sid'],
+                ['sudo', '-n', 'rm', '-rf', str(home_dir.resolve())],
+            ])
+
+    def test_admin_user_delete_cleans_up_all_tenant_resources(self):
+        from packages.core.models import (
+            Backup, CronJob, Database, DatabaseUser, EmailCatchAll,
+            EmailForwarder, FTPAccount, Mailbox,
+        )
+        c, extra = self._login('secadmin', url='/login/', port='2087')
+        victim = User.objects.create_user('victim1', 'v@local.test', 'Pass123!', role='user')
+        site = Website.objects.create(
+            owner=victim, domain='victim1.example.com',
+            doc_root='/home/victim1/victim1.example.com/public_html',
+            framework='nodejs', php_version='8.2',
+        )
+        db = Database.objects.create(owner=victim, name='victim1_db', db_user='victim1_u', db_type='mariadb')
+        dbu = DatabaseUser.objects.create(owner=victim, username='victim1_u2', db_type='postgresql')
+        mb = Mailbox.objects.create(owner=victim, email='hi@victim1.example.com', domain='victim1.example.com')
+        fwd = EmailForwarder.objects.create(owner=victim, source='a@victim1.example.com', destination='b@other.test', domain='victim1.example.com')
+        ca = EmailCatchAll.objects.create(owner=victim, domain='victim1.example.com', action='discard')
+        ftp = FTPAccount.objects.create(owner=victim, username='ftp_victim1', directory='/')
+        CronJob.objects.create(owner=victim, schedule='0 * * * *', command='echo ok')
+        bk = Backup.objects.create(owner=victim, backup_type='full', file_path='', status='completed')
+
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                patch('services.webserver.remove_vhost') as m_vhost, \
+                patch('services.webserver.remove_user_php_pool') as m_pool, \
+                patch('services.webserver.delete_system_user', return_value=True) as m_del_sys, \
+                patch('services.webserver.manager._remove_privileged_file') as m_rm_priv, \
+                patch('services.process_manager.remove_app_service') as m_app, \
+                patch('services.database.delete_database') as m_db, \
+                patch('services.database.delete_database_user') as m_dbu, \
+                patch('services.mail.remove_mailbox_sieve') as m_sieve, \
+                patch('services.mail.delete_mailbox') as m_mb, \
+                patch('services.mail.delete_mail_alias') as m_alias, \
+                patch('services.mail.delete_domain_catchall') as m_ca, \
+                patch('services.ftp.delete_ftp_user') as m_ftp, \
+                patch('services.backup.delete_backup') as m_bk:
+            resp = c.post(f'/users/{victim.id}/delete/', {}, **extra)
+
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(User.objects.filter(id=victim.id).exists())
+        m_app.assert_called_once_with(site)
+        m_vhost.assert_called_once_with('victim1.example.com')
+        pool_versions = {call.kwargs['php_version'] for call in m_pool.call_args_list}
+        self.assertEqual(pool_versions, {'8.2', '8.3'})
+        m_db.assert_called_once_with(db.name, db.db_user, db_type='mariadb')
+        m_dbu.assert_called_once_with(dbu.username, db_type='postgresql')
+        m_sieve.assert_called_once_with(mb.email)
+        m_mb.assert_called_once_with(mb.email)
+        m_alias.assert_called_once_with(fwd.source)
+        m_ca.assert_called_once_with(ca.domain)
+        m_ftp.assert_called_once_with(ftp.username)
+        m_bk.assert_called_once_with(bk)
+        m_del_sys.assert_called_once_with('victim1', remove_home=True)
+        self.assertGreaterEqual(m_rm_priv.call_count, 4)  # zone, crt, key, cron file
+
     def test_filemanager_compress_rejects_traversal_items(self):
         from apps.filemanager import filemanager as fm
         fake = CompletedProcess(args=[], returncode=0, stdout='', stderr='')
